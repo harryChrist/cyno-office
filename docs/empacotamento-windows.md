@@ -50,6 +50,7 @@ A camada de terminais é a mesma (`@lydell/node-pty` usa o ConPTY no Windows 10 
 
 ## Instalação e atualização
 - **Instalador** NSIS/MSI, mais uma versão portátil. Pergunta a pasta de dados. Começar só por **Windows 11 x64**.
+- **Desinstalar:** o NSIS tem a caixa "apagar os dados do aplicativo", mas ela só limpa as pastas do WebView (`app.cyno.office`). Os workspaces, as conversas e a senha ficam em `%LOCALAPPDATA%\CynoOffice` e sobrevivem à desinstalação (reinstalar reaproveita tudo). Com a caixa marcada, o gancho `installer/hooks.nsh` pergunta, num diálogo à parte e com "Não" como padrão, se apaga também essa pasta. Numa atualização (o desinstalador antigo roda por baixo) e no modo silencioso nada é apagado.
 - **Aviso do Windows:** sem certificado de assinatura, o SmartScreen e o "Controle inteligente de aplicativos" podem bloquear o instalador. Documentar a saída e, quando possível, assinar (certificado pago, anual).
 - **Atualizador assinado**, pacotes das Releases do GitHub. Ao abrir, verifica; baixa em segundo plano; **aplica ao fechar e abrir**, nunca no meio de um trabalho. Antes, copia a pasta de dados e volta sozinho se a versão nova não subir. Canais "estável" e "dev".
 - As CLIs (`claude`, `agy`) podem ser instaladas e logadas pela própria plataforma (mini terminal no navegador), diferente do Maestri, que exige que o usuário já as tenha.
