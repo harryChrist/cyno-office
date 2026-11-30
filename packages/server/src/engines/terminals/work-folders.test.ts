@@ -156,7 +156,7 @@ describe("instruções com pastas de trabalho", () => {
   });
 
   it("com terminal ligado a regra do terminal cita as pastas e a proibição nas só leitura", () => {
-    const policy = { internet: true, browser: true, terminal: true, approveSensitiveActions: true, allowLocalNetwork: false, allowedDomains: [], blockedDomains: [] };
+    const policy = { internet: true, browser: true, terminal: true, maestroTerminal: false, approveSensitiveActions: true, allowLocalNetwork: false, allowedDomains: [], blockedDomains: [] };
     const prompt = agentPrompt(clara, OFFICE, "Principal", undefined, { access: policy, folders: [projeto, vault] });
     expect(prompt).toContain("e das pastas de trabalho listadas abaixo");
     expect(agentPrompt(clara, OFFICE, "Principal", undefined, { access: policy })).toContain("Trabalhe só dentro da sua pasta:");
@@ -164,7 +164,7 @@ describe("instruções com pastas de trabalho", () => {
 });
 
 describe("reinício ao mudar as pastas", () => {
-  const ws = { internet: true, browser: true, terminal: false, approveSensitiveActions: true, allowLocalNetwork: false, allowedDomains: [], blockedDomains: [] };
+  const ws = { internet: true, browser: true, terminal: false, maestroTerminal: false, approveSensitiveActions: true, allowLocalNetwork: false, allowedDomains: [], blockedDomains: [] };
   const folders = [
     { id: "p", name: "P", path: "/a", mode: "write" as const },
     { id: "v", name: "V", path: "/b", mode: "read" as const },

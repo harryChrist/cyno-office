@@ -46,7 +46,7 @@ function ModelChips({ agent }: { agent: AgentListRow["agent"] }) {
  * motor · modelo · esforço, com acesso, conectores e "+N" subagentes.
  */
 function AgentRow({ row, onOpen }: { row: AgentListRow; onOpen: (row: AgentListRow) => void }) {
-  const access = useAgentAccess(row.agent);
+  const access = useAgentAccess(row.agent, row.isMaestro);
   const cli = isCliEngine(agentEngine(row.agent));
   // O agente que precisa do dono ganha destaque (a faixa âmbar e o selo "Espera você").
   const waiting = useAgentsNeedingAttention().get(row.agent.id);

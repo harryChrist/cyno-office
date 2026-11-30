@@ -32,7 +32,7 @@ export function AccessSettings({ workspace }: { workspace: Workspace }) {
       <section className="settings__card">
         <header className="settings__card-head">
           <h4 className="settings__card-title">O que os agentes podem usar</h4>
-          <p className="settings__card-hint">Vale para todos os agentes deste workspace, o Maestro também.</p>
+          <p className="settings__card-hint">Vale para todos os agentes deste workspace, o Maestro também (menos o terminal: o dele tem uma chave própria, logo abaixo).</p>
           <details className="settings__more">
             <summary>Saiba mais</summary>
             <p>No painel de cada agente dá para desligar só para ele, nunca ligar além daqui. Trocar reinicia o terminal de cada agente quando ele estiver livre.</p>
@@ -77,8 +77,22 @@ export function AccessSettings({ workspace }: { workspace: Workspace }) {
               Atenção: um agente pode rodar programas, alterar ou apagar arquivos e acessar a rede da sua máquina. As instruções pedem cuidado, mas não são uma barreira técnica.
             </p>
           )}
+          <SettingSwitch
+            title="Terminal do Maestro"
+            line="O Maestro roda comandos NA SUA MÁQUINA (para testar, ler logs, diagnosticar). É separado do terminal dos agentes de time: ligar um não liga o outro. Desligado por padrão."
+            seal="workspace"
+            checked={access.maestroTerminal}
+            inherited={isDefault(workspace, "maestroTerminal")}
+            onToggle={(maestroTerminal) => save({ maestroTerminal })}
+            testId="settings-access-maestro-terminal"
+          />
+          {access.maestroTerminal && (
+            <p className="settings__access-warn" role="note" data-testid="settings-access-maestro-terminal-warn">
+              Atenção: o Maestro pode rodar programas, alterar ou apagar arquivos e acessar a rede da sua máquina, na pasta dele e nas pastas de trabalho. As instruções pedem cuidado, mas não são uma barreira técnica.
+            </p>
+          )}
         </div>
-        <ResetDefaultButton workspaceId={workspace.id} fields={["access.internet", "access.browser", "access.terminal"]} own={!isDefault(workspace, "internet") || !isDefault(workspace, "browser") || !isDefault(workspace, "terminal")} testId="settings-access-reset" />
+        <ResetDefaultButton workspaceId={workspace.id} fields={["access.internet", "access.browser", "access.terminal", "access.maestroTerminal"]} own={!isDefault(workspace, "internet") || !isDefault(workspace, "browser") || !isDefault(workspace, "terminal") || !isDefault(workspace, "maestroTerminal")} testId="settings-access-reset" />
       </section>
     </div>
   );

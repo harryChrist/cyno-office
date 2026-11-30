@@ -723,6 +723,7 @@ export const WORKSPACE_RESETTABLE_FIELDS = [
   "access.internet",
   "access.browser",
   "access.terminal",
+  "access.maestroTerminal",
   "access.approveSensitiveActions",
   "access.allowLocalNetwork",
   "access.allowedDomains",

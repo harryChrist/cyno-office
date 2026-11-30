@@ -103,7 +103,7 @@ export function AgentPanel({ office, agentId }: { office: OfficeState; agentId: 
     return <p className="ui-muted ui-empty">Este agente não existe mais (ou ainda está chegando).</p>;
   }
   const { agent, team, room } = details;
-  const access = effectiveAccess(workspaceAccess, agent);
+  const access = effectiveAccess(workspaceAccess, agent, { maestro: isMaestroAgent(office, agent) });
   const work = currentWork(office.tasks, agent.id);
   const theme = room && isRoomThemeId(room.theme) ? THEMES[room.theme] : THEMES.lobby;
 
