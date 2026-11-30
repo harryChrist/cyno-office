@@ -12,7 +12,7 @@ import {
   resolveFolderPick,
   suggestedFolderName,
   visiblePickerItems,
-} from "./folderPickerLogic";
+} from "./folderPickerView";
 
 const linuxData: FsBrowseResponse = {
   path: "/home/voce/projetos",

@@ -9,7 +9,7 @@ import {
   pathBreadcrumbs,
   visiblePickerItems,
   type FolderPickerItem,
-} from "./folderPickerLogic";
+} from "./folderPickerView";
 import { Modal } from "./widgets";
 import "./folderPicker.css";
 

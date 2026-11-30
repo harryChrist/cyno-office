@@ -14,7 +14,7 @@ import { NavIcon } from "../navIcons";
 import { useNotificationsSummary } from "../NotificationsBell";
 import { useRunningCount } from "../hoje/TodayPanel";
 import { useNavBadges } from "./navHooks";
-import { activeChild, childSub, counterParts, isGroupOpen, PAGE_HINTS, railGroupSub, visibleChildren, visibleParaVoce, visibleSections, type Badge, type NavChildDef, type NavCounterKind, type NavItemDef, type ParaVoceButtonDef, type ParaVoceId } from "./navItemsLogic";
+import { activeChild, childSub, counterParts, isGroupOpen, PAGE_HINTS, railGroupSub, visibleChildren, visibleParaVoce, visibleSections, type Badge, type NavChildDef, type NavCounterKind, type NavItemDef, type ParaVoceButtonDef, type ParaVoceId } from "./navItemsView";
 
 /** Selo de contagem: pílula ao lado do nome (aberta) ou bolinha no canto do ícone (recolhida). */
 function CountBadge({ badge }: { badge: Badge | undefined }) {

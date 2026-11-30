@@ -2,7 +2,7 @@ import { CYNO_PREVIEW_PAGE as PREVIEW_PAGE, type CynoConversationPreview, type C
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api, describeError } from "../../api/client";
-import { clockLabel } from "../../agentWork/timelineLogic";
+import { clockLabel } from "../../agentWork/timelineView";
 import { useCynoStore } from "../../store/cynoStore";
 import { groupConversations, providerLabel } from "./conversationsLogic";
 

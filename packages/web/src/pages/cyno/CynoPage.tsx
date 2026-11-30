@@ -1,7 +1,7 @@
 import { CYNO_STATUS_LABELS, engineBlockLabel, type CynoState, type WorkspaceProposal } from "@cyno/shared";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type RefObject } from "react";
 import { cynoChatItems, cynoLivePhase, type CynoChatItem, type CynoLivePhase, type CynoWorkStep } from "../../agentWork/cynoChat";
-import { clockLabel } from "../../agentWork/timelineLogic";
+import { clockLabel } from "../../agentWork/timelineView";
 import { useCynoStore } from "../../store/cynoStore";
 import { useFirstUseReviewStore } from "../../store/firstUseReviewStore";
 import { useWorkspaceStore } from "../../store/workspaceStore";
@@ -14,7 +14,7 @@ import { CynoModelPicker } from "./CynoModelPicker";
 import { ConfirmationCard, PendingDecisions, ProposalCard } from "./DecisionCards";
 import { RequestCard } from "./RequestsPanel";
 import { CynoChips, CynoRail, CynoSide, useSideCounts } from "./CynoSide";
-import { clampSideWidth, loadSideCollapsed, loadSideTab, loadSideWidth, saveSideCollapsed, saveSideTab, saveSideWidth, SIDE_WIDTH_DEFAULT, SIDE_WIDTH_MAX, SIDE_WIDTH_MIN, SIDE_WIDTH_STEP, type SideTabId } from "./cynoSideLogic";
+import { clampSideWidth, loadSideCollapsed, loadSideTab, loadSideWidth, saveSideCollapsed, saveSideTab, saveSideWidth, SIDE_WIDTH_DEFAULT, SIDE_WIDTH_MAX, SIDE_WIDTH_MIN, SIDE_WIDTH_STEP, type SideTabId } from "./cynoSideView";
 import { FirstUseScreen } from "./firstUse/FirstUseScreen";
 import { cynoScreenMode } from "./onboardingView";
 import { JointCard } from "../joint/JointCard";

@@ -1,13 +1,13 @@
 import { CYNO_MESSAGE_MAX, CYNO_STATUS_LABELS, engineBlockLabel, type CynoState } from "@cyno/shared";
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { api } from "../../../api/client";
-import { clockLabel } from "../../../agentWork/timelineLogic";
+import { clockLabel } from "../../../agentWork/timelineView";
 import { useCynoStore } from "../../../store/cynoStore";
 import { useFirstUseReviewStore } from "../../../store/firstUseReviewStore";
 import { useNavStore } from "../../../store/navStore";
 import { useAsyncAction } from "../../../ui/useAsyncAction";
 import { hasErrors, LIMITS, validateWorkspaceForm } from "../../../ui/validation";
-import { createWorkspaceBody, newWorkspaceValues } from "../../../ui/workspaceFormLogic";
+import { createWorkspaceBody, newWorkspaceValues } from "../../../ui/workspaceFormView";
 import { settingsHash } from "../../settings/settingsView";
 import { useEngineAccounts } from "../../settings/useEngineAccounts";
 import { ConversationsButton } from "../CynoConversations";
