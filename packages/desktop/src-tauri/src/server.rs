@@ -102,7 +102,9 @@ pub fn start_server(app: &AppHandle, state: &AppState) -> Result<(), String> {
         .env("WEB_PORT", state.web_port.to_string())
         .env("HOST", "127.0.0.1")
         .env("WEB_HOST", "127.0.0.1")
-        .env("CYNO_DESKTOP", "1");
+        .env("CYNO_DESKTOP", "1")
+        // O servidor roda de dentro do instalador, sem o package.json da raiz do monorepo: a versão vem da casca.
+        .env("CYNO_APP_VERSION", app.package_info().version.to_string());
 
     if let Some(parent) = entry.parent() {
         cmd = cmd.current_dir(parent);

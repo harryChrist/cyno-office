@@ -28,7 +28,13 @@ export function locateRoot(startDir: string): string {
   }
 }
 
-function readPackageVersion(rootDir: string): string {
+/**
+ * A versão do app. No aplicativo de Windows não há package.json da raiz do monorepo para ler (o servidor roda de dentro do
+ * instalador), então a casca Tauri passa a própria versão em `CYNO_APP_VERSION` e ela vale primeiro.
+ */
+export function readPackageVersion(rootDir: string, env: NodeJS.ProcessEnv = process.env): string {
+  const fromApp = env.CYNO_APP_VERSION?.trim();
+  if (fromApp && /^\d+\.\d+\.\d+([-+][0-9A-Za-z.-]+)?$/.test(fromApp)) return fromApp;
   try {
     const pkg = JSON.parse(readFileSync(path.join(rootDir, "package.json"), "utf8")) as { version?: unknown };
     if (typeof pkg.version === "string" && pkg.version) return pkg.version;

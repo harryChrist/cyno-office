@@ -1,6 +1,6 @@
 [package]
 name = "cyno-office"
-version = "0.2.0"
+version = "1.0.0"
 description = "Casca desktop Windows (Tauri 2) para o Cyno Office"
 authors = ["Cyno"]
 license = "MIT"
