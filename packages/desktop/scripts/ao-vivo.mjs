@@ -28,7 +28,7 @@ if (process.platform !== "win32") {
   process.exit(1);
 }
 
-const exe = process.env.CYNO_APP_EXE || path.join(process.env.LOCALAPPDATA || "", "Cyno Office", "cyno-office.exe");
+const exe = process.env.CYNO_APP_EXE || path.join(process.env.LOCALAPPDATA || "", "CynoOffice", "cyno-office.exe");
 if (!existsSync(exe)) {
   console.error(`[ao-vivo] Não achei o app instalado em ${exe}. Instale o Cyno Office primeiro (ou defina CYNO_APP_EXE).`);
   process.exit(1);

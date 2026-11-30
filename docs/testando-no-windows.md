@@ -23,7 +23,7 @@ Existem dois caminhos:
 
 ### 2. Instalar no Windows
 
-1. Dê duplo clique no instalador **`Cyno Office_..._x64-setup.exe`**.
+1. Dê duplo clique no instalador **`CynoOffice_..._x64-setup.exe`**.
 2. **Se aparecer uma tela azul do Windows ("O Windows protegeu o computador" / SmartScreen):**
    - Isso é normal nesta fase de testes, porque o instalador ainda não tem certificado pago de assinatura da Microsoft.
    - Clique em **Mais informações** e depois em **Executar assim mesmo**.
@@ -108,7 +108,7 @@ Dentro dessa pasta você encontra:
 Se a janela ficar branca, demorar mais de 30 segundos ou não abrir, abra o **PowerShell** e rode o aplicativo pelo terminal para ver as mensagens `[cyno-desktop]` e `[cyno-server]`:
 
 ```powershell
-& "$env:LOCALAPPDATA\Cyno Office\Cyno Office.exe" 2>&1 | Tee-Object -FilePath "$env:USERPROFILE\Desktop\cyno-log.txt"
+& "$env:LOCALAPPDATA\CynoOffice\cyno-office.exe" 2>&1 | Tee-Object -FilePath "$env:USERPROFILE\Desktop\cyno-log.txt"
 ```
 
 Espere ~30 segundos, feche pelo ícone da bandeja (ou `Ctrl + C`) e me mande o arquivo `cyno-log.txt` que apareceu na sua Área de Trabalho (lembre de conferir se não há nenhuma senha ou token nele).
