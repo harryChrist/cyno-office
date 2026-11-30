@@ -210,7 +210,7 @@ Todas são opcionais. Copie o `.env.example` para `.env` na raiz (`cp .env.examp
 | `CLAUDE_AUTOCOMPACT` | auto | `--autocompact` dos agentes `claude` (`auto`, `none` ou 100000-1000000 tokens) |
 | `CLAUDE_CONFIG_DIR` | `~/.claude` | pasta de config do Claude Code (a retenção limpa as conversas em `<ela>/projects`) |
 | `MAESTRO_TERMINAL` | pty | Maestro de Claude Code como terminal interativo (`pty`) ou `headless` (`claude -p`) |
-| `MAESTRO_REMOTE_CONTROL` | 1 | Remote Control do terminal do Maestro (`0` desliga) |
+| `MAESTRO_REMOTE_CONTROL` | 0 | Remote Control do terminal do Maestro, só no Claude Code (`1` liga). Em Configurações > Remote Control dá para ligar e desligar sem mexer no `.env`; o que você escolhe lá vale mais |
 | `MAESTRO_ROTATE_TOKENS` | 0 | renova a conversa do Maestro de CLI acima desse total de tokens (`0` = nunca) |
 | `ANTIGRAVITY_USAGE_POLL_MS` | 300000 (5 min) | intervalo da consulta da cota Google no Antigravity (`0` = desliga) |
 | `CONNECTORS_STDIO` | 0 | `1` libera conectores que rodam um comando local. É o **padrão**: o dono pode ligar ou desligar em Configurações > Conectores locais (grava em `data/platform/settings/connectors.json` e passa a valer sobre o `.env`; "Voltar ao padrão do servidor" apaga a escolha) |
