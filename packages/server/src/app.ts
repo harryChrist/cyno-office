@@ -1,7 +1,7 @@
 import os from "node:os";
 import path from "node:path";
 import websocket from "@fastify/websocket";
-import { ENGINE_LABELS, ENGINE_RETRY_PATH, WS_HEARTBEAT_MS, agentEngine, engineRetryBodySchema, INITIAL_MODEL_DEFAULTS, isActiveTaskStatus, isOneShotEngineId, PUSH_OWNER_PRESENT_MS, type EngineInfo, type EngineInstallJob, type EnginesResponse, type InstallableEngineId, type ModelDefaults, type OneShotEngineId, type RunMode, type ServerEvent, type SupportedEngineId } from "@cyno/shared";
+import { ENGINE_LABELS, ENGINE_RETRY_PATH, WS_HEARTBEAT_MS, agentEngine, engineRetryBodySchema, INITIAL_MODEL_DEFAULTS, isActiveTaskStatus, isOneShotEngineId, openFreebuffSessions, PUSH_OWNER_PRESENT_MS, type EngineInfo, type EngineInstallJob, type EnginesResponse, type InstallableEngineId, type ModelDefaults, type OneShotEngineId, type RunMode, type ServerEvent, type SupportedEngineId } from "@cyno/shared";
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from "fastify";
 import { z } from "zod";
 import { AgendaService } from "./platform/agenda/agenda-service";
@@ -427,6 +427,10 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   let managerRef: WorkspaceManager | undefined;
   await migrateConnectorsToLibrary({ dataDir: deps.dataDir, now, log: app.log });
   const platformSettings = await PlatformSettings.open(deps.dataDir);
+  // Remote Control dos Maestros (só Claude Code): o que o dono escolheu na tela vale; sem escolha, o `.env`. Relido a cada subida do terminal.
+  // (`start.ts` passa o `.env`, padrão desligado; sem valor, como nos testes do terminal, segue ligado como sempre foi.)
+  const remoteControlEnvDefault = typeof terminals.maestroPty?.remoteControl === "boolean" ? terminals.maestroPty.remoteControl : true;
+  if (terminals.maestroPty) terminals.maestroPty = { ...terminals.maestroPty, remoteControl: () => platformSettings.remoteControlChoice() ?? remoteControlEnvDefault };
   const library = await LibraryService.open({
     libraryDir: libraryDirOf(deps.dataDir),
     publishPlatform: (event) => managerRef?.listHub.publish(event),
@@ -609,13 +613,16 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     log: app.log,
     ...(deps.attentionTickMs ? { tickMs: deps.attentionTickMs } : {}),
     notifier: {
-      paused: (pause, text) => {
+      paused: (pause, text, holdingHour) => {
         for (const workspace of manager.list()) {
           const runtime = manager.find(workspace.id);
           if (!runtime) continue;
           for (const agent of runtime.store.snapshot().agents) {
             // Só quem está trabalhando agora recebe (a nota entra no turno em curso ou no próximo limite de turno).
-            if (pauseAppliesTo(pause, agentEngine(agent), agent.model)) runtime.cliRunner.note(agent.id, text);
+            if (!pauseAppliesTo(pause, agentEngine(agent), agent.model)) continue;
+            // Freebuff com hora aberta (já paga): segue até ela acabar em vez de parar (a pausa só barra horas novas).
+            const hour = pause.engine === "freebuff" && holdingHour ? openFreebuffSessions(usage.get("freebuff")?.freebuff, now().getTime()).find((session) => session.agentId === agent.id && session.workspaceId === workspace.id) : undefined;
+            runtime.cliRunner.note(agent.id, hour && holdingHour ? holdingHour(hour.endsAt) : text);
           }
         }
       },
@@ -936,7 +943,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     },
     ...deps.engineTools,
   }).applySavedPaths();
-  registerSettingsRoutes(app, retention, modelDefaults, { settings: platformSettings, library, envDefault: deps.connectors?.allowStdio ?? true });
+  registerSettingsRoutes(app, retention, modelDefaults, { settings: platformSettings, library, envDefault: deps.connectors?.allowStdio ?? true }, { settings: platformSettings, envDefault: remoteControlEnvDefault });
   registerEngineStorageRoutes(app, engineStorage);
   registerSystemActivityRoutes(app, deps.dataDir);
   // Entradas do servidor (sem workspace) vão ao vivo para todos os sockets.

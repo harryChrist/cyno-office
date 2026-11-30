@@ -1,7 +1,10 @@
 import {
   CONNECTORS_STDIO_PATH,
+  REMOTE_CONTROL_PATH,
   updateConnectorsStdioBodySchema,
+  updateRemoteControlBodySchema,
   type ConnectorsStdioResponse,
+  type RemoteControlSettingResponse,
   MODEL_DEFAULTS_PATH,
   RETENTION_CLEANUP_PATH,
   RETENTION_PATH,
@@ -23,6 +26,7 @@ import type { LibraryService } from "../library/library-service";
  * - POST  /api/settings/retention/cleanup  -> RetentionResponse (limpa agora; `lastCleanup` é esta)
  * - GET   /api/settings/models             -> ModelDefaultsResponse (modelos padrão globais)
  * - GET/PUT/DELETE /api/settings/connectors-stdio -> ConnectorsStdioResponse (conectores locais ligados? PUT liga/desliga; DELETE volta ao `.env`)
+ * - GET/PUT/DELETE /api/settings/remote-control -> RemoteControlSettingResponse (Remote Control do Claude Code nos Maestros; padrão desligado; vale na próxima subida do terminal)
  * - PUT   /api/settings/models             -> ModelDefaultsResponse (troca tudo; só vale para workspaces novos)
  */
 export function registerSettingsRoutes(
@@ -30,7 +34,25 @@ export function registerSettingsRoutes(
   retention: RetentionService,
   models: ModelDefaultsStore,
   stdio?: { settings: PlatformSettings; library: LibraryService; envDefault: boolean },
+  remote?: { settings: PlatformSettings; envDefault: boolean },
 ): void {
+  if (remote) {
+    const view = (): RemoteControlSettingResponse => {
+      const choice = remote.settings.remoteControlChoice();
+      return { enabled: choice ?? remote.envDefault, source: choice === undefined ? "env" : "owner", envDefault: remote.envDefault };
+    };
+    app.get(REMOTE_CONTROL_PATH, async (): Promise<RemoteControlSettingResponse> => view());
+    app.put(REMOTE_CONTROL_PATH, async (request): Promise<RemoteControlSettingResponse> => {
+      const { enabled } = updateRemoteControlBodySchema.parse(request.body ?? {});
+      await remote.settings.setRemoteControl(enabled);
+      return view();
+    });
+    app.delete(REMOTE_CONTROL_PATH, async (): Promise<RemoteControlSettingResponse> => {
+      await remote.settings.setRemoteControl(undefined);
+      return view();
+    });
+  }
+
   if (stdio) {
     const view = (): ConnectorsStdioResponse => {
       const choice = stdio.settings.stdioChoice();

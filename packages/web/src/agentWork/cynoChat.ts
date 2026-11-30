@@ -100,6 +100,23 @@ export function cynoChatItems(entries: readonly AgentLogEntry[], working: boolea
   return items.slice(-limit);
 }
 
+/**
+ * O que o Cyno está fazendo agora, para o indicador ao vivo do chat (a CLI não entrega o raciocínio em texto: só dá para dizer
+ * em que fase ele está). `since`: quando o dono falou (para contar os segundos).
+ * - "waking": a CLI está subindo;
+ * - "thinking": o dono falou e ainda não veio nada;
+ * - "writing": o trabalho acabou e a resposta ainda não chegou.
+ */
+export type CynoLivePhase = { phase: "waking" | "thinking" | "writing"; since?: string };
+
+export function cynoLivePhase(items: readonly CynoChatItem[], working: boolean, waking: boolean): CynoLivePhase | null {
+  if (!cynoThinking(items, working, waking)) return null;
+  const last = items.at(-1);
+  const since = [...items].reverse().find((item) => item.kind === "message" && item.from === "user")?.at;
+  const phase = waking ? "waking" : last?.kind === "work" ? "writing" : "thinking";
+  return { phase, ...(since ? { since } : {}) };
+}
+
 /** O Cyno está respondendo e ainda não mostrou nada além da fala do dono? (o "pensando…") */
 export function cynoThinking(items: readonly CynoChatItem[], working: boolean, waking: boolean): boolean {
   if (!working && !waking) return false;

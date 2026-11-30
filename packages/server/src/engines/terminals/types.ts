@@ -82,6 +82,11 @@ export interface TerminalAgent {
    * session.json se o processo ainda não subiu. false = a próxima mensagem abre uma conversa nova.
    */
   hasHistory?(): Promise<boolean>;
+  /**
+   * Troca a conversa da CLI: a próxima mensagem continua a sessão `sessionId` (`--resume`); sem id, abre uma limpa.
+   * Só com o terminal livre (lança se está trabalhando); o processo vivo para entre turnos e volta na próxima mensagem.
+   */
+  adoptSession?(sessionId: string | undefined): Promise<void>;
   /** Sobe o processo (retomando a sessão) se ele não estiver vivo. */
   ensureRunning(): Promise<void>;
   /** Põe uma mensagem do "usuário" na fila da sessão viva. `tag` volta em turn_start/turn_end/dropped. */

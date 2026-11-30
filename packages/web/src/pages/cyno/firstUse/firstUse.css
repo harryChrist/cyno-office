@@ -184,7 +184,7 @@
 }
 
 .first-use__stage--a {
-  padding: 0 48px 72px;
+  padding: 0 48px clamp(24px, 8vh, 72px);
 }
 
 .first-use__stage--c {
@@ -862,5 +862,155 @@
   .first-use .cyno-model__pop {
     right: auto;
     left: 0;
+  }
+}
+
+/* "Continuar de onde parou": as conversas mais recentes, em uma linha de atalhos para a tela inicial não crescer (nunca rola por causa delas). */
+.first-use__recent {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px 8px;
+  width: min(640px, 100%);
+  margin: 18px auto 0;
+}
+
+.first-use__recent-head {
+  display: contents;
+}
+
+.first-use__recent-label {
+  flex: none;
+  margin-right: 2px;
+  font-size: 12px;
+  color: rgba(214, 208, 255, 0.55);
+}
+
+.first-use__recent-all {
+  flex: none;
+  padding: 0 4px;
+  font: inherit;
+  font-size: 12px;
+  color: #a58bff;
+  cursor: pointer;
+  background: none;
+  border: 0;
+}
+
+.first-use__recent-all:hover {
+  text-decoration: underline;
+}
+
+.first-use__recent-list {
+  display: contents;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.first-use__recent-list > li {
+  display: block;
+  min-width: 0;
+}
+
+.first-use__recent-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 220px;
+  min-height: 32px;
+  padding: 0 12px;
+  font: inherit;
+  font-size: 13px;
+  color: #ece9ff;
+  text-align: left;
+  cursor: pointer;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.first-use__recent-item:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.first-use__recent-item:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.first-use__recent-item:focus-visible {
+  outline: 2px solid #a58bff;
+  outline-offset: 1px;
+}
+
+.first-use__recent-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.first-use__recent-time {
+  flex: none;
+  font-size: 11px;
+  color: rgba(214, 208, 255, 0.5);
+}
+
+/* Janela baixa: a tela inicial cabe sem rolar (menos folga embaixo e só duas conversas). */
+@media (max-height: 820px) {
+  .first-use__stage--a {
+    padding-bottom: 24px;
+  }
+
+  .first-use__recent-list > li:nth-child(n + 3) {
+    display: none;
+  }
+
+  .first-use__ideas {
+    margin-top: 14px;
+  }
+
+  .first-use__idea-btn {
+    padding-block: 9px;
+  }
+
+  .first-use__recent {
+    margin-top: 12px;
+  }
+}
+
+/* Telas estreitas: o "Cyno" repete a barra de cima, então some; modelo e atalhos (só ícones) ficam numa linha. */
+@media (max-width: 640px) {
+  .first-use__head {
+    padding: 14px 20px 6px;
+  }
+
+  .first-use__brand {
+    display: none;
+  }
+
+  .first-use__head-who:not(:has(.first-use__pill)) {
+    display: none;
+  }
+
+  .first-use__head-actions {
+    flex: 1;
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+
+  .first-use__head-actions > :first-child {
+    margin-right: auto;
+  }
+
+  .first-use .first-use__pill--action {
+    gap: 0;
+    padding: 7px 11px;
   }
 }

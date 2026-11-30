@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { askMarker, confirmationMarker, proposalMarker, requestMarker } from "@cyno/shared";
 import { makeLogEntry } from "../test-fixtures";
-import { cynoChatItems, cynoThinking } from "./cynoChat";
+import { cynoChatItems, cynoLivePhase, cynoThinking, type CynoChatItem } from "./cynoChat";
 
 const at = (minute: number) => `2026-11-11T10:${String(minute).padStart(2, "0")}:00.000Z`;
 const chat = "conversa-cyno-20261111";
@@ -82,6 +82,24 @@ describe("cynoThinking", () => {
     expect(cynoThinking([user, agent], true, false)).toBe(false);
     expect(cynoThinking([user, { kind: "work", id: "w", at: at(1), steps: [], live: true }], true, false)).toBe(false);
     expect(cynoThinking([], true, false)).toBe(false);
+  });
+});
+
+describe("cynoLivePhase", () => {
+  const user = { kind: "message", id: "u", at: at(1), from: "user", text: "oi" } as const;
+  const work = (live: boolean): CynoChatItem => ({ kind: "work", id: "w", at: at(2), steps: [], live });
+  const doneWork = work(false);
+
+  it("diz a fase: acordando, pensando (dono falou, nada ainda) ou escrevendo (trabalho acabou, resposta não chegou)", () => {
+    expect(cynoLivePhase([user], false, true)).toEqual({ phase: "waking", since: at(1) });
+    expect(cynoLivePhase([user], true, false)).toEqual({ phase: "thinking", since: at(1) });
+    expect(cynoLivePhase([user, doneWork], true, false)).toEqual({ phase: "writing", since: at(1) });
+  });
+
+  it("sem indicador quando o trabalho está ao vivo, já respondeu ou o Cyno está parado", () => {
+    expect(cynoLivePhase([user, work(true)], true, false)).toBeNull();
+    expect(cynoLivePhase([user, { kind: "message", id: "a", at: at(3), from: "agent", text: "oi!" }], true, false)).toBeNull();
+    expect(cynoLivePhase([user], false, false)).toBeNull();
   });
 });
 

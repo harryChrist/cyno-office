@@ -132,6 +132,45 @@ describe("ProcessTerminal + ClaudeCliAdapter (CLI falsa)", () => {
     await restarted.dispose();
   });
 
+  it("adoptSession: troca a conversa (para o processo vivo) e a próxima mensagem retoma a sessão escolhida; sem id, abre uma limpa; ocupado, recusa", async () => {
+    const { make, spawns, session } = await setup();
+    const terminal = track(make());
+    const rec = record(terminal);
+    terminal.send("conversa A", "a", { freshSession: true });
+    await rec.waitFor((event) => event.type === "turn_end" && event.tag === "a");
+    const sessionA = terminal.sessionId()!;
+    terminal.send("conversa B", "b", { freshSession: true });
+    await rec.waitFor((event) => event.type === "turn_end" && event.tag === "b");
+    const sessionB = terminal.sessionId()!;
+    expect(sessionB).not.toBe(sessionA);
+
+    // Volta para a A: o processo (que estava na B) para e a próxima mensagem sobe com --resume da A.
+    await terminal.adoptSession(sessionA);
+    expect(terminal.sessionId()).toBe(sessionA);
+    expect(terminal.status()).toBe("stopped");
+    terminal.send("de volta na A", "a2");
+    await rec.waitFor((event) => event.type === "turn_end" && event.tag === "a2");
+    const argvs = (await spawns()).map((spawn) => spawn.argv);
+    expect(argvs.at(-1)![argvs.at(-1)!.indexOf("--resume") + 1]).toBe(sessionA);
+    await terminal.flushSession();
+    expect(await session()).toMatchObject({ sessionId: sessionA, started: true });
+
+    // Sem id: sessão nova e limpa (--session-id, nunca --resume).
+    await terminal.adoptSession(undefined);
+    expect(terminal.sessionId()).not.toBe(sessionA);
+    terminal.send("conversa nova", "c");
+    await rec.waitFor((event) => event.type === "turn_end" && event.tag === "c");
+    const last = (await spawns()).at(-1)!.argv;
+    expect(last).toContain("--session-id");
+    expect(last).not.toContain("--resume");
+
+    // Trabalhando: recusa (a mensagem em curso não vai para a conversa errada).
+    terminal.send("ocupado", "d");
+    await expect(terminal.adoptSession(sessionA)).rejects.toThrow("trabalhando");
+    await rec.waitFor((event) => event.type === "turn_end" && event.tag === "d");
+    await terminal.dispose();
+  });
+
   it("para sozinho quando fica ocioso e a próxima ordem retoma", async () => {
     const { make, spawns } = await setup({ idleMs: 80 });
     const terminal = track(make());

@@ -57,6 +57,11 @@ export type FirstUseInput = {
   /** A conversa atual com o Cyno está vazia (sem mensagens, ou marcada para começar do zero em "Nova conversa")? */
   conversationEmpty: boolean;
   /**
+   * "Nova conversa" foi clicada e a próxima mensagem ainda não foi enviada? Com workspace, é isso (e não a conversa
+   * vazia) que leva de volta à tela inicial; sem workspace, `conversationEmpty` já cobre.
+   */
+  newConversationPending?: boolean;
+  /**
    * O usuário acabou de mandar uma mensagem pela tela de primeiro uso nesta sessão? Só em memória: faz o Início
    * mostrar o chat na hora (antes de a mensagem aparecer na conversa), para a animação e para ver o Cyno trabalhando.
    */
@@ -99,11 +104,12 @@ export function defaultAccountsConnected(accounts: readonly EngineAccountView[] 
  *   clicada). Uma conversa em andamento NÃO é trocada pela boas-vindas: ela não vira a página de foco para sempre.
  * - `"loading"`: fora do modo de revisão, enquanto a lista de workspaces (ou, sem workspace, a conversa) não carregou.
  * - `"chat"`: já existe workspace, a conversa tem mensagens, ou o usuário acabou de enviar uma (`chatOpen`).
+ *   Com workspace, "Nova conversa" clicada (`newConversationPending`) também volta para `"first-use"` até a próxima mensagem.
  */
 export function cynoScreenMode(input: FirstUseInput): CynoScreenMode {
   if (input.reviewMode) return "first-use";
   if (!input.workspacesLoaded) return "loading";
-  if (input.workspaceCount > 0) return "chat";
+  if (input.workspaceCount > 0) return input.newConversationPending && !input.chatOpen ? "first-use" : "chat";
   if (input.chatOpen) return "chat";
   if (input.conversationLoaded === false) return "loading";
   return input.conversationEmpty ? "first-use" : "chat";

@@ -71,6 +71,10 @@ describe("UsageGuard", () => {
     expect(availability.block("freebuff")).toBeUndefined();
     expect(notifier.paused).toHaveBeenCalledTimes(1);
     expect(notifier.paused.mock.calls[0]![1]).toContain("NÃO comece a próxima tarefa");
+    // Quem tem uma hora do Freebuff aberta (paga) recebe outro recado: segue até ela acabar, em vez de parar.
+    const holding = notifier.paused.mock.calls[0]![2] as ((endsAt: string) => string) | undefined;
+    expect(holding?.(at(30))).toContain("hora do Freebuff já paga");
+    expect(holding?.(at(30))).not.toContain("NÃO comece a próxima tarefa");
     expect(raised.find((alert) => alert.ref === "pausa-claude-five_hour")?.text).toMatch(/Claude Code: 5 h em 91%, trabalho pausado · volta às/);
     // uma leitura nova, ainda alta, não repete o recado
     usage.reportAccount("claude", five(0.93));

@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import {
-  AGENT_LOG_LIMITS,
+  CYNO_PREVIEW_PAGE,
+  type AgentLogEntry,
   conversationLogId,
   CYNO_AGENT_ID,
   CYNO_IDLE_MINUTES,
@@ -27,6 +28,9 @@ import {
   type Workspace,
   type AgentUsageResponse,
   type AgentUsageTally,
+  type CynoConversationPreview,
+  type CynoHistoryResponse,
+  type CynoConversationView,
   type CynoServerEvent,
   type CynoSettings,
   type CynoSettingsResponse,
@@ -83,6 +87,7 @@ import { activity } from "../../workspace/activity/log";
 import { cynoStructureTools } from "../../mcp/cyno/structure-tools";
 import { maestroToolBridge, scopedGetTeam, scopedStructureTools } from "../../mcp/cyno/scoped";
 import { CynoStructure } from "./cyno-structure";
+import { CynoConversations } from "./cyno-conversations";
 import { CYNO_ACCESS, cynoPrompt } from "./cyno-prompt";
 import { CynoRequests } from "./cyno-requests";
 import { JointCoordinator } from "./joint-coordinator";
@@ -94,8 +99,16 @@ const CHAT_TAG_PREFIX = "chat:";
 const ASK_TAG_PREFIX = "ask:";
 /** Arquivo (na pasta do Cyno) que lembra o pedido de "Nova conversa" até a próxima mensagem sair (sobrevive a um reinício). */
 const NEW_CONVERSATION_FLAG = "nova-conversa.json";
-/** Quantas entradas do log o snapshot entrega (as mais recentes). */
-const SNAPSHOT_ENTRIES = Math.min(AGENT_LOG_LIMITS.perAgent, 600);
+/** Arquivo (na pasta do Cyno) com a lista de conversas e a sessão da CLI de cada uma. */
+const CONVERSATIONS_FILE = "conversas.json";
+/**
+ * Quantas entradas do log o snapshot entrega (as mais recentes): o chat abre só com elas, ancorado embaixo, e as anteriores
+ * vêm por `history()` quando a pessoa rola para cima.
+ */
+const SNAPSHOT_ENTRIES = 120;
+/** A pré-visualização de uma conversa no painel: quantas falas na primeira página e quanto de cada uma. */
+const PREVIEW_MESSAGES = CYNO_PREVIEW_PAGE;
+const PREVIEW_CHARS = 400;
 
 export type CynoServiceDeps = {
   /** DATA_DIR (o Cyno vive em `data/platform/`). */
@@ -153,6 +166,8 @@ export class CynoService {
   readonly cards: CardIndex;
   /** Pedidos enviados aos Maestros, perguntas dos Maestros (`ask_cyno`) e os avisos passivos. */
   private requests!: CynoRequests;
+  /** As conversas do Cyno: qual está aberta e a sessão da CLI de cada uma. */
+  private conversations!: CynoConversations;
   /** Projetos que envolvem mais de um workspace: uma parte em cada um, liberadas por código. */
   private joints!: JointCoordinator;
   /** Montar e mudar workspaces: propostas, ações perigosas em duas fases e `run_host_command`. */
@@ -239,6 +254,7 @@ export class CynoService {
       // Sem arquivo (ou quebrado): os padrões.
     }
     const service = new CynoService(deps, settings);
+    service.conversations = await CynoConversations.open({ file: path.join(paths.cynoDir, CONVERSATIONS_FILE), queue: service.queue, now: deps.now, legacy: await legacySession(paths.cynoDir) });
     try {
       const seen = JSON.parse(await readFile(paths.cardsSeenFile, "utf8")) as unknown;
       if (seen && typeof seen === "object" && !Array.isArray(seen)) service.cards.restoreSeen(seen as FactsMap);
@@ -294,7 +310,11 @@ export class CynoService {
       },
       service.queue,
     );
-    if (await service.pendingNewConversation()) service.session.startNewConversation();
+    if (await service.pendingNewConversation()) {
+      // "Nova conversa" ficou pendente num reinício: se a aberta já tem sessão (lista antiga), a nova vai para uma conversa própria.
+      service.conversations.startNew();
+      service.session.startNewConversation();
+    }
     service.startDigestTimer();
     // Cota que voltou (ou "Tentar agora"): as mensagens que esperavam seguem.
     service.offAvailability = deps.availability?.onChange(() => {
@@ -328,7 +348,61 @@ export class CynoService {
   }
 
   async snapshot(): Promise<CynoSnapshot> {
-    return { state: this.state(), entries: await this.agentLog.recentForAgent(CYNO_AGENT_ID, SNAPSHOT_ENTRIES) };
+    return { state: this.state(), entries: await this.agentLog.recentForAgent(this.conversations.active().logAgentId, SNAPSHOT_ENTRIES) };
+  }
+
+  /** Uma página do que veio antes da entrada `before` na conversa aberta (o chat rolou para cima). */
+  async history(before: string, limit: number): Promise<CynoHistoryResponse> {
+    return this.agentLog.olderForAgent(this.conversations.active().logAgentId, before, limit);
+  }
+
+  /** A lista de conversas (a aberta marcada), das mais recentes para as mais antigas. */
+  conversationViews(): CynoConversationView[] {
+    return this.conversations.views();
+  }
+
+  /**
+   * As falas de uma conversa, sem abri-la (a pré-visualização do painel): as mais recentes e, com `before`, a página que veio
+   * antes dessa fala (o painel rolou para cima). Só as falas (`chat`), sem as ferramentas no meio.
+   */
+  async conversationPreview(id: string, options: { before?: string; limit?: number } = {}): Promise<CynoConversationPreview> {
+    const target = this.conversations.get(id);
+    if (!target) throw new HttpError(404, "Conversa não encontrada");
+    const isSpeech = (entry: AgentLogEntry) => entry.kind === "chat" && entry.thread === undefined;
+    // Sem `before`: "depois de qualquer id" (os ids são base 36 minúsculo, então "~" vem depois de todos).
+    const page = await this.agentLog.olderForAgent(target.logAgentId, options.before ?? "~", options.limit ?? PREVIEW_MESSAGES, isSpeech);
+    const messages = page.entries.flatMap((entry) =>
+      entry.kind === "chat" ? [{ id: entry.id, from: entry.from, text: entry.text.length > PREVIEW_CHARS ? `${entry.text.slice(0, PREVIEW_CHARS - 1).trimEnd()}…` : entry.text, at: entry.at }] : [],
+    );
+    return { id, messages, hasMore: page.hasMore };
+  }
+
+  /** Renomeia uma conversa da lista. */
+  renameConversation(id: string, title: string): CynoConversationView[] {
+    if (!this.conversations.get(id)) throw new HttpError(404, "Conversa não encontrada");
+    if (!this.conversations.rename(id, title)) throw new HttpError(409, "Esta conversa ainda está vazia: fale nela antes de dar um nome");
+    this.emitConversations();
+    return this.conversations.views();
+  }
+
+  /** Tira uma conversa da lista (a aberta não: abra outra antes). O que a CLI guardou continua no disco dela. */
+  deleteConversation(id: string): CynoConversationView[] {
+    if (!this.conversations.get(id)) throw new HttpError(404, "Conversa não encontrada");
+    if (!this.conversations.remove(id)) throw new HttpError(409, "Esta é a conversa aberta: abra outra antes de tirá-la da lista");
+    this.emitConversations();
+    return this.conversations.views();
+  }
+
+  private emitConversations(): void {
+    this.emit({ type: "cyno:conversations", conversations: this.conversations.views() });
+  }
+
+  /** Trocou de conversa: todas as telas trocam o chat (e o estado) de uma vez. */
+  private async emitSwitched(): Promise<CynoSnapshot> {
+    const snapshot = await this.snapshot();
+    this.emit({ type: "cyno:snapshot", replace: true, ...snapshot });
+    this.emitConversations();
+    return snapshot;
   }
 
   /** Eventos ao vivo (o websocket assina; o snapshot vem à parte). */
@@ -423,6 +497,8 @@ export class CynoService {
     const id = randomUUID();
     this.countTurn();
     this.chat({ kind: "chat", from: "user", text: body, via: "painel" });
+    this.conversations.noteMessage(body);
+    this.emitConversations();
     const fresh = this.session.newConversationDue;
     // O texto sai só na hora de ir (depois do digest, se a conversa é nova): leva o que mudou nas fichas desde a última vez.
     this.session.push(`${CHAT_TAG_PREFIX}${id}`, () => withCardChanges(body, [...this.cards.delta(), ...this.requests.takeNotices(), ...this.structure.takeNotices(), ...(this.deps.mural?.takeNotices() ?? []), ...this.joints.takeNotices()]));
@@ -460,14 +536,57 @@ export class CynoService {
     return this.requests.views_();
   }
 
-  /** Botão "Nova conversa": a próxima mensagem abre uma sessão limpa (o histórico do chat na tela continua). */
+  /**
+   * Botão "Nova conversa": abre outra conversa vazia (a atual fica na lista, com a sessão da CLI dela). A próxima
+   * mensagem abre uma sessão limpa da CLI; até lá a tela volta para o começo.
+   */
   async newConversation(): Promise<CynoState> {
     if (this.closed) throw new HttpError(409, "O Cyno está desligando");
+    const { created } = this.conversations.startNew();
     this.session.startNewConversation();
     await this.setPendingNewConversation(true);
-    this.chat({ kind: "status", status: "resumed", message: "Nova conversa: o Cyno começa do zero na próxima mensagem" });
+    if (created) await this.emitSwitched();
     this.emitStatus();
     return this.state();
+  }
+
+  /**
+   * Abre uma conversa da lista: o chat dela volta do log e a próxima mensagem retoma a sessão da CLI dela (o
+   * Claude Code com `--resume`, o Antigravity com `--conversation`). Só com o Cyno livre; 409 se está trabalhando.
+   */
+  async openConversation(id: string): Promise<CynoSnapshot> {
+    if (this.closed) throw new HttpError(409, "O Cyno está desligando");
+    const target = this.conversations.get(id);
+    if (!target) throw new HttpError(404, "Conversa não encontrada");
+    if (target.id === this.conversations.active().id) return this.snapshot();
+    const status = this.state().status;
+    if (status === "working" || status === "waking" || this.session.hasPending) throw new HttpError(409, "O Cyno está trabalhando: espere ele terminar para trocar de conversa");
+    let terminal: TerminalAgent;
+    try {
+      terminal = this.session.terminal();
+    } catch (error) {
+      throw new HttpError(409, `O Cyno não pode abrir conversas com este motor: ${errorMessage(error)}`);
+    }
+    // Outra CLI não entende o id da sessão: a conversa abre com o chat, mas a próxima fala começa uma sessão nova.
+    const sessionId = target.sessionId !== undefined && target.provider === terminal.provider ? target.sessionId : undefined;
+    if (sessionId === undefined) this.conversations.forgetSession(target.id);
+    try {
+      await terminal.adoptSession?.(sessionId);
+    } catch (error) {
+      throw new HttpError(409, `Não deu para trocar de conversa: ${errorMessage(error)}`);
+    }
+    this.conversations.activate(target.id);
+    this.session.forgetHistory();
+    if (sessionId === undefined) {
+      this.session.startNewConversation();
+      await this.setPendingNewConversation(true);
+    } else {
+      this.session.cancelNewConversation();
+      await this.setPendingNewConversation(false);
+    }
+    const snapshot = await this.emitSwitched();
+    this.emitStatus();
+    return snapshot;
   }
 
   /**
@@ -790,8 +909,10 @@ export class CynoService {
     return { rooms: [], teams: [], agents: [this.agent()], tasks: [] };
   }
 
+  /** O chat da conversa aberta: cada conversa tem o próprio "agente de log" (arquivos `conversa-<id>-AAAAMMDD`). */
   private chat(body: AgentLogBody): void {
-    this.agentLog.append({ taskId: conversationLogId(CYNO_AGENT_ID, this.deps.now()), agentId: CYNO_AGENT_ID }, body);
+    const logAgentId = this.conversations.active().logAgentId;
+    this.agentLog.append({ taskId: conversationLogId(logAgentId, this.deps.now()), agentId: logAgentId }, body);
   }
 
   private emit(event: CynoServerEvent): void {
@@ -821,8 +942,9 @@ export class CynoService {
     switch (event.type) {
       case "turn_start": {
         this.bridge?.close("Turno encerrado");
-        const logId = conversationLogId(CYNO_AGENT_ID, this.deps.now());
-        this.bridge = terminalLogBridge(runnerLogHooks(this.agentLog, { taskId: logId, agentId: CYNO_AGENT_ID, provider: terminal.provider }, () => !this.closed));
+        const logAgentId = this.conversations.active().logAgentId;
+        const logId = conversationLogId(logAgentId, this.deps.now());
+        this.bridge = terminalLogBridge(runnerLogHooks(this.agentLog, { taskId: logId, agentId: logAgentId, provider: terminal.provider }, () => !this.closed));
         this.emitStatus();
         return;
       }
@@ -830,6 +952,9 @@ export class CynoService {
         this.bridge?.close("Turno encerrado");
         this.bridge = undefined;
         this.session.trackSize(event.contextTokens);
+        // A sessão da CLI fica gravada na conversa aberta: é ela que "Conversas" retoma depois.
+        const sessionId = terminal.sessionId();
+        if (sessionId && event.ok) this.conversations.noteSession(sessionId, terminal.provider);
         const text = event.result.trim();
         // Turno de uma pergunta de Maestro (`ask_cyno`): a resposta vai ao Maestro e ao chat como linha discreta, sem balão.
         if (event.tag?.startsWith(ASK_TAG_PREFIX)) this.requests.settleAskTurn(event.tag.slice(ASK_TAG_PREFIX.length), event.ok, text);
@@ -909,6 +1034,17 @@ export class CynoService {
       this.log.warn({ err: error }, "não foi possível gravar o pedido de nova conversa do Cyno");
     }
   }
+}
+
+/** A sessão da CLI que o Cyno já tinha antes da lista de conversas (session.json), se ela já completou um turno. */
+async function legacySession(cynoDir: string): Promise<{ sessionId?: string; provider?: string }> {
+  try {
+    const data = JSON.parse(await readFile(path.join(cynoDir, "session.json"), "utf8")) as { sessionId?: unknown; started?: unknown; provider?: unknown };
+    if (data.started === true && typeof data.sessionId === "string" && data.sessionId) return { sessionId: data.sessionId, ...(typeof data.provider === "string" ? { provider: data.provider } : {}) };
+  } catch {
+    // Sem session.json: o Cyno nunca foi acordado.
+  }
+  return {};
 }
 
 function statusOf(status: string | undefined): CynoStatus {

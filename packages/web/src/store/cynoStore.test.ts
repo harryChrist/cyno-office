@@ -7,7 +7,7 @@ const state = (status: CynoState["status"]): CynoState => ({ status, choice: { e
 const entry = (id: string, body: Parameters<typeof makeLogEntry>[1]): AgentLogEntry => makeLogEntry(id, body, { taskId: "conversa-cyno-20261111", agentId: "cyno" });
 
 beforeEach(() => {
-  useCynoStore.setState({ state: null, entries: [], requests: [], confirmations: [], proposals: [], deciding: [], loaded: false, sending: false, error: null });
+  useCynoStore.setState({ state: null, entries: [], hasOlder: false, loadingOlder: false, entryCap: 500, requests: [], confirmations: [], proposals: [], deciding: [], loaded: false, sending: false, error: null });
   vi.restoreAllMocks();
 });
 
@@ -32,6 +32,108 @@ describe("cynoStore", () => {
     applyEvent({ type: "cyno:log", entry: entry("b", { kind: "chat", from: "agent", text: "oi!" }) });
     applyEvent({ type: "cyno:snapshot", state: state("sleeping"), entries: [entry("a", { kind: "chat", from: "user", text: "oi" })] });
     expect(useCynoStore.getState().entries.map((item) => item.id)).toEqual(["a", "b"]);
+  });
+
+  it("trocar de conversa (snapshot com `replace`) troca o chat inteiro, sem juntar com o da conversa anterior", () => {
+    const { applyEvent } = useCynoStore.getState();
+    applyEvent({ type: "cyno:snapshot", state: state("awake"), entries: [entry("a", { kind: "chat", from: "user", text: "assunto A" })] });
+    applyEvent({ type: "cyno:snapshot", replace: true, state: state("awake"), entries: [entry("b", { kind: "chat", from: "user", text: "assunto B" })] });
+    expect(useCynoStore.getState().entries.map((item) => item.id)).toEqual(["b"]);
+    applyEvent({ type: "cyno:snapshot", replace: true, state: state("awake"), entries: [] });
+    expect(useCynoStore.getState().entries).toEqual([]);
+  });
+
+  it("a lista de conversas vem pelo evento e abrir uma antiga troca o chat e o estado", async () => {
+    const { applyEvent } = useCynoStore.getState();
+    const conversation = (id: string, title: string, active: boolean) => ({ id, title, createdAt: "2026-11-28T10:00:00.000Z", updatedAt: "2026-11-28T10:00:00.000Z", active, empty: title === "" });
+    applyEvent({ type: "cyno:conversations", conversations: [conversation("b", "assunto B", true), conversation("a", "assunto A", false)] });
+    expect(useCynoStore.getState().conversations.map((item) => [item.id, item.active])).toEqual([["b", true], ["a", false]]);
+
+    const opened = { state: state("sleeping"), entries: [entry("a1", { kind: "chat", from: "user", text: "assunto A" })] };
+    const fetchMock = vi.fn(async (url: string) => (url.endsWith("/open") ? new Response(JSON.stringify(opened), { status: 200 }) : new Response(JSON.stringify({ conversations: [conversation("a", "assunto A", true), conversation("b", "assunto B", false)] }), { status: 200 })));
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await useCynoStore.getState().openConversation("a")).toBe(true);
+    expect(fetchMock.mock.calls[0]![0]).toBe("/api/cyno/conversations/a/open");
+    expect(useCynoStore.getState().entries.map((item) => item.id)).toEqual(["a1"]);
+    await vi.waitFor(() => expect(useCynoStore.getState().conversations.find((item) => item.active)!.id).toBe("a"));
+
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "O Cyno está trabalhando" }), { status: 409 })));
+    expect(await useCynoStore.getState().openConversation("b")).toBe(false);
+    expect(useCynoStore.getState().error).toContain("trabalhando");
+    vi.unstubAllGlobals();
+  });
+
+  it("renomear e tirar da lista atualizam a lista; o erro do servidor (a aberta não sai) vai para `error`", async () => {
+    const conversation = (id: string, title: string, active = false) => ({ id, title, createdAt: "2026-11-28T10:00:00.000Z", updatedAt: "2026-11-28T10:00:00.000Z", active, empty: false });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ conversations: [conversation("b", "Novo nome", true)] }), { status: 200 })));
+    expect(await useCynoStore.getState().renameConversation("b", "Novo nome")).toBe(true);
+    expect(useCynoStore.getState().conversations.map((item) => item.title)).toEqual(["Novo nome"]);
+
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => (init?.method === "DELETE" ? new Response(JSON.stringify({ error: "Esta é a conversa aberta" }), { status: 409 }) : new Response("{}", { status: 404 })));
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await useCynoStore.getState().deleteConversation("b")).toBe(false);
+    expect(useCynoStore.getState().error).toContain("conversa aberta");
+    expect(fetchMock.mock.calls[0]![0]).toBe("/api/cyno/conversations/b");
+    vi.unstubAllGlobals();
+  });
+
+  it("as falas anteriores: o chat abre só com as recentes, `loadOlder` busca a página antes da mais antiga e a live não corta o que veio", async () => {
+    const { applyEvent } = useCynoStore.getState();
+    applyEvent({ type: "cyno:snapshot", state: state("awake"), entries: [entry("e", { kind: "chat", from: "user", text: "recente" })] });
+    expect(useCynoStore.getState()).toMatchObject({ hasOlder: true, loadingOlder: false });
+
+    const pages = [
+      { entries: [entry("c", { kind: "chat", from: "user", text: "antes" }), entry("d", { kind: "chat", from: "agent", text: "antes 2" })], hasMore: true },
+      { entries: [entry("a", { kind: "chat", from: "user", text: "o começo" })], hasMore: false },
+    ];
+    const fetchMock = vi.fn(async (_url: string) => new Response(JSON.stringify(pages.shift()), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await useCynoStore.getState().loadOlder();
+    expect(fetchMock.mock.calls[0]![0]).toBe("/api/cyno/history?before=e&limit=60");
+    expect(useCynoStore.getState().entries.map((item) => item.id)).toEqual(["c", "d", "e"]);
+    expect(useCynoStore.getState()).toMatchObject({ hasOlder: true, loadingOlder: false });
+    // Uma fala ao vivo depois não derruba as páginas que a pessoa foi buscar (o limite cresce com elas).
+    applyEvent({ type: "cyno:log", entry: entry("f", { kind: "chat", from: "agent", text: "ao vivo" }) });
+    expect(useCynoStore.getState().entries.map((item) => item.id)).toEqual(["c", "d", "e", "f"]);
+
+    await useCynoStore.getState().loadOlder();
+    expect(fetchMock.mock.calls[1]![0]).toBe("/api/cyno/history?before=c&limit=60");
+    expect(useCynoStore.getState().entries.map((item) => item.id)).toEqual(["a", "c", "d", "e", "f"]);
+    expect(useCynoStore.getState().hasOlder).toBe(false);
+    // Acabou: não busca mais.
+    await useCynoStore.getState().loadOlder();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("`loadOlder` ignora a página que chega depois de trocar de conversa e, sem rede, tenta de novo na próxima", async () => {
+    const { applyEvent } = useCynoStore.getState();
+    applyEvent({ type: "cyno:snapshot", state: state("awake"), entries: [entry("e", { kind: "chat", from: "user", text: "assunto A" })] });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      await gate;
+      return new Response(JSON.stringify({ entries: [entry("d", { kind: "chat", from: "user", text: "velha da A" })], hasMore: true }), { status: 200 });
+    }));
+    const pending = useCynoStore.getState().loadOlder();
+    expect(useCynoStore.getState().loadingOlder).toBe(true);
+    applyEvent({ type: "cyno:snapshot", replace: true, state: state("awake"), entries: [entry("z", { kind: "chat", from: "user", text: "assunto B" })] });
+    release();
+    await pending;
+    expect(useCynoStore.getState().entries.map((item) => item.id)).toEqual(["z"]);
+    expect(useCynoStore.getState()).toMatchObject({ loadingOlder: false, hasOlder: true });
+
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "fora do ar" }), { status: 500 })));
+    await useCynoStore.getState().loadOlder();
+    expect(useCynoStore.getState()).toMatchObject({ loadingOlder: false, hasOlder: true });
+    expect(useCynoStore.getState().error).toBeTruthy();
+  });
+
+  it("o painel Conversas abre e fecha pelo store (o botão do cabeçalho e o Ver todas da tela inicial usam o mesmo)", () => {
+    useCynoStore.getState().setConversationsOpen(true);
+    expect(useCynoStore.getState().conversationsOpen).toBe(true);
+    useCynoStore.getState().setConversationsOpen(false);
+    expect(useCynoStore.getState().conversationsOpen).toBe(false);
   });
 
   it("enviar: sucesso limpa o erro; falha guarda a mensagem e devolve false", async () => {

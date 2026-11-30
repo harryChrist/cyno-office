@@ -1,9 +1,11 @@
 import { useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import { CidadeFaixa } from "../../cena/cidade/CidadeFaixa";
 
 /**
  * A cidade dos workspaces como painel que se abre sob demanda (botão "Cidade" no cabeçalho do chat), em vez de ocupar
  * o topo da página o tempo todo. Fecha com Escape, no botão Fechar ou clicando no fundo escurecido.
+ * Vai para o `body` (portal): dentro da página, o menu lateral ficava por cima e cortava a janela em telas menores.
  */
 export function CityDialog({ onClose }: { onClose: () => void }) {
   const dialog = useRef<HTMLDivElement>(null);
@@ -17,7 +19,7 @@ export function CityDialog({ onClose }: { onClose: () => void }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  return (
+  return createPortal(
     <div className="cyno-city__veil" onMouseDown={(event) => event.target === event.currentTarget && onClose()} data-testid="cyno-city-veil">
       <div ref={dialog} className="cyno-city__dialog" role="dialog" aria-modal="true" aria-label="Cidade" tabIndex={-1} data-testid="cyno-city-dialog">
         <div className="cyno-city__bar">
@@ -28,6 +30,7 @@ export function CityDialog({ onClose }: { onClose: () => void }) {
         </div>
         <CidadeFaixa sempreAberta />
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

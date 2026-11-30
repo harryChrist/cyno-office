@@ -34,8 +34,11 @@ type Persisted = {
 
 /** Quem recebe o recado quando a pausa começa e quando acaba (o `app.ts` liga isto aos workspaces). */
 export type GuardNotifier = {
-  /** A pausa começou: os agentes deste motor que estão trabalhando recebem o recado de terminar o passo. */
-  paused(pause: UsageGuardPause, text: string): void;
+  /**
+   * A pausa começou: os agentes deste motor que estão trabalhando recebem o recado de terminar o passo. `holdingHour(endsAt)` é o
+   * recado de quem tem uma hora do Freebuff aberta e paga: ele segue trabalhando até a hora acabar (veja `EngineAvailability.block`).
+   */
+  paused(pause: UsageGuardPause, text: string, holdingHour?: (endsAt: string) => string): void;
   /** A pausa acabou: o Maestro de cada workspace com agente desse motor recebe o recado de retomar. */
   released(pause: UsageGuardPause, text: string): void;
 };
@@ -279,7 +282,12 @@ export class UsageGuard {
     const reason = pause.kind === "no_wallet" ? `a cota do dia do ${engine} acabou e o dono não quer gastar a carteira` : `o plano do ${engine} chegou a ${pause.percent}% (${pause.label})`;
     const text = `[Cyno] Limite de uso: ${reason}. Termine só o passo em que está (sem deixar arquivo pela metade), entregue com submit_result o que já fez e o que falta, e NÃO comece a próxima tarefa. Nada novo começa até o limite voltar; ${back}. O Maestro avisa quando puder retomar.`;
     try {
-      this.deps.notifier.paused(pause, text);
+      this.deps.notifier.paused(
+        pause,
+        text,
+        (endsAt) =>
+          `[Cyno] Limite de uso: ${reason}. Você tem uma hora do Freebuff já paga, aberta até ${this.clock(endsAt).replace(/^em /, "")}: continue trabalhando normalmente até lá, porque essa hora não volta se não for usada. Antes de ela acabar, entregue com submit_result o que já fez e o que falta, e NÃO comece nada que não caiba nela. Depois do fim da hora nada novo começa até o limite voltar; ${back}. O Maestro avisa quando puder retomar.`,
+      );
     } catch (error) {
       this.deps.log.error({ err: error }, "pausa por limite de uso: falha ao avisar os agentes");
     }

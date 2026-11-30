@@ -1,6 +1,7 @@
 import { CYNO_MESSAGE_MAX, CYNO_STATUS_LABELS, engineBlockLabel, type CynoState } from "@cyno/shared";
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { api } from "../../../api/client";
+import { clockLabel } from "../../../agentWork/timelineLogic";
 import { useCynoStore } from "../../../store/cynoStore";
 import { useFirstUseReviewStore } from "../../../store/firstUseReviewStore";
 import { useNavStore } from "../../../store/navStore";
@@ -9,6 +10,8 @@ import { hasErrors, LIMITS, validateWorkspaceForm } from "../../../ui/validation
 import { createWorkspaceBody, newWorkspaceValues } from "../../../ui/workspaceFormLogic";
 import { settingsHash } from "../../settings/settingsView";
 import { useEngineAccounts } from "../../settings/useEngineAccounts";
+import { ConversationsButton } from "../CynoConversations";
+import { recentConversations } from "../conversationsLogic";
 import { CynoModelPicker } from "../CynoModelPicker";
 import { CynoPet } from "../CynoPet";
 import { defaultAccountsConnected, FIRST_USE_SUGGESTIONS, onboardingState } from "../onboardingView";
@@ -80,6 +83,7 @@ function FirstUseHeader({
       </div>
       <div className="first-use__head-actions">
         {state && <CynoModelPicker choice={state.choice} />}
+        {showNewConversation && <ConversationsButton className="first-use__pill first-use__pill--action" />}
         {showNewConversation && (
           <button
             type="button"
@@ -89,15 +93,50 @@ function FirstUseHeader({
             title={
               state?.newConversation
                 ? "A próxima mensagem já abre uma conversa nova"
-                : "Começar uma conversa nova (o Cyno não lembra da atual)"
+                : "Abrir uma conversa nova (a atual fica em Conversas)"
             }
+            aria-label="Nova conversa"
             data-testid="cyno-new"
           >
-            Nova conversa
+            <svg className="cyno-btn__icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+              <path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+            </svg>
+            <span className="cyno-btn__label">Nova conversa</span>
           </button>
         )}
       </div>
     </header>
+  );
+}
+
+/** "Continuar de onde parou": as conversas mais recentes (a aberta, vazia, não entra), para voltar a uma sem abrir o painel. */
+function RecentConversations({ now }: { now: Date }) {
+  const conversations = useCynoStore((store) => store.conversations);
+  const openConversation = useCynoStore((store) => store.openConversation);
+  const setOpen = useCynoStore((store) => store.setConversationsOpen);
+  const working = useCynoStore((store) => store.state?.status === "working" || store.state?.status === "waking");
+  const recent = recentConversations(conversations);
+  if (recent.length === 0) return null;
+  const total = conversations.filter((item) => !item.empty).length;
+  return (
+    <section className="first-use__recent" aria-label="Continuar de onde parou" data-testid="first-use-recent">
+      <span className="first-use__recent-label">Continuar de onde parou</span>
+      <ul className="first-use__recent-list">
+        {recent.map((item) => (
+          <li key={item.id}>
+            <button type="button" className="first-use__recent-item" disabled={working} onClick={() => void openConversation(item.id)} title={item.title} data-testid="first-use-recent-item">
+              <span className="first-use__recent-title">{item.title}</span>
+              <span className="first-use__recent-time">{clockLabel(item.updatedAt, now)}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {total > 2 && (
+        <button type="button" className="first-use__recent-all" onClick={() => setOpen(true)} data-testid="first-use-recent-all">
+          Ver todas ({total})
+        </button>
+      )}
+    </section>
   );
 }
 
@@ -298,6 +337,8 @@ export function FirstUseScreen({ state, now }: FirstUseScreenProps) {
                 </button>
               ))}
             </div>
+
+            <RecentConversations now={now} />
 
             <div className="first-use__links">
               <button

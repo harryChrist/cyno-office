@@ -31,6 +31,7 @@ export const SETTINGS_SECTIONS = [
   { id: "historico", area: "plataforma", label: "Histórico guardado", hint: "Conversas, logs e aprovações antigas", seal: "plataforma" },
   { id: "armazenamento", area: "plataforma", label: "Armazenamento dos motores", hint: "Quanto cada motor guarda em disco", seal: "plataforma" },
   { id: "conectores-locais", area: "plataforma", label: "Conectores locais", hint: "Comandos e apps nesta máquina", seal: "plataforma" },
+  { id: "remote-control", area: "plataforma", label: "Remote Control", hint: "Continuar o Maestro pelo app do Claude (só Claude Code)", seal: "plataforma" },
   { id: "primeiro-uso", area: "plataforma", label: "Tela de primeiro uso", hint: "Mostra de novo a tela que quem instala vê, sem apagar nada", seal: "plataforma" },
   { id: "escritorio", area: "plataforma", label: "Aparência", hint: "Sons e bichos do escritório", seal: "navegador" },
   { id: "atalhos", area: "plataforma", label: "Atalhos do teclado", hint: "Abrir o chat do Maestro pelo teclado", seal: "navegador" },
@@ -94,6 +95,8 @@ const SECTION_ALIASES: Readonly<Record<string, SettingsSectionId>> = {
   // As skills vão para a Biblioteca; até ela chegar, o que existe delas mora junto dos conectores.
   skills: "conectores",
   cyno: "cyno-ajustes",
+  remoto: "remote-control",
+  remote: "remote-control",
   stdio: "conectores-locais",
   locais: "conectores-locais",
 };
@@ -118,7 +121,7 @@ export const SETTINGS_PAGES = [
   { area: "plataforma", label: "Limites do plano", hint: "Pausar o trabalho quando o plano chega perto do fim", sections: ["limites"] },
   { area: "plataforma", label: "Modelos e Cyno", hint: "Modelos padrão e o jeito do Cyno", sections: ["modelos-padrao", "cyno-ajustes"] },
   { area: "plataforma", label: "Avisos", hint: "Som, notificação e o que avisa", sections: ["avisos"] },
-  { area: "plataforma", label: "Sistema", hint: "Versão, histórico guardado, armazenamento dos motores, conectores locais e tela de primeiro uso", sections: ["versao", "historico", "armazenamento", "conectores-locais", "primeiro-uso"] },
+  { area: "plataforma", label: "Sistema", hint: "Versão, histórico guardado, armazenamento dos motores, conectores locais, Remote Control e tela de primeiro uso", sections: ["versao", "historico", "armazenamento", "conectores-locais", "remote-control", "primeiro-uso"] },
   { area: "plataforma", label: "Aparência e atalhos", hint: "Sons, bichos e teclado deste navegador", sections: ["escritorio", "atalhos"] },
   { area: "workspace", label: "Agentes e Maestro", hint: "Modelos, distribuição e aprovação de planos", sections: ["modelos", "distribuicao"] },
   { area: "workspace", label: "Acesso e segurança", hint: "Internet, navegador, terminal e domínios", sections: ["acesso", "seguranca"] },
@@ -202,6 +205,7 @@ export const SETTINGS_OPTIONS: readonly SettingsOption[] = [
   { id: "avisos-silenciar", section: "avisos", title: "Silenciar um workspace", line: "Sem aviso, som nem notificação de um workspace, por 1 hora, até amanhã ou sempre.", seal: "plataforma", keywords: "avisos silenciar mudo workspace" },
   { id: "avisos-nao-perturbe", section: "avisos", title: "Não perturbe", line: "Pausa todos os avisos por 1 hora ou até amanhã, em todos os aparelhos.", seal: "plataforma", keywords: "avisos não perturbe silêncio pausa descanso" },
   { id: "conectores-locais", section: "conectores-locais", title: "Permitir conectores locais", line: "Conectores de comando e apps rodam programas nesta máquina. Liga ou desliga aqui; sem escolha, vale o .env.", seal: "plataforma", keywords: "stdio comando local apps instalar máquina segurança env" },
+  { id: "remote-control", section: "remote-control", title: "Remote Control nos Maestros", line: "Só no Claude Code: a conversa do Maestro aparece no app do Claude e em claude.ai/code. Padrão: desligado.", seal: "plataforma", keywords: "remote control controle remoto celular app claude sessão maestro antigravity claude code" },
   { id: "primeiro-uso", section: "primeiro-uso", title: "Rever tela de primeiro uso", line: "Mostra de novo a tela que quem instala vê, sem apagar nada.", seal: "plataforma", keywords: "primeiro uso boas vindas onboarding rever inicial tela cyno" },
   { id: "hist-conversas", section: "historico", title: "Guardar as conversas das CLIs", line: "Por quanto tempo ficam as conversas internas do Claude Code no disco.", seal: "plataforma", keywords: "histórico apagar retenção disco dias conversas" },
   { id: "hist-logs", section: "historico", title: "Guardar os logs das tarefas", line: "Por quanto tempo fica o passo a passo de cada tarefa.", seal: "plataforma", keywords: "histórico apagar retenção disco dias logs" },
@@ -221,6 +225,7 @@ export const SETTINGS_OPTIONS: readonly SettingsOption[] = [
   { id: "ws-internet", section: "acesso", title: "Internet", line: "Os agentes pesquisam na web e leem páginas. Desligado: só trabalham com o que têm aqui.", seal: "workspace", keywords: "acesso web pesquisa páginas rede agentes" },
   { id: "ws-navegador", section: "acesso", title: "Navegador dos agentes", line: "Os agentes abrem um navegador que você acompanha ao vivo. Precisa da internet.", seal: "workspace", keywords: "acesso navegador browser agentes" },
   { id: "ws-terminal", section: "acesso", title: "Terminal no servidor", line: "Os agentes rodam comandos na sua máquina. Desligado por padrão; ligue só se precisar.", seal: "workspace", keywords: "acesso terminal comandos bash shell servidor máquina agentes" },
+  { id: "ws-maestro-terminal", section: "acesso", title: "Terminal do Maestro", line: "O Maestro roda comandos na sua máquina (testar, ler logs, diagnosticar). Separado do terminal dos agentes de time. Desligado por padrão.", seal: "workspace", keywords: "acesso terminal maestro comandos bash shell máquina ping teste" },
   { id: "ws-pastas", section: "pastas", title: "Pastas de trabalho", line: "Pastas do seu computador (um projeto, um vault do Obsidian) que os agentes leem e editam, só leitura ou com escrita.", seal: "workspace", keywords: "pastas projeto código vault obsidian notas arquivos diretório caminho leitura escrita agentes" },
   { id: "ws-aprovar", section: "seguranca", title: "Aprovação antes de publicar, enviar ou comprar", line: "Ações que saem em seu nome no navegador esperam o seu OK em Aprovações.", seal: "workspace", keywords: "segurança aprovação publicar enviar comprar navegador" },
   { id: "ws-rede-local", section: "seguranca", title: "Rede local", line: "Deixa os agentes abrirem endereços da sua casa ou empresa (localhost, 192.168...).", seal: "workspace", keywords: "segurança rede local localhost ip navegador" },
@@ -310,7 +315,7 @@ export function settingsWarnings(input: {
   auth: { enabled: boolean } | null;
   remote: boolean;
   workspaceName: string | null;
-  access: Pick<WorkspaceAccess, "terminal" | "allowLocalNetwork"> | null;
+  access: (Pick<WorkspaceAccess, "terminal" | "allowLocalNetwork"> & Partial<Pick<WorkspaceAccess, "maestroTerminal">>) | null;
 }): SettingsWarning[] {
   const warnings: SettingsWarning[] = [];
   if (input.auth && !input.auth.enabled) {
@@ -322,6 +327,7 @@ export function settingsWarnings(input: {
   }
   const name = input.workspaceName ? ` no workspace ${input.workspaceName}` : "";
   if (input.access?.terminal) warnings.push({ id: "terminal", section: "acesso", text: `Terminal ligado${name}: os agentes podem rodar comandos na sua máquina.` });
+  if (input.access?.maestroTerminal) warnings.push({ id: "terminal-maestro", section: "acesso", text: `Terminal do Maestro ligado${name}: o Maestro pode rodar comandos na sua máquina.` });
   if (input.access?.allowLocalNetwork) warnings.push({ id: "rede-local", section: "seguranca", text: `Rede local liberada${name}: os agentes podem abrir painéis e serviços da sua casa ou empresa.` });
   return warnings;
 }

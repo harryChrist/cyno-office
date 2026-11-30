@@ -1,4 +1,4 @@
-import { workspaceAccess, type ConnectorsStdioResponse, type Workspace } from "@cyno/shared";
+import { workspaceAccess, type ConnectorsStdioResponse, type RemoteControlSettingResponse, type Workspace } from "@cyno/shared";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import os from "node:os";
@@ -27,6 +27,30 @@ describe("API: conectores locais (stdio) pela tela", () => {
 
     expect(await call<ConnectorsStdioResponse>(again.app, "DELETE", STDIO, undefined, 200)).toEqual({ enabled: false, source: "env", envDefault: false });
     await call(again.app, "POST", "/api/library/connectors", { name: "Outro", kind: "stdio", command: "/bin/true" }, 403);
+  });
+});
+
+describe("API: Remote Control do Claude Code pela tela (padrão desligado)", () => {
+  const REMOTE = "/api/settings/remote-control";
+
+  it("vem desligado, o dono liga e desliga (sobrevive a reiniciar) e volta ao padrão do .env", async () => {
+    const test = await setupApp({ terminals: { maestroPty: { enabled: true, remoteControl: false, projectsDir: "/tmp/nada" } } });
+    expect(await call<RemoteControlSettingResponse>(test.app, "GET", REMOTE)).toEqual({ enabled: false, source: "env", envDefault: false });
+
+    expect(await call<RemoteControlSettingResponse>(test.app, "PUT", REMOTE, { enabled: true })).toEqual({ enabled: true, source: "owner", envDefault: false });
+    await call(test.app, "PUT", REMOTE, { enabled: "sim" }, 400);
+
+    await test.app.close();
+    const again = await setupApp({ dataDir: test.dataDir, terminals: { maestroPty: { enabled: true, remoteControl: false, projectsDir: "/tmp/nada" } } });
+    expect(await call<RemoteControlSettingResponse>(again.app, "GET", REMOTE)).toEqual({ enabled: true, source: "owner", envDefault: false });
+
+    expect(await call<RemoteControlSettingResponse>(again.app, "DELETE", REMOTE, undefined, 200)).toEqual({ enabled: false, source: "env", envDefault: false });
+  });
+
+  it("o .env pode ligar de fábrica (MAESTRO_REMOTE_CONTROL=1) e a escolha do dono manda mais", async () => {
+    const test = await setupApp({ terminals: { maestroPty: { enabled: true, remoteControl: true, projectsDir: "/tmp/nada" } } });
+    expect(await call<RemoteControlSettingResponse>(test.app, "GET", REMOTE)).toEqual({ enabled: true, source: "env", envDefault: true });
+    expect(await call<RemoteControlSettingResponse>(test.app, "PUT", REMOTE, { enabled: false })).toEqual({ enabled: false, source: "owner", envDefault: true });
   });
 });
 

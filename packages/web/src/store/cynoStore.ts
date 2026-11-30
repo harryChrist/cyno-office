@@ -1,4 +1,4 @@
-import type { AgentLogEntry, Card, Confirmation, CynoServerEvent, JointView, CynoState, ModelChoice, SentRequestView, WaitingItem, WorkspaceProposal } from "@cyno/shared";
+import { CYNO_HISTORY_PAGE, type AgentLogEntry, type Card, type Confirmation, type CynoConversationView, type CynoServerEvent, type JointView, type CynoState, type ModelChoice, type SentRequestView, type WaitingItem, type WorkspaceProposal } from "@cyno/shared";
 import { create } from "zustand";
 import { api, describeError } from "../api/client";
 import { connectCynoSocket, type CynoSocketStatus } from "../ws/cynoSocket";
@@ -12,6 +12,14 @@ type CynoStore = {
   /** Entradas do log da conversa (falas, ferramentas, respostas), as mais novas por último. */
   entries: AgentLogEntry[];
   socket: CynoSocketStatus;
+  /** Pode haver entradas mais antigas no disco que ainda não vieram (o chat abre só com as recentes)? */
+  hasOlder: boolean;
+  /** Buscando a página anterior (o chat rolou até o topo). */
+  loadingOlder: boolean;
+  /** Quantas entradas ficam em memória: cresce a cada página anterior carregada, para a live não cortar o que a pessoa foi buscar. */
+  entryCap: number;
+  /** Busca a página de entradas anteriores às que já estão na tela e coloca antes delas. */
+  loadOlder: () => Promise<void>;
   /** Já recebeu o primeiro snapshot? */
   loaded: boolean;
   /** Enviando a mensagem (entre o clique e a resposta do POST). */
@@ -49,6 +57,17 @@ type CynoStore = {
   setSocketStatus: (status: CynoSocketStatus) => void;
   send: (text: string) => Promise<boolean>;
   newConversation: () => Promise<void>;
+  /** As conversas do Cyno (a aberta marcada); o servidor avisa por `cyno:conversations`. */
+  conversations: CynoConversationView[];
+  loadConversations: () => Promise<void>;
+  /** Abre uma conversa da lista (o chat dela volta e o Cyno retoma a sessão da CLI). */
+  openConversation: (id: string) => Promise<boolean>;
+  /** Renomeia ou tira da lista uma conversa (a aberta não sai); false com o erro em `error`. */
+  renameConversation: (id: string, title: string) => Promise<boolean>;
+  deleteConversation: (id: string) => Promise<boolean>;
+  /** O painel "Conversas" está aberto? (a página e a tela inicial abrem o mesmo painel) */
+  conversationsOpen: boolean;
+  setConversationsOpen: (open: boolean) => void;
   setChoice: (choice: ModelChoice) => Promise<boolean>;
   clearError: () => void;
   /** Liga o websocket (a página abre); devolve a função que desliga. */
@@ -68,8 +87,13 @@ export const useCynoStore = create<CynoStore>()((set, get) => ({
   confirmations: [],
   proposals: [],
   deciding: [],
+  conversations: [],
+  conversationsOpen: false,
   cardsLoaded: false,
   entries: [],
+  hasOlder: false,
+  loadingOlder: false,
+  entryCap: AGENT_LOG_CAP,
   socket: "connecting",
   loaded: false,
   sending: false,
@@ -78,13 +102,21 @@ export const useCynoStore = create<CynoStore>()((set, get) => ({
   applyEvent(event) {
     if (event.type === "cyno:snapshot") {
       // Reconexão: o snapshot é a verdade, mas o que chegou ao vivo e ainda não está nele continua.
-      set((current) => ({ state: event.state, entries: mergeHistory(current.entries, event.entries, AGENT_LOG_CAP), loaded: true }));
+      // `replace`: trocou de conversa, então o chat inteiro é o da conversa nova.
+      set((current) =>
+        event.replace || !current.loaded
+          ? { state: event.state, entries: event.replace ? event.entries : mergeHistory(current.entries, event.entries, AGENT_LOG_CAP), hasOlder: event.entries.length > 0, entryCap: AGENT_LOG_CAP, loadingOlder: false, loaded: true }
+          : { state: event.state, entries: mergeHistory(current.entries, event.entries, current.entryCap), loaded: true },
+      );
       // Conexão nova (ou reconexão): as fichas podem ter mudado enquanto estava fora.
       void get().loadCards();
       void get().loadRequests();
       void get().loadDecisions();
       void useMuralStore.getState().load();
       void get().loadJoints();
+      void get().loadConversations();
+    } else if (event.type === "cyno:conversations") {
+      set({ conversations: event.conversations });
     } else if (event.type === "cyno:joints") {
       set({ joints: event.joints });
       // Um conjunto que travou (ou terminou) muda o "Esperando você".
@@ -103,7 +135,7 @@ export const useCynoStore = create<CynoStore>()((set, get) => ({
       clearTimeout(reloadTimer);
       reloadTimer = setTimeout(() => void get().loadCards(), RELOAD_DEBOUNCE_MS);
     } else if (event.type === "cyno:log") {
-      set((current) => ({ entries: mergeEntry(current.entries, event.entry, AGENT_LOG_CAP) }));
+      set((current) => ({ entries: mergeEntry(current.entries, event.entry, current.entryCap) }));
     } else if (event.type === "agenda:upserted" || event.type === "agenda:availability") {
       // A Sua agenda (bloco da página inicial e a própria página) vive no agendaStore.
       useAgendaStore.getState().applyEvent(event);
@@ -116,6 +148,74 @@ export const useCynoStore = create<CynoStore>()((set, get) => ({
       reloadTimer = setTimeout(() => void get().loadCards(), RELOAD_DEBOUNCE_MS);
     } else {
       set({ state: event.state });
+    }
+  },
+
+  async loadOlder() {
+    const { entries, hasOlder, loadingOlder, entryCap } = get();
+    if (loadingOlder || !hasOlder) return;
+    const oldest = entries[0];
+    if (!oldest) {
+      set({ hasOlder: false });
+      return;
+    }
+    set({ loadingOlder: true });
+    try {
+      const page = await api.cynoHistory(oldest.id, CYNO_HISTORY_PAGE);
+      set((current) => {
+        // Trocou de conversa (ou o chat foi reposto) enquanto buscava: esta página não é mais desta tela.
+        if (current.entries[0]?.id !== oldest.id) return { loadingOlder: false };
+        const cap = Math.max(entryCap, current.entries.length) + page.entries.length;
+        return { entries: mergeHistory(current.entries, page.entries, cap), hasOlder: page.hasMore, entryCap: cap, loadingOlder: false };
+      });
+    } catch (error) {
+      // Sem rede: o próximo rolar até o topo tenta de novo.
+      set({ loadingOlder: false, error: describeError(error) });
+    }
+  },
+
+  async loadConversations() {
+    try {
+      set({ conversations: (await api.cynoConversations()).conversations });
+    } catch {
+      // Sem rede: fica com o que tinha; o próximo evento ou a reconexão busca de novo.
+    }
+  },
+
+  async openConversation(id) {
+    set({ error: null });
+    try {
+      const snapshot = await api.openCynoConversation(id);
+      set({ state: snapshot.state, entries: snapshot.entries, hasOlder: snapshot.entries.length > 0, entryCap: AGENT_LOG_CAP, loadingOlder: false, loaded: true });
+      void get().loadConversations();
+      return true;
+    } catch (error) {
+      set({ error: describeError(error) });
+      return false;
+    }
+  },
+
+  setConversationsOpen: (conversationsOpen) => set({ conversationsOpen }),
+
+  async renameConversation(id, title) {
+    set({ error: null });
+    try {
+      set({ conversations: (await api.renameCynoConversation(id, title)).conversations });
+      return true;
+    } catch (error) {
+      set({ error: describeError(error) });
+      return false;
+    }
+  },
+
+  async deleteConversation(id) {
+    set({ error: null });
+    try {
+      set({ conversations: (await api.deleteCynoConversation(id)).conversations });
+      return true;
+    } catch (error) {
+      set({ error: describeError(error) });
+      return false;
     }
   },
 

@@ -117,6 +117,16 @@ export class ConversationSession {
     this.rotateDue = true;
   }
 
+  /** Há mensagem esperando (o motor sem cota) ou sendo montada? Trocar de conversa agora a mandaria para a conversa errada. */
+  get hasPending(): boolean {
+    return this.held.length > 0 || this.priming !== undefined;
+  }
+
+  /** O dono abriu outra conversa (já existente): a próxima mensagem não abre sessão nova. */
+  cancelNewConversation(): void {
+    this.rotateDue = false;
+  }
+
   /** A próxima mensagem abre uma conversa nova? */
   get newConversationDue(): boolean {
     return this.rotateDue;

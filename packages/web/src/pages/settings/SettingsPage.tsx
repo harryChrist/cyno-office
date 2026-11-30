@@ -13,6 +13,7 @@ import { AttentionSettings } from "./AttentionSettings";
 import { ConnectorsSettings } from "./ConnectorsSettings";
 import { CynoSettings } from "./CynoSettings";
 import { LocalConnectorsSettings } from "./LocalConnectorsSettings";
+import { RemoteControlSettings } from "./RemoteControlSettings";
 import { DispatchSettings } from "./DispatchSettings";
 import { PlanApprovalSettings } from "./PlanApprovalSettings";
 import { GestaoSettings } from "./GestaoSettings";
@@ -471,6 +472,9 @@ export function SettingsPage() {
             </SectionBlock>
             <SectionBlock id="conectores-locais" mode={mode("conectores-locais")}>
               <LocalConnectorsSettings />
+            </SectionBlock>
+            <SectionBlock id="remote-control" mode={mode("remote-control")}>
+              <RemoteControlSettings />
             </SectionBlock>
             <SectionBlock id="primeiro-uso" mode={mode("primeiro-uso")}>
               <FirstUseReviewSettings />

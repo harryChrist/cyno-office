@@ -73,7 +73,7 @@ const envSchema = z.object({
    */
   MAESTRO_TERMINAL: z.preprocess(emptyToUndefined, z.enum(["pty", "headless"]).default("pty")),
   /** Remote Control do terminal do Maestro (a mesma sessão no app do Claude e em claude.ai/code): "0" desliga. */
-  MAESTRO_REMOTE_CONTROL: z.preprocess(emptyToUndefined, z.enum(["0", "1"]).default("1")),
+  MAESTRO_REMOTE_CONTROL: z.preprocess(emptyToUndefined, z.enum(["0", "1"]).default("0")),
   TERMINAL_MAX_RETRIES: optionalInt(3, 0, 20),
   /** URL do servidor MCP que as CLIs usam (padrão: http://127.0.0.1:<PORT>/mcp). */
   OFFICE_MCP_URL: z.preprocess(emptyToUndefined, z.url().optional()),

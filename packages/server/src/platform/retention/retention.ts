@@ -14,6 +14,7 @@ import type { FastifyBaseLogger } from "fastify";
 import { z } from "zod";
 import { activityDay } from "../../workspace/activity/time";
 import { writeJsonAtomic } from "../../store/atomic-write";
+import { rootPaths } from "../../store/paths";
 import { errorMessage } from "../../util/text";
 
 const DAY_MS = 86_400_000;
@@ -44,11 +45,25 @@ export function claudeProjectDirName(cwd: string): string | undefined {
   return name.length <= MAX_PROJECT_DIR_NAME ? name : undefined;
 }
 
+/** Pasta de um workspace excluído: `<id>-<AAAA-MM-DDTHH-mm-ss-SSSZ>` (o carimbo que `WorkspaceManager.remove` põe no nome). */
+const DELETED_WORKSPACE_DIR = /^[a-z0-9][a-z0-9-]*-(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z$/i;
+
+/**
+ * Quando o workspace foi excluído, lido do carimbo no nome da pasta (a data de modificação não serve: a cópia de reserva do
+ * Windows a zera). Nome fora do padrão = undefined, e a pasta não é tocada.
+ */
+export function deletedWorkspaceDate(dirName: string): number | undefined {
+  const match = DELETED_WORKSPACE_DIR.exec(dirName);
+  if (!match) return undefined;
+  const time = Date.parse(`${match[1]}T${match[2]}:${match[3]}:${match[4]}.${match[5]}Z`);
+  return Number.isNaN(time) ? undefined : time;
+}
+
+const diskUsageSchema = z.object({ bytes: z.number(), files: z.number() });
+
 const settingsFileSchema = z.object({
   retention: retentionSettingsSchema.partial().optional(),
-  lastCleanup: z
-    .object({ at: z.string(), transcripts: z.object({ bytes: z.number(), files: z.number() }), logs: z.object({ bytes: z.number(), files: z.number() }) })
-    .optional(),
+  lastCleanup: z.object({ at: z.string(), transcripts: diskUsageSchema, logs: diskUsageSchema, deletedWorkspaces: diskUsageSchema.optional() }).optional(),
 });
 
 export type RetentionDeps = {
@@ -124,6 +139,8 @@ const add = (into: DiskUsage, more: { bytes: number; files: number }) => {
  *   nunca de tarefa ativa.
  * - tarefas avulsas terminadas há mais de `avulsasDays` dias (só com o ajuste ligado; 0 = nunca): quem apaga é o workspace
  *   (`cleanAvulsas`), com as Tasks e os logs delas.
+ * - pastas de workspaces excluídos (`excluidos/workspaces/<id>-<carimbo>/`) mais velhas que `deletedWorkspacesDays` (padrão 7; 0 = nunca),
+ *   pela data do carimbo no nome.
  * Os projetos, os resultados e o Cérebro ficam para sempre. O Antigravity guarda as conversas fora da
  * pasta do agente (~/.gemini/antigravity-cli/conversations, junto com as do usuário): não mexemos.
  */
@@ -133,10 +150,13 @@ export class RetentionService {
   private timer: NodeJS.Timeout | undefined;
   private running: Promise<RetentionCleanupResult> | undefined;
   private readonly file: string;
+  /** DATA_DIR/excluidos/workspaces: a lixeira dos workspaces excluídos. */
+  private readonly deletedDir: string;
   private readonly listeners = new Set<(settings: RetentionSettings, before: RetentionSettings) => void>();
 
   constructor(private readonly deps: RetentionDeps) {
     this.file = path.join(deps.dataDir, "settings.json");
+    this.deletedDir = rootPaths(deps.dataDir).deletedWorkspacesDir;
   }
 
   /** Lê settings.json (ausente ou inválido = padrões). */
@@ -246,7 +266,10 @@ export class RetentionService {
   }
 
   private async usage(): Promise<RetentionResponse["usage"]> {
-    const usage = { transcripts: empty(), logs: empty(), brains: empty(), tasks: empty() };
+    const usage = { transcripts: empty(), logs: empty(), brains: empty(), tasks: empty(), deletedWorkspaces: empty() };
+    for (const entry of await entriesOf(this.deletedDir)) {
+      if (entry.isDirectory() && deletedWorkspaceDate(entry.name) !== undefined) add(usage.deletedWorkspaces, await treeInfo(path.join(this.deletedDir, entry.name)));
+    }
     for (const { dir } of await this.transcriptDirs()) add(usage.transcripts, await treeInfo(dir));
     for (const workspace of await this.workspaceDirs()) {
       add(usage.logs, await treeInfo(path.join(workspace.dir, "logs")));
@@ -262,18 +285,45 @@ export class RetentionService {
 
   private async run(): Promise<RetentionCleanupResult> {
     const nowMs = this.deps.now().getTime();
-    const result: RetentionCleanupResult = { at: new Date(nowMs).toISOString(), transcripts: empty(), logs: empty() };
-    const { transcriptsDays, logsDays } = this.current;
+    const result: RetentionCleanupResult = { at: new Date(nowMs).toISOString(), transcripts: empty(), logs: empty(), deletedWorkspaces: empty() };
+    const { transcriptsDays, logsDays, deletedWorkspacesDays } = this.current;
     if (transcriptsDays > 0) await this.cleanTranscripts(nowMs - transcriptsDays * DAY_MS, result.transcripts);
     if (logsDays > 0) await this.cleanLogs(nowMs - logsDays * DAY_MS, result.logs);
+    // A lixeira dos workspaces excluídos: uma falha aqui não impede o resto da limpeza.
+    if (deletedWorkspacesDays > 0) {
+      await this.cleanDeletedWorkspaces(nowMs - deletedWorkspacesDays * DAY_MS, result.deletedWorkspaces ?? empty()).catch((error: unknown) =>
+        this.deps.log.warn({ err: errorMessage(error) }, "não foi possível limpar os workspaces excluídos"),
+      );
+    }
     // Tarefas avulsas terminadas: só quando o dono ligou (0 = nunca, o padrão). Sem passar pela Atividade de "Você apagou": quem registra é o workspace.
     if (this.current.avulsasDays > 0) await this.cleanAvulsas(this.current.avulsasDays);
     // A Atividade tem retenção própria (fixa): não depende dos ajustes acima.
     await this.cleanActivity(nowMs).catch((error: unknown) => this.deps.log.warn({ err: errorMessage(error) }, "não foi possível limpar a Atividade antiga"));
     this.last = result;
     await this.save().catch((error: unknown) => this.deps.log.warn({ err: error }, "não foi possível gravar settings.json"));
-    if (result.transcripts.files + result.logs.files > 0) this.deps.log.info({ ...result }, "limpeza do histórico");
+    if (result.transcripts.files + result.logs.files + (result.deletedWorkspaces?.files ?? 0) > 0) this.deps.log.info({ ...result }, "limpeza do histórico");
     return result;
+  }
+
+  /**
+   * Apaga de vez as pastas de `excluidos/workspaces/` excluídas há mais que o prazo. Só pastas comuns com o nome no padrão
+   * `<id>-<carimbo>`; o resto (arquivos soltos, links simbólicos, nomes de outro jeito) fica como está.
+   */
+  private async cleanDeletedWorkspaces(cutoffMs: number, removed: DiskUsage): Promise<void> {
+    for (const entry of await entriesOf(this.deletedDir)) {
+      const deletedAt = deletedWorkspaceDate(entry.name);
+      if (deletedAt === undefined || deletedAt >= cutoffMs || !entry.isDirectory()) continue;
+      const target = path.join(this.deletedDir, entry.name);
+      try {
+        const info = await treeInfo(target);
+        // No Windows a pasta pode estar aberta por um instante (antivírus, indexador): tenta de novo antes de desistir até o próximo dia.
+        await rm(target, { recursive: true, force: true, maxRetries: 4, retryDelay: 250 });
+        add(removed, info);
+        this.deps.log.info({ folder: entry.name }, "workspace excluído apagado de vez");
+      } catch (error) {
+        this.deps.log.warn({ err: errorMessage(error), target }, "não foi possível apagar o workspace excluído");
+      }
+    }
   }
 
   private async cleanAvulsas(days: number): Promise<void> {

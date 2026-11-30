@@ -89,7 +89,7 @@ describe("seção das Configurações no endereço", () => {
 
 describe("áreas das Configurações", () => {
   it("Da plataforma: acesso, motores, contas, modelos padrão, histórico, aparência; Do workspace: o resto", () => {
-    expect(settingsSectionsOf("plataforma").map((section) => section.id)).toEqual(["senha", "motores", "contas", "limites", "modelos-padrao", "cyno-ajustes", "avisos", "versao", "historico", "armazenamento", "conectores-locais", "primeiro-uso", "escritorio", "atalhos"]);
+    expect(settingsSectionsOf("plataforma").map((section) => section.id)).toEqual(["senha", "motores", "contas", "limites", "modelos-padrao", "cyno-ajustes", "avisos", "versao", "historico", "armazenamento", "conectores-locais", "remote-control", "primeiro-uso", "escritorio", "atalhos"]);
     expect(settingsSectionsOf("workspace").map((section) => section.id)).toEqual(["modelos", "distribuicao", "acesso", "seguranca", "pastas", "relatorios", "aprovacoes", "conectores"]);
     // As áreas vêm em ordem na página (toda a plataforma antes do workspace).
     expect(SETTINGS_SECTIONS.map((section) => section.id)).toEqual([...settingsSectionsOf("plataforma"), ...settingsSectionsOf("workspace")].map((section) => section.id));
@@ -181,7 +181,7 @@ describe("páginas das Configurações", () => {
   it("acha a página de uma seção e as páginas de cada área", () => {
     expect(settingsPageOf("historico").label).toBe("Sistema");
     expect(settingsPageOf("armazenamento").label).toBe("Sistema");
-    expect(settingsPageOf("armazenamento").sections).toEqual(["versao", "historico", "armazenamento", "conectores-locais", "primeiro-uso"]);
+    expect(settingsPageOf("armazenamento").sections).toEqual(["versao", "historico", "armazenamento", "conectores-locais", "remote-control", "primeiro-uso"]);
     expect(settingsPageOf("distribuicao").sections[0]).toBe("modelos");
     expect(settingsPageOf("senha").sections).toEqual(["senha"]);
     expect(settingsPagesOf("plataforma").map((page) => page.label)).toEqual(["Acesso e senha", "Motores", "Limites do plano", "Modelos e Cyno", "Avisos", "Sistema", "Aparência e atalhos"]);
@@ -238,6 +238,12 @@ describe("avisos de estados incomuns", () => {
   it("nada de aviso quando está tudo no padrão (ou o dado ainda não chegou)", () => {
     expect(settingsWarnings({ auth: { enabled: true }, remote: true, workspaceName: "A", access: quiet })).toEqual([]);
     expect(settingsWarnings({ auth: null, remote: true, workspaceName: null, access: null })).toEqual([]);
+  });
+
+  it("terminal do Maestro ligado também avisa", () => {
+    const warnings = settingsWarnings({ auth: { enabled: true }, remote: false, workspaceName: "Principal", access: { terminal: false, allowLocalNetwork: false, maestroTerminal: true } });
+    expect(warnings.map((warning) => [warning.id, warning.section])).toEqual([["terminal-maestro", "acesso"]]);
+    expect(warnings[0]!.text).toMatch(/Maestro/);
   });
 
   it("terminal ligado, rede local liberada e senha desligada", () => {
@@ -307,6 +313,8 @@ describe("seção Histórico", () => {
     expect(retentionOptions("approvals", 7)).toEqual([1, 3, 7, 14, 30, 0]);
     expect(retentionOptions("approvals", 10)).toEqual([1, 3, 7, 10, 14, 30, 0]);
     expect(retentionOptions("logs", 45)).toEqual([7, 30, 45, 90, 180, 365, 0]);
+    expect(retentionOptions("deletedWorkspaces", 7)).toEqual([1, 3, 7, 14, 30, 90, 0]);
+    expect(retentionOptions("deletedWorkspaces", 10)).toEqual([1, 3, 7, 10, 14, 30, 90, 0]);
   });
 });
 
@@ -340,6 +348,8 @@ describe("seções novas: Cyno e Conectores locais", () => {
     expect(settingsSectionFromHash("#/configuracoes/primeiro-uso")).toBe("primeiro-uso");
     expect(searchSettings("teto de turnos").map((option) => option.section)).toContain("cyno-ajustes");
     expect(searchSettings("stdio").map((option) => option.section)).toContain("conectores-locais");
+    expect(settingsSectionFromHash("#/configuracoes/remote-control")).toBe("remote-control");
+    expect(searchSettings("remote control").map((option) => option.section)).toContain("remote-control");
     expect(searchSettings("primeiro uso").map((option) => option.section)).toContain("primeiro-uso");
   });
 });

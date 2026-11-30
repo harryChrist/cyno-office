@@ -39,7 +39,6 @@ import { freebuffFolderName } from "../freebuff/files";
 import type { FreebuffRuntime } from "../freebuff/runtime";
 import { FreebuffTerminal } from "../freebuff/terminal";
 import { PtyTerminal, type PtySpawnFn } from "./pty-terminal";
-import type { FencePolicy } from "./fence";
 import { removeAgentEngineData } from "./engine-homes";
 import { HermesAdapter, type HermesAdapterOptions } from "./hermes-adapter";
 import { OpenClawAdapter, type OpenClawAdapterOptions } from "./openclaw-adapter";
@@ -93,8 +92,11 @@ export type TerminalsConfig = {
 
 export type MaestroPtyConfig = {
   enabled: boolean;
-  /** `--remote-control "<Maestro · workspace>"` (padrão: ligado). */
-  remoteControl?: boolean;
+  /**
+   * `--remote-control "<Maestro · workspace>"` (padrão: desligado). Uma função é relida a cada subida do terminal (a tela
+   * Configurações liga e desliga sem reiniciar o servidor).
+   */
+  remoteControl?: boolean | (() => boolean);
   /** Pasta de projetos do Claude Code (`~/.claude/projects`): a conversa estruturada vem de lá. */
   projectsDir: string;
   spawn?: PtySpawnFn;
@@ -179,23 +181,9 @@ type Entry = {
   restartTimer?: ReturnType<typeof setInterval>;
 };
 
-/** O que o serviço de scripts usa de um agente (veja `TerminalManager.scriptContext`). */
-export type ScriptAgentContext = {
-  agentId: string;
-  agentName: string;
-  /** Pasta do agente (cwd padrão do script). */
-  cwd: string;
-  /** Pastas de trabalho efetivas do agente que existem no disco. */
-  folders: { path: string; write: boolean }[];
-  /** O terminal está ligado para este agente (workspace E agente)? Sem isso nenhum script roda. */
-  terminal: boolean;
-  /** A cerca de arquivos do agente (só OpenClaw e Hermes, e só onde o computador tem Landlock). */
-  fence?: { policy: FencePolicy; python: string };
-};
-
 /** Acesso de uma subida: o do workspace E o do agente, com os domínios da política. */
-export function terminalAccess(workspace: WorkspaceAccess, agent: Agent): TerminalAccess {
-  const { internet, browser, terminal } = effectiveAccess(workspace, agent);
+export function terminalAccess(workspace: WorkspaceAccess, agent: Agent, maestro = false): TerminalAccess {
+  const { internet, browser, terminal } = effectiveAccess(workspace, agent, { maestro });
   return {
     internet,
     browser,
@@ -207,8 +195,8 @@ export function terminalAccess(workspace: WorkspaceAccess, agent: Agent): Termin
 }
 
 /** Assinatura do que só vale numa subida nova do processo: modelo, esforço e o acesso (internet, terminal, domínios…). */
-export function runConfigOf(agent: Agent, workspace: WorkspaceAccess, folders: readonly WorkFolder[] = []): string {
-  return JSON.stringify([agent.model ?? "", agent.effort ?? "", terminalAccess(workspace, agent), effectiveFolders(folders, agent).map((folder) => [folder.path, folder.write])]);
+export function runConfigOf(agent: Agent, workspace: WorkspaceAccess, folders: readonly WorkFolder[] = [], maestro = false): string {
+  return JSON.stringify([agent.model ?? "", agent.effort ?? "", terminalAccess(workspace, agent, maestro), effectiveFolders(folders, agent).map((folder) => [folder.path, folder.write])]);
 }
 
 /**
@@ -312,7 +300,7 @@ export class TerminalManager {
           maxRetries: this.deps.config.maxRetries,
           backoffMs: this.deps.config.backoffMs,
           stopGraceMs: this.deps.config.stopGraceMs,
-          remoteControlName: () => (pty.remoteControl === false ? undefined : (this.deps.maestroSessionName?.() ?? remoteControlName(this.deps.workspaceName()))),
+          remoteControlName: () => (!remoteControlOn(pty.remoteControl) ? undefined : (this.deps.maestroSessionName?.() ?? remoteControlName(this.deps.workspaceName()))),
           spawn: pty.spawn,
           pollMs: pty.pollMs,
           readyTimeoutMs: pty.readyTimeoutMs,
@@ -552,7 +540,7 @@ export class TerminalManager {
       void this.dispose(agent.id);
       return;
     }
-    if (entry.runConfig !== undefined && entry.runConfig !== runConfigOf(agent, this.workspaceAccess(), this.workspaceFolders())) this.restartWhenFree(entry);
+    if (entry.runConfig !== undefined && entry.runConfig !== runConfigOf(agent, this.workspaceAccess(), this.workspaceFolders(), isMaestroAgent(this.deps.state.read(), agent))) this.restartWhenFree(entry);
   }
 
   /** O acesso do workspace mudou: cada terminal vivo cuja configuração mudou reinicia quando estiver livre. */
@@ -566,31 +554,6 @@ export class TerminalManager {
 
   private workspaceFolders(): readonly WorkFolder[] {
     return this.deps.folders?.() ?? [];
-  }
-
-  /**
-   * O que o serviço de scripts precisa saber de um agente para rodar um comando com o MESMO poder do terminal dele (nunca mais): a pasta,
-   * as pastas de trabalho, se o terminal está ligado (efetivo: workspace E agente) e, nos motores cercados (OpenClaw, Hermes), a cerca que o
-   * adaptador daria a ele. Sem cerca neste computador (ou no motor): `fence` ausente, e o script roda sem ela, como o próprio agente.
-   */
-  async scriptContext(agentId: string): Promise<ScriptAgentContext | undefined> {
-    const agent = this.deps.state.read().agents.find((candidate) => candidate.id === agentId);
-    if (!agent) return undefined;
-    const engine = agentEngine(agent);
-    const access = terminalAccess(this.workspaceAccess(), agent);
-    const agentDir = this.deps.paths.agentDir(agentId);
-    const cwd = engine === "freebuff" ? path.join(agentDir, freebuffFolderName(this.deps.workspaceId, agentId)) : agentDir;
-    const folders = await this.usableFolders(agent);
-    let fence: ScriptAgentContext["fence"];
-    if (access.terminal && (engine === "openclaw" || engine === "hermes")) {
-      try {
-        const spec: TerminalSpec = { agentId, cwd, systemPrompt: "", mcpConfigFile: path.join(cwd, "mcp.json"), tools: [], access, ...(folders.length > 0 ? { folders } : {}) };
-        fence = this.oneShotAdapter(engine)?.fence?.(spec);
-      } catch (error) {
-        this.deps.log.warn({ err: error, agentId }, "não foi possível montar a cerca do script; ele roda sem cerca");
-      }
-    }
-    return { agentId, agentName: agent.name, cwd, folders: folders.map((folder) => ({ path: folder.path, write: folder.write })), terminal: access.terminal, ...(fence ? { fence } : {}) };
   }
 
   /** Pastas que já foram avisadas como sumidas (agente + caminho): o aviso sai uma vez, não a cada subida. */
@@ -737,14 +700,15 @@ export class TerminalManager {
     // Skills da Biblioteca: cópia na pasta do agente + uma linha de índice no fim das instruções.
     const skills = this.deps.skillsFor?.(agentId) ?? [];
     const systemPrompt = withSkillsIndex(basePrompt, skills);
-    if (entry) entry.runConfig = runConfigOf(agent, access, this.workspaceFolders());
+    const maestro = isMaestroAgent(state, agent);
+    if (entry) entry.runConfig = runConfigOf(agent, access, this.workspaceFolders(), maestro);
     const spec: TerminalSpec = {
       ...base,
       tools,
       systemPrompt,
       ...(agent.model ? { model: agent.model } : {}),
       ...(agent.effort ? { effort: agent.effort } : {}),
-      access: terminalAccess(access, agent),
+      access: terminalAccess(access, agent, maestro),
       ...(folders.length > 0 ? { folders } : {}),
       ...(subagent ? { subagent } : {}),
       mcp: { url: this.deps.config.mcpUrl, token },
@@ -780,6 +744,11 @@ const STOP_FILE = "terminal-stop.json";
 export const STOP_REASONS = { user: "Parado por você", idle: "Parado por ociosidade", restart: "Servidor reiniciado", disposed: "Terminal encerrado" } as const;
 
 /** Nome padrão da sessão do Remote Control do Maestro (o que aparece no app do Claude e em claude.ai/code). */
+/** O Remote Control está ligado? Sem valor (testes antigos) = ligado, como era; a configuração do app passa uma função. */
+function remoteControlOn(value: boolean | (() => boolean) | undefined): boolean {
+  return typeof value === "function" ? value() : value !== false;
+}
+
 export function remoteControlName(workspaceName: string): string {
   return defaultMaestroSessionName(workspaceName);
 }

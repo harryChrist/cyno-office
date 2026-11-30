@@ -1,4 +1,4 @@
-import { mkdir, readdir, rename } from "node:fs/promises";
+import { mkdir, readdir } from "node:fs/promises";
 import path from "node:path";
 import {
   cleanModelDefaults,
@@ -31,6 +31,7 @@ import { EventHub } from "../events/hub";
 import { HttpError } from "../http/errors";
 import { ModelDefaultsStore } from "../models/defaults-store";
 import { platformPaths, rootPaths, type RootPaths } from "../../store/paths";
+import { moveDir } from "../../store/move-dir";
 import { PlatformReports } from "../reports/platform-reports";
 import { readWorkspaceList, WorkspaceRegistry } from "../../store/workspace-registry";
 import { SubscriptionUsageTracker } from "../../engines/usage/subscription-usage";
@@ -335,7 +336,7 @@ export class WorkspaceManager {
   /**
    * Exclui o workspace (pode ser o último: o app fica sem workspace até criar outro), só sem
    * tarefas ativas. Os terminais/CLIs dele param e a pasta vai para excluidos/workspaces/<id>-<data>/
-   * (nada é apagado do disco).
+   * (não é apagada na hora: a limpeza do Histórico a apaga de vez depois do prazo `deletedWorkspacesDays`, 7 dias por padrão).
    */
   async remove(id: string): Promise<void> {
     const runtime = this.get(id);
@@ -352,7 +353,8 @@ export class WorkspaceManager {
     await activeActivity()?.retireWorkspace(id);
     await mkdir(this.paths.deletedWorkspacesDir, { recursive: true });
     const stamp = this.now().toISOString().replace(/[:.]/g, "-");
-    await rename(this.paths.workspaceDir(id), path.join(this.paths.deletedWorkspacesDir, `${id}-${stamp}`));
+    // No Windows a pasta pode estar aberta por um instante (a CLI que acabou de parar, o antivírus): tenta de novo e, se preciso, copia.
+    await moveDir(this.paths.workspaceDir(id), path.join(this.paths.deletedWorkspacesDir, `${id}-${stamp}`));
   }
 
   /** O prazo da lista viva das aprovações mudou: varre todos os workspaces carregados agora (devolve quantas aprovações foram para o arquivo). */

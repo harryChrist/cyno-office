@@ -1,12 +1,15 @@
 import { CYNO_STATUS_LABELS, engineBlockLabel, type CynoState, type WorkspaceProposal } from "@cyno/shared";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type RefObject } from "react";
-import { cynoChatItems, cynoThinking, type CynoChatItem, type CynoWorkStep } from "../../agentWork/cynoChat";
+import { cynoChatItems, cynoLivePhase, type CynoChatItem, type CynoLivePhase, type CynoWorkStep } from "../../agentWork/cynoChat";
 import { clockLabel } from "../../agentWork/timelineLogic";
 import { useCynoStore } from "../../store/cynoStore";
 import { useFirstUseReviewStore } from "../../store/firstUseReviewStore";
 import { useWorkspaceStore } from "../../store/workspaceStore";
+import { DictationStatus, MicButton } from "../../dictation/MicButton";
+import { useDictation } from "../../dictation/useDictation";
 import { Markdown } from "../../ui/markdown/Markdown";
 import { CynoPet } from "./CynoPet";
+import { ConversationsButton, ConversationsPanel } from "./CynoConversations";
 import { CynoModelPicker } from "./CynoModelPicker";
 import { ConfirmationCard, PendingDecisions, ProposalCard } from "./DecisionCards";
 import { RequestCard } from "./RequestsPanel";
@@ -23,6 +26,8 @@ import "./cyno.css";
 import "./cynoSkin.css";
 
 const STICK_PX = 64;
+/** A que distância do topo o chat começa a buscar as falas anteriores. */
+const OLDER_TRIGGER_PX = 200;
 const noWiki = () => null;
 const MAX_CHARS = 8000;
 
@@ -65,7 +70,10 @@ function Step({ step, now }: { step: CynoWorkStep; now: Date }) {
 /** O trabalho do Cyno entre a fala e a resposta: aberto e ao vivo enquanto trabalha, recolhido depois. */
 function Work({ item, now }: { item: Extract<CynoChatItem, { kind: "work" }>; now: Date }) {
   const tools = item.steps.filter((step) => step.kind === "tool").length;
-  const summary = item.live ? (tools > 0 ? `Trabalhando · ${tools} ${tools === 1 ? "ferramenta" : "ferramentas"}` : "Trabalhando…") : tools > 0 ? `Trabalhou · ${tools} ${tools === 1 ? "ferramenta" : "ferramentas"}` : "Trabalho do Cyno";
+  // Ao vivo, o cabeçalho diz o que está acontecendo agora: a ferramenta que roda, ou "pensando" entre uma e outra.
+  const running = item.steps.findLast((step) => step.running);
+  const count = `${tools} ${tools === 1 ? "ferramenta" : "ferramentas"}`;
+  const summary = item.live ? (running ? `${running.label} · ${count}` : tools > 0 ? `Pensando · ${count} até agora` : "Pensando…") : tools > 0 ? `Trabalhou · ${tools} ${tools === 1 ? "ferramenta" : "ferramentas"}` : "Trabalho do Cyno";
   return (
     <li className="cyno-work-item">
       <details className={`cyno-work${item.live ? " cyno-work--live" : ""}`} open={item.live} data-testid="cyno-work" data-live={item.live ? "true" : undefined}>
@@ -157,6 +165,31 @@ function Item({ item, now, onAdjust }: { item: CynoChatItem; now: Date; onAdjust
   );
 }
 
+const PHASE_LABELS: Record<CynoLivePhase["phase"], string> = { waking: "Acordando o Cyno", thinking: "Pensando", writing: "Escrevendo a resposta" };
+
+/** O indicador ao vivo no fim do chat: a fase em que o Cyno está e há quantos segundos o dono falou (a CLI não entrega o raciocínio em texto). */
+function LiveStatus({ live }: { live: CynoLivePhase }) {
+  const [tick, setTick] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setTick(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const seconds = live.since ? Math.max(0, Math.floor((tick - Date.parse(live.since)) / 1000)) : 0;
+  return (
+    <li className="mchat__msg mchat__msg--agent" aria-live="polite" data-testid="cyno-thinking" data-phase={live.phase}>
+      <div className="mchat__bubble mchat__bubble--thinking cyno-live">
+        <span className="cyno-live__dots" aria-hidden="true">
+          <i />
+          <i />
+          <i />
+        </span>
+        <span>{PHASE_LABELS[live.phase]}…</span>
+        {live.since && seconds >= 3 && <span className="cyno-live__time">{seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}min ${String(seconds % 60).padStart(2, "0")}s`}</span>}
+      </div>
+    </li>
+  );
+}
+
 function Empty({ state, onPick }: { state: CynoState | null; onPick: (text: string) => void }) {
   return (
     <div className="cyno-empty" data-testid="cyno-empty">
@@ -177,7 +210,7 @@ function Empty({ state, onPick }: { state: CynoState | null; onPick: (text: stri
 }
 
 /** A caixa de mensagem: Enter envia, Shift+Enter quebra a linha. */
-function Composer({ text, setText, inputRef, blocked, waking }: { text: string; setText: (text: string) => void; inputRef: RefObject<HTMLTextAreaElement | null>; blocked: boolean; waking: boolean }) {
+function Composer({ text, setText, inputRef, blocked, waking, away, onJump, onSent }: { text: string; setText: (text: string) => void; inputRef: RefObject<HTMLTextAreaElement | null>; blocked: boolean; waking: boolean; away: boolean; onJump: () => void; onSent: () => void }) {
   const inputId = useId();
   const send = useCynoStore((state) => state.send);
   const sending = useCynoStore((state) => state.sending);
@@ -185,9 +218,14 @@ function Composer({ text, setText, inputRef, blocked, waking }: { text: string; 
   const clearError = useCynoStore((state) => state.clearError);
   const trimmed = text.trim();
   const canSend = trimmed.length > 0 && trimmed.length <= MAX_CHARS && !sending;
+  // Ditado por voz: a fala só escreve na caixa (com o trecho interino ao vivo); enviar continua sendo do dono.
+  const dictation = useDictation({ value: text, onChange: setText, inputRef });
 
   const submit = async () => {
     if (!canSend) return;
+    dictation.cancel();
+    // Ao enviar, a conversa volta a acompanhar o fim (mesmo que a pessoa tivesse rolado para cima).
+    onSent();
     if (await send(trimmed)) setText("");
     inputRef.current?.focus();
   };
@@ -209,6 +247,13 @@ function Composer({ text, setText, inputRef, blocked, waking }: { text: string; 
       <label htmlFor={inputId} className="sr-only">
         Mensagem para o Cyno
       </label>
+      {away && (
+        <button type="button" className="cyno-jump" onClick={onJump} aria-label="Ir para o fim da conversa" data-testid="cyno-jump">
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+            <path d="M12 5v14M6 13l6 6 6-6" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </button>
+      )}
       <div className="cyno-compose__box">
         <textarea
           ref={inputRef}
@@ -220,11 +265,14 @@ function Composer({ text, setText, inputRef, blocked, waking }: { text: string; 
           placeholder="Mensagem para o Cyno…"
           onChange={(event) => {
             if (error) clearError();
+            // Digitar encerra o ditado: o texto fica como a pessoa deixou.
+            dictation.cancel();
             setText(event.currentTarget.value);
           }}
           onKeyDown={onKeyDown}
           data-testid="cyno-input"
         />
+        <MicButton dictation={dictation} testId="cyno-mic" />
         <button type="submit" className="cyno-compose__send" disabled={!canSend} aria-label="Enviar" data-testid="cyno-send">
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
             <path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
@@ -232,6 +280,7 @@ function Composer({ text, setText, inputRef, blocked, waking }: { text: string; 
           <span className="cyno-compose__send-text">{sending ? "Enviando…" : "Enviar"}</span>
         </button>
       </div>
+      <DictationStatus dictation={dictation} className="cyno-compose__dictation" testId="cyno-dictation-status" />
       {error && (
         <p className="cyno-compose__error" role="alert" data-testid="cyno-error">
           {error}
@@ -240,6 +289,12 @@ function Composer({ text, setText, inputRef, blocked, waking }: { text: string; 
       <p className="cyno-compose__hint">
         <kbd>Enter</kbd> envia · <kbd>Shift</kbd>+<kbd>Enter</kbd> nova linha
         {waking ? " · acordando o Cyno…" : blocked ? " · a mensagem espera o motor voltar" : ""}
+        {trimmed.length > MAX_CHARS * 0.8 && (
+          <span className="cyno-compose__count" data-over={trimmed.length >= MAX_CHARS ? "true" : undefined}>
+            {" "}
+            · {trimmed.length}/{MAX_CHARS}
+          </span>
+        )}
       </p>
     </form>
   );
@@ -330,6 +385,9 @@ export function CynoPage() {
   const state = useCynoStore((store) => store.state);
   const entries = useCynoStore((store) => store.entries);
   const loaded = useCynoStore((store) => store.loaded);
+  const hasOlder = useCynoStore((store) => store.hasOlder);
+  const loadingOlder = useCynoStore((store) => store.loadingOlder);
+  const loadOlder = useCynoStore((store) => store.loadOlder);
   const socket = useCynoStore((store) => store.socket);
   const connect = useCynoStore((store) => store.connect);
   const newConversation = useCynoStore((store) => store.newConversation);
@@ -351,7 +409,6 @@ export function CynoPage() {
   // Celular: o painel é uma folha que sobe de baixo; no computador este estado não faz nada.
   const [sheet, setSheet] = useState(false);
   const picked = useRef(false);
-  const [confirming, setConfirming] = useState(false);
   const [cityOpen, setCityOpen] = useState(false);
   const cityButton = useRef<HTMLButtonElement>(null);
   const closeCity = useCallback(() => {
@@ -371,8 +428,9 @@ export function CynoPage() {
 
   const working = state?.status === "working";
   const waking = state?.status === "waking";
-  const items = useMemo(() => cynoChatItems(entries, working || waking), [entries, working, waking]);
-  const thinking = cynoThinking(items, working, waking);
+  // Sem teto na tela: quanto aparece é o que o store carregou (as recentes e as páginas anteriores que a pessoa buscou rolando para cima).
+  const items = useMemo(() => cynoChatItems(entries, working || waking, Number.POSITIVE_INFINITY), [entries, working, waking]);
+  const live = cynoLivePhase(items, working, waking);
   const conversationEmpty = items.length === 0 || Boolean(state?.newConversation);
   const workspaceCount = workspaces?.length ?? 0;
   const screenMode = cynoScreenMode({
@@ -380,6 +438,7 @@ export function CynoPage() {
     workspaceCount,
     conversationLoaded: loaded,
     conversationEmpty,
+    newConversationPending: Boolean(state?.newConversation),
     chatOpen,
     reviewMode,
   });
@@ -424,17 +483,61 @@ export function CynoPage() {
 
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
+  // Distância até o fim de antes de buscar as falas anteriores: depois que elas entram no topo, a conversa volta a ficar
+  // no mesmo ponto (sem pular), em vez de a tela ir parar no começo do que acabou de chegar.
+  const keepFromBottom = useRef<number | null>(null);
   useLayoutEffect(() => {
     const element = scroller.current;
-    if (element && stick.current) element.scrollTop = element.scrollHeight;
+    if (!element) return;
+    if (keepFromBottom.current !== null && !loadingOlder) {
+      element.scrollTop = element.scrollHeight - keepFromBottom.current;
+      keepFromBottom.current = null;
+    } else if (stick.current) element.scrollTop = element.scrollHeight;
   });
+  const requestOlder = () => {
+    const element = scroller.current;
+    if (!element || !hasOlder || loadingOlder) return;
+    keepFromBottom.current = element.scrollHeight - element.scrollTop;
+    void loadOlder();
+  };
+  // Poucas falas e sem barra de rolagem: ninguém consegue rolar até o topo, então busca as anteriores até encher a tela (ou acabar).
+  useEffect(() => {
+    const element = scroller.current;
+    if (!element || !hasOlder || loadingOlder || !loaded) return;
+    if (element.scrollHeight <= element.clientHeight + 8) {
+      keepFromBottom.current = element.scrollHeight - element.scrollTop;
+      void loadOlder();
+    }
+  }, [entries, hasOlder, loadingOlder, loaded, loadOlder]);
+  // Rolou para cima: aparece o botão "ir para o fim" e a conversa para de descer sozinha.
+  const [away, setAway] = useState(false);
   const onScroll = () => {
     const element = scroller.current;
-    if (element) stick.current = element.scrollHeight - element.scrollTop - element.clientHeight < STICK_PX;
+    if (!element) return;
+    stick.current = element.scrollHeight - element.scrollTop - element.clientHeight < STICK_PX;
+    setAway(!stick.current);
+    // Chegou perto do topo: busca a página anterior (a conversa abre só com as falas mais recentes).
+    if (element.scrollTop < OLDER_TRIGGER_PX) requestOlder();
   };
+  const jumpToEnd = () => {
+    const element = scroller.current;
+    if (!element) return;
+    stick.current = true;
+    setAway(false);
+    element.scrollTo({ top: element.scrollHeight, behavior: "smooth" });
+  };
+  const followEnd = () => {
+    stick.current = true;
+    setAway(false);
+  };
+  // Abriu o chat no computador: o cursor já está na caixa (no celular não, para não subir o teclado sozinho).
+  useEffect(() => {
+    if (screenMode !== "chat") return;
+    if (typeof window.matchMedia === "function" && !window.matchMedia("(pointer: fine)").matches) return;
+    inputRef.current?.focus({ preventScroll: true });
+  }, [screenMode]);
 
   const startNew = async () => {
-    setConfirming(false);
     await newConversation();
     // Sem workspace, "Nova conversa" volta para a tela de boas-vindas (com a caixa subindo para o centro).
     withViewTransition(() => closeChat());
@@ -444,6 +547,7 @@ export function CynoPage() {
     return (
       <section className="page page--fill cyno cyno--first-use" aria-label="Cyno" data-testid="cyno-page">
         <FirstUseScreen state={state} now={now} />
+        <ConversationsPanel now={now} />
       </section>
     );
   }
@@ -472,27 +576,19 @@ export function CynoPage() {
             </div>
             <div className="cyno-head__tools">
               {state && <CynoModelPicker choice={state.choice} />}
-              <button ref={cityButton} type="button" className="ui-button ui-button--ghost cyno-new cyno-city-btn" onClick={() => setCityOpen(true)} aria-haspopup="dialog" data-testid="cyno-city-open">
+              <ConversationsButton />
+              <button ref={cityButton} type="button" className="ui-button ui-button--ghost cyno-new cyno-city-btn" onClick={() => setCityOpen(true)} aria-haspopup="dialog" aria-label="Cidade" title="Cidade" data-testid="cyno-city-open">
                 <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
                   <path d="M4 21V9l6-4v16M10 21V3l10 5v13M3 21h18M14 11h2M14 15h2" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
                 </svg>
-                Cidade
+                <span className="cyno-btn__label">Cidade</span>
               </button>
-              {confirming ? (
-                <span className="cyno-confirm" role="group" aria-label="Confirmar nova conversa">
-                  <span className="cyno-confirm__text">O Cyno esquece esta conversa?</span>
-                  <button type="button" className="ui-button ui-button--ghost" onClick={() => setConfirming(false)}>
-                    Não
-                  </button>
-                  <button type="button" className="ui-button cyno-solid" onClick={() => void startNew()} data-testid="cyno-new-confirm">
-                    Sim, começar do zero
-                  </button>
-                </span>
-              ) : (
-                <button type="button" className="ui-button ui-button--ghost cyno-new" onClick={() => setConfirming(true)} disabled={!state || state.newConversation} title={state?.newConversation ? "A próxima mensagem já abre uma conversa nova" : "Começar uma conversa nova (o Cyno não lembra da atual)"} data-testid="cyno-new">
-                  {state?.newConversation ? "Nova conversa na próxima mensagem" : "Nova conversa"}
-                </button>
-              )}
+              <button type="button" className="ui-button ui-button--ghost cyno-new" onClick={() => void startNew()} disabled={!state || state.newConversation} title={state?.newConversation ? "Você já está numa conversa nova: ela abre na próxima mensagem" : "Abrir uma conversa nova (a atual fica em Conversas)"} aria-label="Nova conversa" data-testid="cyno-new">
+                <svg className="cyno-btn__icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                  <path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+                </svg>
+                <span className="cyno-btn__label">{state?.newConversation ? "Conversa nova" : "Nova conversa"}</span>
+              </button>
             </div>
           </header>
 
@@ -507,18 +603,17 @@ export function CynoPage() {
                 <Empty state={state} onPick={pick} />
               ) : (
                 <ol className="mchat__list cyno-list">
+                  <li className="cyno-older" aria-live="polite" data-testid="cyno-older">
+                    {loadingOlder ? "Carregando conversas anteriores…" : hasOlder ? "Role para cima para ver mais" : "Início da conversa"}
+                  </li>
                   {items.map((item) => (
                     <Item key={item.id} item={item} now={now} onAdjust={adjust} />
                   ))}
-                  {thinking && (
-                    <li className="mchat__msg mchat__msg--agent" aria-live="polite" data-testid="cyno-thinking">
-                      <div className="mchat__bubble mchat__bubble--thinking">{waking ? "Acordando o Cyno…" : "O Cyno está respondendo…"}</div>
-                    </li>
-                  )}
+                  {live && <LiveStatus live={live} />}
                 </ol>
               )}
             </div>
-            <Composer text={draft} setText={setDraft} inputRef={inputRef} blocked={state?.block !== undefined} waking={waking} />
+            <Composer text={draft} setText={setDraft} inputRef={inputRef} blocked={state?.block !== undefined} waking={waking} away={away} onJump={jumpToEnd} onSent={followEnd} />
           </div>
         </div>
 
@@ -538,6 +633,7 @@ export function CynoPage() {
         <CynoSide now={now} tab={tab} onTab={chooseTab} counts={counts} onCollapse={() => setSideCollapsed(true)} sheet={sheet} onClose={() => setSheet(false)} />
       </div>
       {cityOpen && <CityDialog onClose={closeCity} />}
+      <ConversationsPanel now={now} />
     </section>
   );
 }

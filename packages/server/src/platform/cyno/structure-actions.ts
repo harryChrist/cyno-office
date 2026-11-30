@@ -85,7 +85,7 @@ export class StructureActions {
       workspace: workspace.name,
       details: [
         "Os terminais dos agentes e do Maestro param e o workspace sai da plataforma.",
-        "A pasta não é apagada do disco: vai para a lixeira da plataforma (excluidos/workspaces).",
+        "A pasta não é apagada na hora: vai para a lixeira da plataforma (excluidos/workspaces) e é apagada de vez depois do prazo das Configurações (7 dias, por padrão).",
         ...(active > 0 ? [`Há ${plural(active, "tarefa em andamento", "tarefas em andamento")}: o servidor só apaga quando terminarem.`] : []),
       ],
     };

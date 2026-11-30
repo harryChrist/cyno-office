@@ -123,7 +123,7 @@ export function dataPaths(root: string): DataPaths {
  * Raiz de DATA_DIR:
  * - workspaces.json: lista de workspaces ({ id, name, createdAt });
  * - workspaces/<id>/: os dados de cada workspace (office.json, schema.json, tasks/, projects/, for-you/, calendar.json, for-you-types.json, brains/, logs/, agents/), veja dataPaths;
- * - excluidos/workspaces/: pastas de workspaces excluídos (nada é apagado de verdade).
+ * - excluidos/workspaces/: pastas de workspaces excluídos; a limpeza do Histórico apaga as mais velhas que o prazo (padrão 7 dias).
  */
 export type RootPaths = {
   root: string;

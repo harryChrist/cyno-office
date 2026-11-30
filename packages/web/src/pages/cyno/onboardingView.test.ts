@@ -216,6 +216,13 @@ describe("onboardingView: showFirstUse e cynoScreenMode", () => {
     }
   });
 
+  it("com workspace, 'Nova conversa' clicada volta para a tela inicial até a próxima mensagem (chatOpen devolve o chat)", () => {
+    const pending = { ...base, workspaceCount: 2, conversationEmpty: false, newConversationPending: true };
+    expect(cynoScreenMode(pending)).toBe("first-use");
+    expect(showFirstUse(pending)).toBe(true);
+    expect(cynoScreenMode({ ...pending, chatOpen: true })).toBe("chat");
+  });
+
   it("modo de revisão ligado força a tela de primeiro uso mesmo com workspaces, conversa e lista carregando", () => {
     for (const input of [
       { ...base, workspaceCount: 3, conversationEmpty: false, reviewMode: true },

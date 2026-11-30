@@ -63,13 +63,68 @@ export type CynoState = {
 /** O que `GET /api/cyno` e o primeiro evento do websocket entregam. */
 export type CynoSnapshot = { state: CynoState; entries: AgentLogEntry[] };
 
+/**
+ * `GET /api/cyno/history?before=<id>&limit=<n>`: a página de entradas da conversa aberta que vem antes da entrada `before`
+ * (as mais antigas primeiro, no máximo `limit`). O chat abre só com as mais recentes e busca as anteriores quando a pessoa
+ * rola para cima; `hasMore` diz se ainda há mais antigas no disco.
+ */
+export const CYNO_HISTORY_PATH = "/api/cyno/history";
+export const CYNO_HISTORY_PAGE = 60;
+export const cynoHistoryQuerySchema = z.object({
+  before: z.string().min(1).max(128),
+  limit: z.coerce.number().int().min(1).max(200).default(CYNO_HISTORY_PAGE),
+});
+export type CynoHistoryResponse = { entries: AgentLogEntry[]; hasMore: boolean };
+
+/** Rotas das conversas do Cyno (lista e abrir uma antiga; todas atrás da senha do app). */
+export const CYNO_CONVERSATIONS_PATH = "/api/cyno/conversations";
+
+/**
+ * Uma conversa do Cyno na lista: cada uma tem a própria sessão da CLI (a do Claude Code ou do Antigravity), então abrir
+ * uma antiga retoma o histórico que a própria CLI guarda.
+ */
+export type CynoConversationView = {
+  id: string;
+  /** A primeira fala do dono, resumida ("" enquanto a conversa é nova e ninguém falou nela). */
+  title: string;
+  createdAt: string;
+  /** A última vez que o dono falou nela. */
+  updatedAt: string;
+  /** É a conversa aberta agora. */
+  active: boolean;
+  /** Ninguém falou nela ainda. */
+  empty: boolean;
+  /** A CLI dona da sessão ("claude", "gemini"...), quando já houve resposta. */
+  provider?: string;
+};
+
+export type CynoConversationsResponse = { conversations: CynoConversationView[] };
+
+/**
+ * As falas de uma conversa (a pré-visualização do painel, sem abri-la): `GET /api/cyno/conversations/:id/preview`. Sem `before`
+ * vêm as mais recentes; com `before=<id de fala>`, a página que veio antes dela (as mais antigas primeiro). `hasMore` diz se
+ * ainda há falas mais antigas, e o painel as busca quando a pessoa rola para cima.
+ */
+export type CynoConversationPreview = { id: string; messages: { id: string; from: "user" | "agent"; text: string; at: string }[]; hasMore: boolean };
+export const CYNO_PREVIEW_PAGE = 20;
+export const cynoPreviewQuerySchema = z.object({
+  before: z.string().min(1).max(128).optional(),
+  limit: z.coerce.number().int().min(1).max(50).default(CYNO_PREVIEW_PAGE),
+});
+
+/** PATCH /api/cyno/conversations/:id (renomear). */
+export const renameCynoConversationBodySchema = z.strictObject({ title: z.string().trim().min(1, "O título está vazio").max(80) });
+
 /** Eventos do websocket do Cyno (`/api/cyno/ws`). */
 export type CynoServerEvent =
   | AgendaServerEvent
   | AttentionServerEvent
   | MuralServerEvent
   | JointServerEvent
-  | ({ type: "cyno:snapshot" } & CynoSnapshot)
+  /** `replace`: trocou de conversa, então as entradas substituem as da tela (e não se juntam a elas, como numa reconexão). */
+  | ({ type: "cyno:snapshot"; replace?: boolean } & CynoSnapshot)
+  /** A lista de conversas mudou (nova conversa, trocou, o título apareceu). */
+  | { type: "cyno:conversations"; conversations: CynoConversationView[] }
   | { type: "cyno:log"; entry: AgentLogEntry }
   | { type: "cyno:status"; state: CynoState }
   | { type: "cyno:cards"; workspaces: string[] }
@@ -80,7 +135,7 @@ export type CynoServerEvent =
   /** As propostas de workspace mudaram (a lista recente inteira, pequena). */
   | { type: "cyno:proposals"; proposals: WorkspaceProposal[] };
 
-export const CYNO_EVENT_TYPES = ["cyno:snapshot", "cyno:log", "cyno:status", "cyno:cards", "cyno:requests", "cyno:confirmations", "cyno:proposals", ...AGENDA_EVENT_TYPES, ...ATTENTION_EVENT_TYPES, ...MURAL_EVENT_TYPES, ...JOINT_EVENT_TYPES] as const;
+export const CYNO_EVENT_TYPES = ["cyno:snapshot", "cyno:conversations", "cyno:log", "cyno:status", "cyno:cards", "cyno:requests", "cyno:confirmations", "cyno:proposals", ...AGENDA_EVENT_TYPES, ...ATTENTION_EVENT_TYPES, ...MURAL_EVENT_TYPES, ...JOINT_EVENT_TYPES] as const;
 
 /** Lê uma mensagem do websocket do Cyno; null se não for um evento conhecido. */
 export function parseCynoEvent(raw: unknown): CynoServerEvent | null {
@@ -139,6 +194,20 @@ export type CynoSettingsResponse = {
   day: string;
   /** `CYNO_IDLE_MS` no ambiente manda sobre os minutos até dormir (só testes e implantações especiais). */
   idleFromEnv: boolean;
+};
+
+/**
+ * GET/PUT/DELETE /api/settings/remote-control: o Remote Control do Claude Code (a mesma sessão do Maestro no app do Claude e em
+ * claude.ai/code) ligado nos Maestros? Só existe no Claude Code: o Antigravity e os outros motores não têm. Padrão: desligado.
+ */
+export const REMOTE_CONTROL_PATH = "/api/settings/remote-control";
+export const updateRemoteControlBodySchema = z.strictObject({ enabled: z.boolean() });
+export type RemoteControlSettingResponse = {
+  enabled: boolean;
+  /** De onde vem o valor: o que o dono escolheu na tela ("owner") ou o `MAESTRO_REMOTE_CONTROL` do `.env` ("env"). */
+  source: "owner" | "env";
+  /** O valor do `.env` (o padrão enquanto o dono não escolher). */
+  envDefault: boolean;
 };
 
 /** GET/PUT /api/settings/connectors-stdio: os conectores locais (comando na máquina) estão ligados? */

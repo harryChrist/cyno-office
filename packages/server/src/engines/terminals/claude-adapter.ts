@@ -67,6 +67,14 @@ export function claudeReadOnlyRule(folderPath: string): string {
   return `Edit(/${folderPath}/**)`;
 }
 
+/**
+ * Instruções do agente: sempre pelo CLAUDE.md da pasta dele (mesmo texto, regravado por `agentFiles` a cada subida).
+ * Inline estourava o Windows, que recusa linha de comando com mais de 32.767 caracteres (erro 206 ao subir a CLI).
+ */
+export function systemPromptArgs(spec: Pick<TerminalSpec, "cwd">): string[] {
+  return ["--append-system-prompt-file", path.join(spec.cwd, "CLAUDE.md")];
+}
+
 /** `--add-dir <pasta>` de cada pasta de trabalho (o --restricted prende as ferramentas de arquivo ao cwd e a estas pastas). */
 export function claudeFolderArgs(spec: Pick<TerminalSpec, "folders">): string[] {
   return (spec.folders ?? []).flatMap((folder) => ["--add-dir", folder.path]);
@@ -125,7 +133,7 @@ export const DEFAULT_AUTOCOMPACT = "auto";
  *     --allowedTools Read,Write,Edit,Glob,Grep[,WebSearch,WebFetch|WebFetch(domain:…)][,Bash],mcp__office
  *     [--disallowedTools Bash,WebFetch(domain:<bloqueado>)…]
  *     --permission-mode dontAsk --permission-prompts none
- *     --append-system-prompt <CLAUDE.md> --system-prompt-snapshot off
+ *     --append-system-prompt-file <CLAUDE.md> --system-prompt-snapshot off
  *     --session-id <uuid> | --resume <uuid>
  *     [--model <modelo>] --effort <low…> --autocompact auto
  *     [--forward-subagent-text]                  (só com a ferramenta Agent)
@@ -152,7 +160,7 @@ export const DEFAULT_AUTOCOMPACT = "auto";
  *   "permitir?" interativo; o que não está liberado é negado na hora.
  * - Env: sem ANTHROPIC_API_KEY & cia (veja env.ts), CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 e
  *   CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 (não carrega o CLAUDE.md do usuário nem os de pastas acima;
- *   as instruções do agente vão por --append-system-prompt, o mesmo texto do CLAUDE.md da pasta;
+ *   as instruções do agente vão por --append-system-prompt-file, o mesmo texto do CLAUDE.md da pasta;
  *   `--system-prompt-snapshot off` faz instruções editadas valerem também numa sessão retomada).
  */
 export class ClaudeCliAdapter implements CliAdapter, InteractiveCliAdapter {
@@ -181,7 +189,7 @@ export class ClaudeCliAdapter implements CliAdapter, InteractiveCliAdapter {
    *     --tools <ferramentas> --allowedTools <ferramentas>,mcp__office [--disallowedTools Bash,…]
  *     (ferramentas e regras: claudePermissions — arquivos, mais internet e terminal se ligados)
    *     --permission-mode dontAsk
-   *     --append-system-prompt <CLAUDE.md> --system-prompt-snapshot off
+   *     --append-system-prompt-file <CLAUDE.md> --system-prompt-snapshot off
    *     --session-id <uuid> | --resume <uuid>
    *     [--model <modelo>] --effort <…> --autocompact auto
    *     [--remote-control "<Maestro · workspace>"]
@@ -212,8 +220,7 @@ export class ClaudeCliAdapter implements CliAdapter, InteractiveCliAdapter {
       ...(permissions.disallowed.length > 0 ? ["--disallowedTools", permissions.disallowed.join(",")] : []),
       "--permission-mode",
       "dontAsk",
-      "--append-system-prompt",
-      spec.systemPrompt,
+      ...systemPromptArgs(spec),
       "--system-prompt-snapshot",
       "off",
       ...(session.resume ? ["--resume", session.sessionId] : ["--session-id", session.sessionId]),
@@ -256,8 +263,7 @@ export class ClaudeCliAdapter implements CliAdapter, InteractiveCliAdapter {
       "dontAsk",
       "--permission-prompts",
       "none",
-      "--append-system-prompt",
-      spec.systemPrompt,
+      ...systemPromptArgs(spec),
       "--system-prompt-snapshot",
       "off",
       ...(session.resume ? ["--resume", session.sessionId] : ["--session-id", session.sessionId]),
@@ -271,7 +277,7 @@ export class ClaudeCliAdapter implements CliAdapter, InteractiveCliAdapter {
     return { command: this.command_, args };
   }
 
-  /** CLAUDE.md (as mesmas instruções do --append-system-prompt) e o mcp.json do --mcp-config. */
+  /** CLAUDE.md (as mesmas instruções do --append-system-prompt-file) e o mcp.json do --mcp-config. */
   agentFiles({ spec, mcpUrl, token }: { spec: TerminalSpec; mcpUrl: string; token: string }): AgentFile[] {
     const mcp = { mcpServers: { [OFFICE_MCP_SERVER]: { type: "http", url: mcpUrl, headers: { Authorization: `Bearer ${token}` } } } };
     return [

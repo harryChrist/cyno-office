@@ -7,7 +7,7 @@ export const CLAUDE_CODE_WEB = "https://claude.ai/code";
 export function remoteControlView(info: AgentTerminalInfo | undefined): { state: "active" | "waiting" | "off"; label: string; name?: string; href: string; hint: string } | null {
   if (info?.mode !== "pty") return null;
   const remote = info.remote;
-  if (!remote) return { state: "off", label: "Remote Control desligado", href: CLAUDE_CODE_WEB, hint: "Ligue com MAESTRO_REMOTE_CONTROL=1 no server." };
+  if (!remote) return { state: "off", label: "Remote Control desligado", href: CLAUDE_CODE_WEB, hint: "Ligue em Configurações > Remote Control (só no Claude Code)." };
   if (remote.active && (info.status === "idle" || info.status === "busy" || info.status === "starting")) {
     return {
       state: "active",

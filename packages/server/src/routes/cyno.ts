@@ -1,4 +1,4 @@
-import { CYNO_SETTINGS_PATH, updateCynoSettingsBodySchema, type CynoSettingsResponse, JOINT_PATH, jointCancelBodySchema, type JointsResponse, type JointView, CONFIRMATIONS_PATH, PROPOSALS_PATH, type ConfirmationsResponse, type ProposalsResponse, SENT_REQUESTS_PATH, type SentRequestsResponse, CARDS_PATH, PLATFORM_REPORTS_PATH, type PlatformReport, CYNO_PATH, WAITING_PATH, updateCardSummaryBodySchema, type Card, type CardsResponse, type WaitingResponse, CYNO_WS_PATH, WS_HEARTBEAT_WIRE, cynoMessageBodySchema, cynoModelBodySchema, type CynoMessageResponse, type CynoServerEvent, type CynoSnapshot, type CynoState } from "@cyno/shared";
+import { CYNO_CONVERSATIONS_PATH, CYNO_HISTORY_PATH, cynoHistoryQuerySchema, cynoPreviewQuerySchema, type CynoHistoryResponse, renameCynoConversationBodySchema, type CynoConversationPreview, type CynoConversationsResponse, CYNO_SETTINGS_PATH, updateCynoSettingsBodySchema, type CynoSettingsResponse, JOINT_PATH, jointCancelBodySchema, type JointsResponse, type JointView, CONFIRMATIONS_PATH, PROPOSALS_PATH, type ConfirmationsResponse, type ProposalsResponse, SENT_REQUESTS_PATH, type SentRequestsResponse, CARDS_PATH, PLATFORM_REPORTS_PATH, type PlatformReport, CYNO_PATH, WAITING_PATH, updateCardSummaryBodySchema, type Card, type CardsResponse, type WaitingResponse, CYNO_WS_PATH, WS_HEARTBEAT_WIRE, cynoMessageBodySchema, cynoModelBodySchema, type CynoMessageResponse, type CynoServerEvent, type CynoSnapshot, type CynoState } from "@cyno/shared";
 import type { WebSocket } from "@fastify/websocket";
 import type { FastifyInstance } from "fastify";
 import { HttpError } from "../platform/http/errors";
@@ -14,7 +14,12 @@ import { hasPeriodFormat } from "../workspace/reports/period";
  * - GET  /api/cyno                   -> CynoSnapshot (estado e as entradas recentes do chat/atividade)
  * - POST /api/cyno/messages          -> { id } (o dono fala; acorda o Cyno se ele dorme) · 409 sem motor de CLI
  * - GET/PATCH /api/cyno/settings     -> CynoSettingsResponse (minutos até dormir, teto de turnos por dia, resumo opcional; o teto vale de verdade)
- * - POST /api/cyno/new-conversation  -> CynoState (a próxima mensagem abre uma conversa limpa)
+ * - POST /api/cyno/new-conversation  -> CynoState (abre outra conversa vazia; a atual fica na lista)
+ * - GET  /api/cyno/conversations      -> CynoConversationsResponse (as conversas, a aberta marcada)
+ * - GET  /api/cyno/conversations/:id/preview -> CynoConversationPreview (as falas, sem abrir a conversa; `?before=<id>&limit=<n>` traz a página anterior a uma fala)
+ * - PATCH /api/cyno/conversations/:id { title } -> CynoConversationsResponse (renomeia) · 409 se ainda está vazia
+ * - DELETE /api/cyno/conversations/:id -> CynoConversationsResponse (tira da lista; a sessão da CLI continua no disco) · 409 se é a aberta
+ * - POST /api/cyno/conversations/:id/open -> CynoSnapshot (abre uma conversa da lista: o chat volta e a CLI retoma a sessão dela) · 409 se o Cyno trabalha
  * - PUT  /api/cyno/model             -> CynoState (motor/modelo/esforço; reinicia quando livre)
  * - GET  /api/cyno/cards            -> CardsResponse (a ficha de cada workspace, calculada por código)
  * - PUT  /api/cyno/cards/:ws         -> Card (a frase "o que este workspace faz"; só o dono grava por aqui)
@@ -24,6 +29,7 @@ import { hasPeriodFormat } from "../workspace/reports/period";
  * - GET  /api/cyno/joints             -> JointsResponse (os projetos conjuntos, com o estado de cada parte, por código)
  * - POST /api/cyno/joints/:id/cancel|pause|resume -> JointView (o dono cancela, pausa ou retoma o conjunto inteiro)
  * - POST /api/cyno/joints/:id/parts/:ref/retry -> JointView (refaz uma parte que falhou ou foi cancelada)
+ * - GET  /api/cyno/history?before=<id>&limit=<n> -> CynoHistoryResponse (a página de entradas anteriores a `before`, para o chat que rolou para cima)
  * - GET  /api/cyno/confirmations    -> ConfirmationsResponse (as ações perigosas que o Cyno pediu, com a validade)
  * - POST /api/cyno/confirmations/:id/approve -> Confirmation (O OK do dono: executa SÓ os parâmetros gravados, uma vez)
  * - POST /api/cyno/confirmations/:id/reject  -> Confirmation (recusa; nada acontece e o Cyno é avisado)
@@ -46,6 +52,27 @@ export function registerCynoRoutes(app: FastifyInstance, cyno: CynoService, opti
   app.patch(CYNO_SETTINGS_PATH, async (request): Promise<CynoSettingsResponse> => cyno.updateSettings(updateCynoSettingsBodySchema.parse(request.body ?? {})));
 
   app.post(`${CYNO_PATH}/new-conversation`, async (): Promise<CynoState> => cyno.newConversation());
+
+  app.get(CYNO_HISTORY_PATH, async (request): Promise<CynoHistoryResponse> => {
+    const { before, limit } = cynoHistoryQuerySchema.parse(request.query ?? {});
+    return cyno.history(before, limit);
+  });
+
+  app.get(CYNO_CONVERSATIONS_PATH, async (): Promise<CynoConversationsResponse> => ({ conversations: cyno.conversationViews() }));
+
+  app.get(`${CYNO_CONVERSATIONS_PATH}/:id/preview`, async (request): Promise<CynoConversationPreview> => {
+    const { before, limit } = cynoPreviewQuerySchema.parse(request.query ?? {});
+    return cyno.conversationPreview(idOf(request.params), { ...(before === undefined ? {} : { before }), limit });
+  });
+
+  app.patch(`${CYNO_CONVERSATIONS_PATH}/:id`, async (request): Promise<CynoConversationsResponse> => {
+    const { title } = renameCynoConversationBodySchema.parse(request.body ?? {});
+    return { conversations: cyno.renameConversation(idOf(request.params), title) };
+  });
+
+  app.delete(`${CYNO_CONVERSATIONS_PATH}/:id`, async (request): Promise<CynoConversationsResponse> => ({ conversations: cyno.deleteConversation(idOf(request.params)) }));
+
+  app.post(`${CYNO_CONVERSATIONS_PATH}/:id/open`, async (request): Promise<CynoSnapshot> => cyno.openConversation(idOf(request.params)));
 
   app.put(`${CYNO_PATH}/model`, async (request): Promise<CynoState> => {
     const { choice } = cynoModelBodySchema.parse(request.body ?? {});
