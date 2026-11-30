@@ -2,7 +2,7 @@ import { agentAddress, agentEngine, isMaestroAgent, EFFORT_LABELS, effectiveAcce
 
 /**
  * Textos (pt-BR) que os agentes de CLI recebem: as instruções fixas (CLAUDE.md da pasta do agente,
- * passadas por --append-system-prompt no Claude Code; GEMINI.md no Antigravity) e as mensagens de
+ * passadas por --append-system-prompt-file no Claude Code; GEMINI.md no Antigravity) e as mensagens de
  * cada tarefa/pedido.
  */
 
@@ -63,13 +63,6 @@ function terminalRules(agent: Agent, folders: readonly EffectiveFolder[] = []): 
   ];
 }
 
-/** Comando demorado (só agentes de time com o terminal ligado): quem roda é o servidor, com a saída ao vivo para o usuário. */
-function scriptRules(agent: Agent): string[] {
-  return [
-    `- Comando demorado (mais de ~1 minuto: laço sobre muitos itens, esperas entre passos, download, crawler, build ou suíte de testes completa, migração de dados): NÃO rode no seu terminal (${terminalToolLabel(agent)}); use \`start_script(command, title, cwd?, timeout_minutes?)\`. O servidor roda em segundo plano, guarda a saída inteira e o usuário a vê ao vivo e pode parar. Depois acompanhe com \`check_script(id)\` (ele espera novidade) até o estado deixar de ser "running", e só então entregue com \`submit_result\`: o script é parado quando a tarefa termina. Nada de \`ps\`/\`cat\` para espiar. Não serve para comando interativo (ninguém digita nele). Comando rápido continua no seu terminal. \`stop_script(id)\` para um seu; \`list_scripts()\` lista os seus.`,
-  ];
-}
-
 /** Regras do motor para quem CONVERSA com o dono (o Maestro e o Cyno em Freebuff, OpenClaw ou Hermes): o texto do turno é a resposta. */
 function conversationEngineRules(agent: Agent, access: EffectiveAccess): string[] {
   const engine = agentEngine(agent);
@@ -87,9 +80,9 @@ function conversationEngineRules(agent: Agent, access: EffectiveAccess): string[
 }
 
 /** Regras de ferramentas do agente (o que usar, segurança na web e no terminal, e as do motor). */
-export function toolRules(agent: Agent, policy: WorkspaceAccess, conversation = false, folders: readonly EffectiveFolder[] = []): string[] {
-  const access = effectiveAccess(policy, agent);
-  return [toolsRule(agent, access), ...COMMON_RULES, ...(access.internet ? webRules(policy) : []), ...(access.terminal ? terminalRules(agent, folders) : []), ...(access.terminal && !conversation ? scriptRules(agent) : []), ...engineRules(agent, access, conversation)];
+export function toolRules(agent: Agent, policy: WorkspaceAccess, conversation = false, folders: readonly EffectiveFolder[] = [], maestro = false): string[] {
+  const access = effectiveAccess(policy, agent, { maestro });
+  return [toolsRule(agent, access), ...COMMON_RULES, ...(access.internet ? webRules(policy) : []), ...(access.terminal ? terminalRules(agent, folders) : []), ...engineRules(agent, access, conversation)];
 }
 
 /**
@@ -242,7 +235,7 @@ export function maestroPrompt(agent: Agent, workspaceName: string, options: Prom
       "- Mensagens \"Pedido <id>: …\" são pedidos que já chegaram abertos (pela página de Tarefas ou pela API): trabalhe neles direto, sem `open_request`.",
       "- A ficha do workspace (o cartão que o Cyno, o agente da plataforma, lê sem acordar ninguém) tem uma frase \"o que este workspace faz\". Se o `get_team` disser que ela está vazia, ou se o escopo do workspace mudar, escreva-a com `set_workspace_summary(text)` (até 280 caracteres, concreta). Se o usuário já escreveu a dele, a sua vira só uma sugestão: não insista.",
       "- Mudar a estrutura (criar, editar ou remover sala, time ou agente, definir líder, trocar modelo, acesso ou conectores) e mexer no calendário não precisa de pedido: siga as regras abaixo (confirmação do usuário quando pedem).",
-      ...toolRules(agent, policy, true, options.folders),
+      ...toolRules(agent, policy, true, options.folders, true),
     ],
     folderRules(options.folders),
     [

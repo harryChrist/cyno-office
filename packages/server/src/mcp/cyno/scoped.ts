@@ -104,7 +104,7 @@ export function scopedGetTeam(host: ScopedHost): McpTool {
 /**
  * Ferramentas do Maestro que a ponte NÃO oferece ao Cyno: as que ele já tem como ferramenta direta (acima, ou
  * com versão própria na plataforma) e as que só existem para a conversa Maestro ↔ Cyno ↔ dono. O resto do que
- * o Maestro faz (Cérebro, mídia, projetos, tarefas, rotinas, quadros, eventos, scripts, navegador…) passa por aqui.
+ * o Maestro faz (Cérebro, mídia, projetos, tarefas, rotinas, quadros, eventos, navegador…) passa por aqui.
  */
 const BRIDGE_EXCLUDED = new Set<string>([
   ...SCOPED,
@@ -169,7 +169,7 @@ export function maestroToolBridge(host: ScopedHost): McpTool[] {
   const help = defineTool({
     name: "workspace_tools",
     description:
-      "Everything the Maestro of ONE workspace can do (notes of the Brain, media library, projects, tasks, sprints, routines, boards, events, scripts, browser, plans and more) is reachable through this pair: workspace_tools to look, use_workspace_tool to do. Without `tool` it lists the tools (name and one line; `query` filters by word). With `tool` it shows that tool's full description and its JSON input schema, which you need before the first use_workspace_tool call of it.",
+      "Everything the Maestro of ONE workspace can do (notes of the Brain, media library, projects, tasks, sprints, routines, boards, events, browser, plans and more) is reachable through this pair: workspace_tools to look, use_workspace_tool to do. Without `tool` it lists the tools (name and one line; `query` filters by word). With `tool` it shows that tool's full description and its JSON input schema, which you need before the first use_workspace_tool call of it.",
     input: z.object({
       workspace: workspaceField,
       tool: z.string().trim().min(1).max(80).optional().describe("Tool name: shows its full description and input schema"),

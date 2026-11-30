@@ -27,7 +27,7 @@ export const EXTRA_PAGES = [
   { id: "biblioteca", label: "Biblioteca" },
   // O navegador do workspace: atalho (botão no Office e no rodapé da barra), sem item de menu.
   { id: "navegador", label: "Navegador dos agentes" },
-  // Os scripts que os agentes rodam (`#/<ws>/scripts[/<id>]`): atalho da barra e dos painéis dos agentes, sem item de menu.
+  // Os comandos de terminal que os agentes rodaram (`#/<ws>/scripts`).
   { id: "scripts", label: "Scripts dos agentes" },
   // Os arquivos das pastas do workspace, só leitura (`#/<ws>/arquivos[/<raiz>/<caminho>]`): item do grupo Trabalho, depois do Quadro.
   { id: "arquivos", label: "Arquivos" },

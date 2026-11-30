@@ -41,7 +41,7 @@ export * from "./library-skills";
 export * from "./library-apps";
 export * from "./browser";
 export * from "./files";
-export * from "./scripts";
+export * from "./commands";
 export * from "./ws-liveness";
 export * from "./access";
 export * from "./folders";

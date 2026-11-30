@@ -15,7 +15,7 @@ describe("parseServerEvent", () => {
   });
 
   it("lista todos os tipos de evento", () => {
-    expect(SERVER_EVENT_TYPES).toHaveLength(55);
+    expect(SERVER_EVENT_TYPES).toHaveLength(53);
     expect(SERVER_EVENT_TYPES).toContain("project:removed");
     expect(SERVER_EVENT_TYPES).toContain("board:upserted");
     expect(SERVER_EVENT_TYPES).toContain("board:deleted");

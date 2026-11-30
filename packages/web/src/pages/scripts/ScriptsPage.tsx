@@ -1,247 +1,201 @@
-import { isScriptRunning, SCRIPT_LIMITS, type ScriptRun } from "@cyno/shared";
+import { COMMAND_LIMITS, type Agent, type AgentCommand } from "@cyno/shared";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api } from "../../api/client";
+import { api, describeError } from "../../api/client";
 import { useNavStore } from "../../store/navStore";
-import { useScriptsStore } from "../../store/scriptsStore";
+import { useOfficeStore } from "../../store/officeStore";
+import { AvatarSprite } from "../../ui/AvatarSprite";
 import { copyText } from "../../ui/clipboard";
-import { ConfirmDialog } from "../../ui/widgets";
-import { ScriptTerminal } from "./ScriptTerminal";
-import { durationText, groupRuns, parseScriptSub, runNotices, runningCount, sizeLabel, statusText, statusTone, type StatusTone } from "./scriptsView";
+import {
+  COMMANDS_PER_CARD,
+  COMMANDS_POLL_MS,
+  commandDurationText,
+  commandHeadline,
+  commandStatusText,
+  commandTimeText,
+  commandTone,
+  filterCommands,
+  groupByAgent,
+  sinceText,
+  type AgentCommandGroup,
+} from "./scriptsView";
 import "./scripts.css";
 
-const BADGE_TONES: Record<StatusTone, string> = { live: "busy", ok: "success", danger: "danger", warn: "attention", muted: "neutral" };
+const BADGE_TONES = { live: "busy", ok: "success", danger: "danger" } as const;
 
-/** Relógio de 1 s, só enquanto há script rodando (a duração dele anda). */
-function useNowWhile(active: boolean): number {
-  const [now, setNow] = useState(() => Date.now());
+/**
+ * Lê os comandos de terminal dos agentes e relê de tempos em tempos enquanto a página está aberta. O servidor devolve os
+ * mais novos primeiro; a leitura nova substitui a anterior (um comando "rodando" vira "terminou" no lugar).
+ */
+function useCommands(workspaceId: string | undefined): { commands: AgentCommand[] | null; error: string | null } {
+  const [state, setState] = useState<{ workspaceId: string; commands: AgentCommand[] | null; error: string | null }>({ workspaceId: "", commands: null, error: null });
   useEffect(() => {
-    if (!active) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [active]);
-  return now;
+    if (!workspaceId) return;
+    let alive = true;
+    const read = async () => {
+      try {
+        const response = await api.listCommands(COMMAND_LIMITS.maxLimit);
+        if (alive) setState({ workspaceId, commands: response.commands, error: null });
+      } catch (error) {
+        if (alive) setState((current) => ({ workspaceId, commands: current.workspaceId === workspaceId ? current.commands : null, error: describeError(error) }));
+      }
+    };
+    void read();
+    const timer = window.setInterval(() => void read(), COMMANDS_POLL_MS);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [workspaceId]);
+  // Dados de outro workspace não valem para este.
+  return state.workspaceId === workspaceId ? { commands: state.commands, error: state.error } : { commands: null, error: null };
 }
 
-function StatusBadge({ run }: { run: ScriptRun }) {
-  return (
-    <span className={`ui-badge ui-badge--${BADGE_TONES[statusTone(run.status)]}`} data-testid="scripts-status">
-      {statusText(run)}
-    </span>
-  );
-}
-
-function ScriptRow({ run, selected, now, onOpen }: { run: ScriptRun; selected: boolean; now: number; onOpen: () => void }) {
+function CommandRow({ command, now }: { command: AgentCommand; now: number }) {
+  const [copied, setCopied] = useState(false);
+  const tone = commandTone(command.status);
+  const duration = commandDurationText(command);
+  const copy = useCallback(() => {
+    void copyText(command.command).then((ok) => {
+      setCopied(ok);
+      window.setTimeout(() => setCopied(false), 1800);
+    });
+  }, [command.command]);
   return (
     <li>
-      <button
-        type="button"
-        className={`scripts-row${selected ? " scripts-row--selected" : ""}`}
-        aria-current={selected ? "true" : undefined}
-        onClick={onOpen}
-        data-testid="scripts-row"
-        data-script-id={run.id}
-        data-status={run.status}
-      >
-        <span className="scripts-row__top">
-          <span className={`scripts-dot scripts-dot--${statusTone(run.status)}`} aria-hidden="true" />
-          <span className="scripts-row__title">{run.title}</span>
-          <span className="scripts-row__time">{durationText(run, now)}</span>
-        </span>
-        <span className="scripts-row__meta">
-          {run.agentName} · {statusText(run)}
-        </span>
-        <span className="scripts-row__last">{run.lastLine || (isScriptRunning(run) ? "Sem saída ainda" : "Sem saída")}</span>
-      </button>
+      <details className="cmd-row" data-testid="commands-row" data-command-id={command.id} data-status={command.status}>
+        <summary className="cmd-row__summary">
+          <span className={`cmd-dot cmd-dot--${tone}`} aria-hidden="true" />
+          <code className="cmd-row__command">{commandHeadline(command.command)}</code>
+          <span className="cmd-row__meta">
+            {command.subagent && <span className="cmd-row__sub">subagente</span>}
+            <span className="cmd-row__time">{commandTimeText(command.at, now)}</span>
+            <span className={`ui-badge ui-badge--${BADGE_TONES[tone]}`}>
+              {commandStatusText(command.status)}
+              {duration ? ` · ${duration}` : ""}
+            </span>
+          </span>
+        </summary>
+        <div className="cmd-row__body">
+          <div className="cmd-row__block">
+            <pre className="cmd-code" data-testid="commands-full">
+              {command.command}
+            </pre>
+            <button type="button" className="ui-button ui-button--secondary ui-button--small" onClick={copy} data-testid="commands-copy">
+              {copied ? "Copiado" : "Copiar"}
+            </button>
+          </div>
+          {command.output ? (
+            <pre className="cmd-code cmd-code--output" data-testid="commands-output">
+              {command.output}
+            </pre>
+          ) : (
+            <p className="cmd-row__none">{command.status === "running" ? "Ainda sem resposta." : "Sem saída guardada."}</p>
+          )}
+        </div>
+      </details>
     </li>
   );
 }
 
-function ScriptList({ runs, selectedId, now, onOpen }: { runs: ScriptRun[]; selectedId: string | null; now: number; onOpen: (id: string) => void }) {
-  const { running, finished } = useMemo(() => groupRuns(runs), [runs]);
-  const section = (title: string, items: ScriptRun[], testId: string, hint?: string) =>
-    items.length > 0 && (
-      <section className="scripts-list__group" aria-label={title} data-testid={testId}>
-        <h3 className="scripts-list__title">
-          {title} <span className="scripts-list__count">{items.length}</span>
-        </h3>
-        {hint && <p className="scripts-list__hint">{hint}</p>}
-        <ul className="scripts-list__rows">
-          {items.map((run) => (
-            <ScriptRow key={run.id} run={run} selected={run.id === selectedId} now={now} onOpen={() => onOpen(run.id)} />
-          ))}
-        </ul>
-      </section>
-    );
+function AgentCard({ group, agent, now }: { group: AgentCommandGroup; agent: Agent | undefined; now: number }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? group.commands : group.commands.slice(0, COMMANDS_PER_CARD);
+  const hidden = group.commands.length - shown.length;
   return (
-    <div className="scripts-list" data-testid="scripts-list">
-      {section("Rodando agora", running, "scripts-running")}
-      {section("Terminados", finished, "scripts-finished", `Somem cerca de ${SCRIPT_LIMITS.finishedTtlMinutes} minutos depois de terminar.`)}
-    </div>
-  );
-}
-
-function CommandBlock({ command }: { command: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <details className="scripts-command" data-testid="scripts-command">
-      <summary>Comando</summary>
-      <div className="scripts-command__body">
-        <pre className="scripts-command__code">{command}</pre>
-        <button
-          type="button"
-          className="ui-button ui-button--secondary ui-button--small"
-          onClick={() => {
-            void copyText(command).then((ok) => {
-              setCopied(ok);
-              window.setTimeout(() => setCopied(false), 1800);
-            });
-          }}
-          data-testid="scripts-copy"
-        >
-          {copied ? "Copiado" : "Copiar"}
-        </button>
-      </div>
-    </details>
-  );
-}
-
-function ScriptViewer({ run, workspaceId, now, onBack }: { run: ScriptRun; workspaceId: string; now: number; onBack: () => void }) {
-  const [follow, setFollow] = useState(true);
-  const [asking, setAsking] = useState(false);
-  const notices = runNotices(run);
-  const stop = useCallback(async () => {
-    const updated = await api.stopScript(run.id);
-    useScriptsStore.getState().apply({ type: "script:updated", run: updated });
-  }, [run.id]);
-
-  return (
-    <section className="scripts-viewer" aria-label={`Script ${run.title}`} data-testid="scripts-viewer" data-script-id={run.id}>
-      <header className="scripts-viewer__head">
-        <button type="button" className="ui-button ui-button--secondary ui-button--small scripts-back" onClick={onBack} data-testid="scripts-back">
-          Voltar
-        </button>
-        <div className="scripts-viewer__heading">
-          <h3 className="scripts-viewer__title">{run.title}</h3>
-          <p className="scripts-viewer__meta">
-            <span>{run.agentName}</span>
-            <StatusBadge run={run} />
-            <span>{durationText(run, now)}</span>
-            <span>{sizeLabel(run.bytes)} de saída</span>
-          </p>
-          <p className="scripts-viewer__cwd" title={run.cwd}>
-            Pasta: <code>{run.cwd}</code>
-          </p>
+    <section className="cmd-card" aria-label={`Comandos de ${group.agentName}`} data-testid="commands-card" data-agent-id={group.agentId}>
+      <header className="cmd-card__head">
+        <span className="cmd-card__avatar" aria-hidden="true">
+          {agent ? <AvatarSprite avatar={agent.avatar} seedId={agent.id} size={44} framing="head" /> : <span className="cmd-card__initial">{group.agentName.slice(0, 1).toUpperCase()}</span>}
+          {group.running > 0 && <span className="cmd-card__live" />}
+        </span>
+        <div className="cmd-card__who">
+          <h3 className="cmd-card__name">{group.agentName}</h3>
+          <p className="cmd-card__role">{agent?.role ?? "Agente"}</p>
         </div>
-        <div className="scripts-viewer__actions">
-          {isScriptRunning(run) && (
-            <button type="button" className="ui-button ui-button--danger ui-button--small" onClick={() => setAsking(true)} data-testid="scripts-stop">
-              Parar
-            </button>
-          )}
-          <a className="ui-button ui-button--secondary ui-button--small" href={api.scriptDownloadUrl(run.id)} download data-testid="scripts-download">
-            Baixar saída
-          </a>
-          <button type="button" className={`ui-button ui-button--small ${follow ? "ui-button--primary" : "ui-button--secondary"}`} aria-pressed={follow} onClick={() => setFollow((value) => !value)} data-testid="scripts-follow">
-            Seguir o fim
-          </button>
+        <div className="cmd-card__stats">
+          {group.running > 0 && <span className="ui-badge ui-badge--busy">{group.running} rodando</span>}
+          {group.errors > 0 && <span className="ui-badge ui-badge--danger">{group.errors} com erro</span>}
+          <span className="cmd-card__count">
+            {group.commands.length} {group.commands.length === 1 ? "comando" : "comandos"} · {sinceText(group.lastAt, now)}
+          </span>
         </div>
       </header>
-      {notices.map((text) => (
-        <p key={text} className="scripts-notice" role="status" data-testid="scripts-notice">
-          {text}
-        </p>
-      ))}
-      <CommandBlock command={run.command} />
-      <ScriptTerminal workspaceId={workspaceId} scriptId={run.id} follow={follow} onFollowChange={setFollow} />
-      {asking && (
-        <ConfirmDialog
-          title={`Parar "${run.title}"?`}
-          message={
-            <>
-              <p>O comando é interrompido agora. O que já foi escrito na saída continua guardado.</p>
-              <p>Feito isso, não dá para retomar de onde parou.</p>
-            </>
-          }
-          confirmLabel="Parar o script"
-          pendingLabel="Parando…"
-          testId="scripts-stop-dialog"
-          confirmTestId="scripts-stop-confirm"
-          onConfirm={stop}
-          onClose={() => setAsking(false)}
-        />
+      <ul className="cmd-list">
+        {shown.map((command) => (
+          <CommandRow key={command.id} command={command} now={now} />
+        ))}
+      </ul>
+      {(hidden > 0 || all) && group.commands.length > COMMANDS_PER_CARD && (
+        <button type="button" className="cmd-card__more" onClick={() => setAll((value) => !value)} data-testid="commands-more">
+          {all ? "Ver menos" : `Ver mais ${hidden}`}
+        </button>
       )}
     </section>
   );
 }
 
 /**
- * Página "Scripts dos agentes": os comandos demorados que os agentes pedem ao servidor (download, crawler, build).
- * Lista à esquerda (rodando agora, depois terminados) e a saída ao vivo à direita, num terminal só de leitura. O
- * script aberto vai no endereço (`#/<ws>/scripts/<id>`). No celular, a lista ocupa a tela e o toque abre o script.
+ * Página "Scripts dos agentes": os comandos de terminal que cada agente rodou, um cartão por agente (foto, função,
+ * contagens e os comandos mais recentes). Clicar num comando abre ele inteiro e um trecho da saída. Só registro, lido do
+ * log de trabalho: nada ao vivo e nada para parar (o comando roda dentro da CLI do agente). Atualiza sozinha.
  */
 export function ScriptsPage() {
   const workspaceId = useNavStore((state) => state.workspaceId);
-  const sub = useNavStore((state) => state.sub);
-  const go = useNavStore((state) => state.go);
-  const runs = useScriptsStore((state) => state.runs);
-  const error = useScriptsStore((state) => state.error);
-  const selectedId = parseScriptSub(sub);
-
-  // Rede de segurança: o retrato e os eventos já mantêm a lista; isto cobre um evento perdido.
+  const office = useOfficeStore((state) => state.office);
+  const { commands, error } = useCommands(workspaceId ?? undefined);
+  const [text, setText] = useState("");
+  const [onlyErrors, setOnlyErrors] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    void useScriptsStore.getState().load();
-  }, [workspaceId]);
-
-  const list = runs ?? [];
-  const live = runningCount(list) > 0;
-  const now = useNowWhile(live);
-  const selected = selectedId ? list.find((run) => run.id === selectedId) : undefined;
-  const open = (id: string) => go("scripts", id);
-  const back = () => go("scripts");
-
-  let viewer;
-  if (selected && workspaceId) viewer = <ScriptViewer key={selected.id} run={selected} workspaceId={workspaceId} now={now} onBack={back} />;
-  else if (selectedId && runs !== null) {
-    viewer = (
-      <div className="scripts-placeholder" data-testid="scripts-missing">
-        <p>
-          O script {selectedId} não está mais na lista. Um script terminado some cerca de {SCRIPT_LIMITS.finishedTtlMinutes} minutos depois de terminar.
-        </p>
-        <button type="button" className="ui-button ui-button--secondary ui-button--small scripts-back" onClick={back} data-testid="scripts-back">
-          Voltar
-        </button>
-      </div>
-    );
-  } else if (selectedId) viewer = <p className="scripts-placeholder">Carregando o script…</p>;
-  else viewer = <p className="scripts-placeholder scripts-placeholder--idle">Escolha um script na lista para ver a saída dele.</p>;
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const officeAgents = office?.agents;
+  const agents = useMemo(() => new Map((officeAgents ?? []).map((agent) => [agent.id, agent] as const)), [officeAgents]);
+  const groups = useMemo(() => groupByAgent(filterCommands(commands ?? [], { text, onlyErrors })), [commands, text, onlyErrors]);
+  const total = commands?.length ?? 0;
 
   return (
-    <section className="page page--scripts page--fill" aria-labelledby="page-title-scripts" data-testid="scripts-page" data-view={selectedId ? "viewer" : "list"}>
+    <section className="page page--scripts page--fill" aria-labelledby="page-title-scripts" data-testid="scripts-page">
       <header className="page__header page__header--row scripts-header">
         <div className="page__heading">
           <h2 className="page__title" id="page-title-scripts">
             Scripts dos agentes
           </h2>
-          <p className="page__subtitle">Os comandos demorados que os agentes rodam pelo escritório (downloads, crawlers, builds), com a saída ao vivo.</p>
+          <p className="page__subtitle">Os comandos de terminal que cada agente rodou, do mais recente para o mais antigo. Só registro: o comando roda dentro da CLI do agente.</p>
+        </div>
+        <div className="cmd-tools">
+          <input
+            type="search"
+            className="cmd-tools__search"
+            placeholder="Buscar comando, saída ou agente"
+            aria-label="Buscar nos comandos"
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            data-testid="commands-search"
+          />
+          <label className="cmd-tools__check">
+            <input type="checkbox" checked={onlyErrors} onChange={(event) => setOnlyErrors(event.target.checked)} data-testid="commands-errors" />
+            <span>Só com erro</span>
+          </label>
         </div>
       </header>
-      {error && runs === null && (
+      {error && commands === null && (
         <p className="page__empty" role="alert">
-          Não deu para carregar os scripts: {error}
+          Não deu para carregar os comandos: {error}
         </p>
       )}
-      {runs === null && !error && <p className="page__empty">Carregando os scripts…</p>}
-      {runs !== null && list.length === 0 && (
-        <p className="page__empty" data-testid="scripts-empty">
-          Nenhum script rodando. Quando um agente rodar um comando demorado pelo escritório, ele aparece aqui com a saída ao vivo e some cerca de {SCRIPT_LIMITS.finishedTtlMinutes} minutos depois de terminar.
+      {commands === null && !error && <p className="page__empty">Carregando os comandos…</p>}
+      {commands !== null && groups.length === 0 && (
+        <p className="page__empty" data-testid="commands-empty">
+          {total === 0 ? "Nenhum comando de terminal ainda. Quando um agente rodar um comando, ele aparece aqui." : "Nenhum comando com esse filtro."}
         </p>
       )}
-      {list.length > 0 && (
-        <div className="scripts-layout">
-          <aside className="scripts-side" aria-label="Scripts">
-            <ScriptList runs={list} selectedId={selectedId} now={now} onOpen={open} />
-          </aside>
-          <div className="scripts-main">{viewer}</div>
+      {groups.length > 0 && (
+        <div className="cmd-grid" data-testid="commands-list">
+          {groups.map((group) => (
+            <AgentCard key={group.agentId} group={group} agent={agents.get(group.agentId)} now={now} />
+          ))}
         </div>
       )}
     </section>

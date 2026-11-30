@@ -93,15 +93,14 @@ describe("instruções: acesso dos agentes", () => {
     expect(text).not.toContain("rede local");
   });
 
-  it("terminal ligado: comando demorado vai por start_script e se acompanha com check_script; sem terminal a regra não aparece", () => {
-    const withTerminal = agentPrompt(agent(), office(agent()), "Lab", undefined, { access: workspaceAccess({ terminal: true }) });
-    expect(withTerminal).toContain("`start_script(command, title, cwd?, timeout_minutes?)`");
-    expect(withTerminal).toContain("`check_script(id)`");
-    expect(withTerminal).toContain("só então entregue com `submit_result`");
-    const gemini = agent({ engine: "gemini" });
-    expect(agentPrompt(gemini, office(gemini), "Lab", undefined, { access: workspaceAccess({ terminal: true }) })).toContain("NÃO rode no seu terminal (`run_command`)");
-    expect(agentPrompt(agent(), office(agent()), "Lab", undefined, { access: workspaceAccess() })).not.toContain("start_script");
-    expect(agentPrompt(agent({ terminal: false }), office(agent({ terminal: false })), "Lab", undefined, { access: workspaceAccess({ terminal: true }) })).not.toContain("start_script");
+  it("o terminal não fala de scripts do servidor: comando demorado é com o próprio terminal do agente", () => {
+    for (const text of [
+      agentPrompt(agent(), office(agent()), "Lab", undefined, { access: workspaceAccess({ terminal: true }) }),
+      agentPrompt(agent(), office(agent()), "Lab", undefined, { access: workspaceAccess() }),
+    ]) {
+      expect(text).not.toContain("start_script");
+      expect(text).not.toContain("check_script");
+    }
   });
 
   it("Antigravity: com internet usa search_web; sem internet a busca fica proibida nas instruções", () => {
@@ -151,5 +150,29 @@ describe("colegas do workspace e passar a vez (fatia 6)", () => {
     const prompt = agentPrompt(maestro, team as never, "Principal");
     expect(prompt).toContain("passam a vez entre si");
     expect(prompt).toContain("ESPERANDO você");
+  });
+});
+
+describe("terminal do Maestro: chave própria, separada da dos agentes de time", () => {
+  const maestroText = (access: Parameters<typeof workspaceAccess>[0]) => agentPrompt(maestro, OFFICE as OfficeState, "Lab", undefined, { access: workspaceAccess(access) });
+
+  it("desligada (padrão): o Maestro não tem terminal, mesmo com o terminal dos times ligado", () => {
+    for (const text of [maestroText({}), maestroText({ terminal: true })]) {
+      expect(text).toContain("Não há terminal.");
+      expect(text).not.toContain("NO SERVIDOR do usuário");
+    }
+  });
+
+  it("ligada: o Maestro ganha o terminal e as regras dele, sem a regra de script (só agentes de time) ", () => {
+    const text = maestroText({ maestroTerminal: true });
+    expect(text).toContain("NO SERVIDOR do usuário");
+    expect(text).not.toContain("start_script");
+    expect(text).not.toContain("Não há terminal.");
+  });
+
+  it("a chave do Maestro não liga o terminal de um agente de time", () => {
+    const text = agentPrompt(clara, { ...OFFICE, agents: [clara] } as OfficeState, "Lab", undefined, { access: workspaceAccess({ maestroTerminal: true }) });
+    expect(text).toContain("Não há terminal.");
+    expect(text).not.toContain("NO SERVIDOR do usuário");
   });
 });

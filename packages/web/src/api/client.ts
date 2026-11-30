@@ -3,9 +3,6 @@ import type {
   RoutineRun,
   BrowserState,
   BrowserTab,
-  ScriptOutputResponse,
-  ScriptRun,
-  ScriptsState,
   AgentChatResponse,
   AgentTerminalInfo,
   Connector,
@@ -123,7 +120,7 @@ import type { ForYouArchiveSummary, ForYouBatchResponse, ModelSaving, SprintCrea
 import { TODAY_PATH, type PlatformToday, type TodayView } from "@cyno/shared";
 import { ATTENTION_PATH, ATTENTION_PREFS_PATH, type AttentionPrefs, type AttentionPrefsBody, type AttentionResponse } from "@cyno/shared";
 import { AGENDA_AVAILABILITY_PATH, AGENDA_CHECK_PATH, AGENDA_PATH, type AgendaEvent, type AgendaResponse, type Availability, type CheckAgendaBody, type CreateAgendaEventBody, type SlotCheck, type UpdateAgendaEventBody } from "@cyno/shared";
-import { CONFIRMATIONS_PATH, PROPOSALS_PATH, type Confirmation, type ConfirmationsResponse, type ProposalsResponse, type WorkspaceProposal, CARDS_PATH, CYNO_PATH, SENT_REQUESTS_PATH, WAITING_PATH, type SentRequestsResponse, type Card, type CardsResponse, type CynoMessageResponse, type CynoSnapshot, type CynoState, type WaitingResponse } from "@cyno/shared";
+import { CONFIRMATIONS_PATH, PROPOSALS_PATH, type Confirmation, type ConfirmationsResponse, type ProposalsResponse, type WorkspaceProposal, CARDS_PATH, CYNO_PATH, CYNO_CONVERSATIONS_PATH, CYNO_HISTORY_PATH, type CynoHistoryResponse, type CynoConversationPreview, type CynoConversationsResponse, SENT_REQUESTS_PATH, WAITING_PATH, type SentRequestsResponse, type Card, type CardsResponse, type CynoMessageResponse, type CynoSnapshot, type CynoState, type WaitingResponse } from "@cyno/shared";
 import { JOINT_PATH, type JointsResponse, type JointView } from "@cyno/shared";
 import { MURAL_PATH, type MuralEntry, type MuralResponse, type MuralShareBody, type MuralUseResponse } from "@cyno/shared";
 import { FREEBUFF_MODELS_REFRESH_PATH, FREEBUFF_SETTINGS_PATH, FREEBUFF_TEST_PATH, type FreebuffSettingsBody } from "@cyno/shared";
@@ -135,7 +132,7 @@ import { boardDataPath, boardExportPath, boardPagePath, boardPath, boardSharePat
 import { fileCountPath, fileCreatePath, fileDeletePath, fileListPath, fileRawPath, fileReadPath, fileRenamePath, fileRootsPath, fileSearchPath, fileUploadPath, fileWritePath } from "@cyno/shared";
 import type { FileCountResponse, FileCreateBody, FileCreateResponse, FileDeleteBody, FileDeleteResponse, FileListResponse, FileReadResponse, FileRenameBody, FileRenameResponse, FileRootsResponse, FileSearchResponse, FileWriteBody, FileWriteResponse } from "@cyno/shared";
 import { fsBrowsePath, type FsBrowseResponse } from "@cyno/shared";
-import { scriptDownloadPath, scriptOutputPath, scriptPath, scriptsPath, scriptStopPath } from "@cyno/shared";
+import { commandsPath, type AgentCommandsResponse } from "@cyno/shared";
 import { agentRulesPath, brainOrganizePath, brainRulesPath, type AgentRulesResponse, type BrainOrganizeResponse } from "@cyno/shared";
 import { useAuthStore } from "../auth/authStore";
 import { useNavStore } from "../store/navStore";
@@ -274,6 +271,20 @@ export const api = {
   getCyno: () => requestJson<CynoSnapshot>(CYNO_PATH),
   sendToCyno: (text: string) => requestJson<CynoMessageResponse>(`${CYNO_PATH}/messages`, { method: "POST", body: { text } }),
   cynoNewConversation: () => requestJson<CynoState>(`${CYNO_PATH}/new-conversation`, { method: "POST" }),
+  /** A página de entradas da conversa aberta que vem antes da entrada `before` (o chat rolou para cima). */
+  cynoHistory: (before: string, limit?: number) => requestJson<CynoHistoryResponse>(`${CYNO_HISTORY_PATH}?before=${encodeURIComponent(before)}${limit ? `&limit=${limit}` : ""}`),
+  cynoConversations: () => requestJson<CynoConversationsResponse>(CYNO_CONVERSATIONS_PATH),
+  /** As falas de uma conversa sem abri-la: as mais recentes, ou (com `before`) a página que veio antes dessa fala. */
+  cynoConversationPreview: (id: string, before?: string, limit?: number) => {
+    const query = new URLSearchParams();
+    if (before) query.set("before", before);
+    if (limit) query.set("limit", String(limit));
+    const suffix = query.size > 0 ? `?${query.toString()}` : "";
+    return requestJson<CynoConversationPreview>(`${CYNO_CONVERSATIONS_PATH}/${encodeURIComponent(id)}/preview${suffix}`);
+  },
+  renameCynoConversation: (id: string, title: string) => requestJson<CynoConversationsResponse>(`${CYNO_CONVERSATIONS_PATH}/${encodeURIComponent(id)}`, { method: "PATCH", body: { title } }),
+  deleteCynoConversation: (id: string) => requestJson<CynoConversationsResponse>(`${CYNO_CONVERSATIONS_PATH}/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  openCynoConversation: (id: string) => requestJson<CynoSnapshot>(`${CYNO_CONVERSATIONS_PATH}/${encodeURIComponent(id)}/open`, { method: "POST" }),
   cynoCards: () => requestJson<CardsResponse>(CARDS_PATH),
   cynoWaiting: () => requestJson<WaitingResponse>(WAITING_PATH),
   cynoRequests: () => requestJson<SentRequestsResponse>(SENT_REQUESTS_PATH),
@@ -639,13 +650,14 @@ export const api = {
   openBrowserTab: (url?: string) => requestJson<BrowserTab>(`${ws()}/browser/tabs`, { method: "POST", body: url ? { url } : {} }),
   closeBrowserTab: (tabId: string) => requestJson<void>(`${ws()}/browser/tabs/${segment(tabId)}`, { method: "DELETE" }),
 
-  /** Scripts dos agentes: a lista, um script, um pedaço da saída (bruta, por byte) e o botão Parar. */
-  listScripts: () => requestJson<ScriptsState>(scriptsPath(wsId())),
-  getScript: (id: string) => requestJson<ScriptRun>(scriptPath(wsId(), id)),
-  getScriptOutput: (id: string, from = 0) => requestJson<ScriptOutputResponse>(scriptOutputPath(wsId(), id, from)),
-  stopScript: (id: string) => requestJson<ScriptRun>(scriptStopPath(wsId(), id), { method: "POST" }),
-  /** O endereço do arquivo de texto com a saída inteira (sem cores), para o link "Baixar saída". */
-  scriptDownloadUrl: (id: string) => scriptDownloadPath(wsId(), id),
+  /** Os comandos de terminal que os agentes rodaram (a página Scripts), os mais novos primeiro. */
+  listCommands: (limit?: number, agentId?: string) => {
+    const query = new URLSearchParams();
+    if (limit !== undefined) query.set("limit", String(limit));
+    if (agentId) query.set("agentId", agentId);
+    const text = query.toString();
+    return requestJson<AgentCommandsResponse>(`${commandsPath(wsId())}${text ? `?${text}` : ""}`);
+  },
 
   /** Arquivos do workspace (só leitura): raízes, uma página de uma pasta, um arquivo (com `known`, devolve `unchanged` se nada mudou), busca por nome e o endereço do arquivo em si. */
   getFileRoots: () => requestJson<FileRootsResponse>(fileRootsPath(wsId())),

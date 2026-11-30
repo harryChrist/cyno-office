@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { foldersSummary, activeChild, APP_WIDE_SECTIONS, childSub, counterLabel, counterParts, isGroupOpen, menuPages, NAV_SECTIONS, nonEmptySections, PAGE_HINTS, PARA_VOCE_BUTTONS, railGroupSub, visibleChildren, visibleParaVoce, visibleSections } from "./navItemsLogic";
+import { foldersSummary, activeChild, APP_WIDE_SECTIONS, childSub, counterLabel, isGroupOpen, menuPages, NAV_SECTIONS, nonEmptySections, PAGE_HINTS, PARA_VOCE_BUTTONS, railGroupSub, visibleChildren, visibleParaVoce, visibleSections } from "./navItemsLogic";
 
 describe("menu de páginas", () => {
   it("grupos na ordem: Trabalho, Agentes ao vivo e, depois do traço, Gestão e Biblioteca", () => {
@@ -30,13 +30,13 @@ describe("menu de páginas", () => {
     expect(items.find((item) => item.page === "arquivos")).toMatchObject({ icon: "pasta", testId: "nav-arquivos", hint: PAGE_HINTS.arquivos, needsWorkspace: true });
   });
 
-  it("Mídia, Cérebro, Gastos, Atividade, Calendário não são linhas do menu; Navegador e Scripts são, com contagem", () => {
+  it("Mídia, Cérebro, Gastos, Atividade, Calendário não são linhas do menu; Navegador (com a contagem de abas) e Scripts são", () => {
     const pages: string[] = menuPages();
     for (const gone of ["midia", "cerebro", "gastos", "atividade", "calendario", "agenda"]) expect(pages).not.toContain(gone);
     const live = NAV_SECTIONS[1]!.items;
     expect(live.map((item) => [item.label, item.counter, item.needsWorkspace])).toEqual([
       ["Navegador", "tabs", true],
-      ["Scripts", "running", true],
+      ["Scripts", undefined, true],
     ]);
   });
 
@@ -80,13 +80,6 @@ describe("contagem à direita das linhas", () => {
     expect(counterLabel("tabs", 0)).toBeNull();
     expect(counterLabel("tabs", 1)).toBe("1 aba");
     expect(counterLabel("tabs", 3)).toBe("3 abas");
-  });
-
-  it("scripts: N rodando (o número e a palavra separados, para a barra recolhida mostrar só o número)", () => {
-    expect(counterLabel("running", 0)).toBeNull();
-    expect(counterLabel("running", 1)).toBe("1 rodando");
-    expect(counterLabel("running", 2)).toBe("2 rodando");
-    expect(counterParts("running", 2)).toEqual({ number: "2", word: "rodando", label: "2 rodando" });
   });
 });
 

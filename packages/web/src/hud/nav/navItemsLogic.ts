@@ -36,7 +36,7 @@ export type NavItemDef = {
 };
 
 /** O que a contagem à direita de uma linha conta. */
-export type NavCounterKind = "tabs" | "running";
+export type NavCounterKind = "tabs";
 
 /** Um grupo do menu: título pequeno (ou nenhum), as linhas e, se `separated`, um traço antes dele. */
 export type NavSectionDef = { title: string | null; items: NavItemDef[]; separated?: boolean };
@@ -97,7 +97,7 @@ export const NAV_SECTIONS: NavSectionDef[] = [
     title: "Agentes ao vivo",
     items: [
       { page: "navegador", icon: "navegador", testId: "nav-navegador", label: "Navegador", hint: PAGE_HINTS.navegador, counter: "tabs", needsWorkspace: true },
-      { page: "scripts", icon: "scripts", testId: "nav-scripts", label: "Scripts", hint: PAGE_HINTS.scripts, counter: "running", needsWorkspace: true },
+      { page: "scripts", icon: "scripts", testId: "nav-scripts", label: "Scripts", hint: PAGE_HINTS.scripts, needsWorkspace: true },
     ],
   },
   {
@@ -155,7 +155,7 @@ export function visibleSections(empty: boolean): NavSectionDef[] {
 /** O texto da contagem à direita de uma linha; nada quando é zero. `number` e `word` separados: recolhida, só o número. */
 export function counterParts(kind: NavCounterKind, count: number): { number: string; word: string; label: string } | null {
   if (count <= 0) return null;
-  const word = kind === "running" ? "rodando" : count === 1 ? "aba" : "abas";
+  const word = kind === "tabs" && count === 1 ? "aba" : "abas";
   return { number: String(count), word, label: `${count} ${word}` };
 }
 
