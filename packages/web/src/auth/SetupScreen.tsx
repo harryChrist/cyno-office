@@ -61,7 +61,7 @@ export function SetupScreen() {
         {codeRequired ? (
           <>
             <p className="login__hint">Primeiro acesso a este Cyno. No servidor, rode o comando abaixo para ver o código de configuração.</p>
-            <code className="login__log-hint">npm run auth:code · no Docker: docker compose exec cyno npm run auth:code</code>
+            <code className="login__log-hint">npm run auth:code</code>
             <label className="login__label" htmlFor="setup-code">
               Código de configuração
             </label>

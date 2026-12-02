@@ -20,7 +20,7 @@ npm run dev
    CYNO: falta criar a senha de acesso
    Abra o Cyno e use o código  K7QM-4TXH-R9NB  para criar a senha.
    ```
-   Para ver só o código: `npm run auth:code` (no Docker: `docker compose exec cyno npm run auth:code`). Ele também aparece no terminal do `npm run dev`, em `pm2 logs maestri-server` e em `docker compose logs cyno`.
+   Abrindo no próprio computador onde o Cyno roda, o código não é pedido: é só criar a senha. De outro aparelho, para ver só o código: `npm run auth:code` (no Docker: `docker compose exec cyno npm run auth:code`). Ele também aparece no terminal do `npm run dev`, em `pm2 logs maestri-server` e em `docker compose logs cyno`.
 2. Abra o Cyno no navegador: aparece **Criar a senha**. Digite o código, a senha e a confirmação. O código vale uma vez e muda se o server reiniciar antes de você usá-lo (olhe o log de novo). Errar o código conta no bloqueio por IP.
 3. Pronto: a senha fica em `DATA_DIR/auth.json` (0600) e você já entra. Alternativa sem a tela: `npm run auth:set-password -w @cyno/server` (no Docker: `docker compose exec cyno npm run auth:set-password -w @cyno/server`).
 - **Bloqueio por IP:** 5 senhas ou códigos errados bloqueiam o IP por 15 min; cada novo bloqueio em 24 h dobra o tempo (até 24 h). Sobrevive a reiniciar. Em Configurações > Acesso você vê os IPs bloqueados e as últimas tentativas, e pode desbloquear.

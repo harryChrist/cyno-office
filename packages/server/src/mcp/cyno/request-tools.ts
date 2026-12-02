@@ -25,6 +25,8 @@ export type SendRequestInput = {
   suggestedAgents?: string[];
   /** O próximo passo combinado com o dono: faz o Cyno ser acordado quando o pedido concluir. */
   whenDone?: string;
+  /** A conversa do Cyno dona do pedido (só o coordenador passa; o normal é a da chamada). */
+  conversation?: string | undefined;
   /** Este pedido é uma parte de um projeto conjunto (só o coordenador passa; o Cyno não). */
   joint?: { id: string; part: string; dependsOn: string[] };
 };

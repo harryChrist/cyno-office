@@ -137,6 +137,24 @@ describe("Cyno: send_request", () => {
     expect(woken).toContain("mandar a arte para o Design");
   });
 
+  it("o retorno volta para a conversa que enviou, mesmo com outra aberta, e ela fica marcada como novidade", async () => {
+    const ctx = await setup();
+    expect((await sayCyno(ctx, "primeira conversa")).statusCode).toBe(202);
+    await until(async () => (await cynoEntries(ctx)).find((entry) => entry.kind === "chat" && entry.from === "agent"));
+    const list = async () => (await ctx.app.inject({ method: "GET", url: "/api/cyno/conversations" })).json<{ conversations: { id: string; title: string; active: boolean; unread?: boolean }[] }>().conversations;
+    const first = (await list())[0]!.id;
+    expect((await ctx.app.inject({ method: "POST", url: "/api/cyno/new-conversation" })).statusCode).toBe(200);
+    // A ferramenta é chamada com o token da primeira conversa, com a nova aberta.
+    const send = ctx.app.cyno.tools("cyno").find((tool) => tool.name === "send_request")!;
+    await send.call({ workspace: "principal", title: "Post da primeira", brief: "Escrever um post curto sobre café para o LinkedIn com tom leve e revisão.", when_done: "avisar na primeira" });
+    await until(async () => (await toCyno(ctx)).find((text) => text.includes("avisar na primeira")));
+    expect(await cynoEntries(ctx)).toEqual([]);
+    expect((await list()).find((item) => item.id === first)!.unread).toBe(true);
+    const opened = await ctx.app.inject({ method: "POST", url: `/api/cyno/conversations/${first}/open` });
+    expect(opened.json<{ entries: AgentLogEntry[] }>().entries.some((entry) => entry.kind === "status" && parseRequestMarker(entry.message)?.title === "Post da primeira")).toBe(true);
+    expect((await list()).find((item) => item.id === first)!.unread).toBeUndefined();
+  });
+
   it("get_request_status lê o estado por código: não acorda o Maestro nem outro agente", async () => {
     const ctx = await setup();
     const id = await sendOne(ctx);

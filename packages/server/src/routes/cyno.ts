@@ -44,7 +44,7 @@ export function registerCynoRoutes(app: FastifyInstance, cyno: CynoService, opti
   app.post(`${CYNO_PATH}/messages`, async (request, reply): Promise<CynoMessageResponse> => {
     const { text } = cynoMessageBodySchema.parse(request.body ?? {});
     reply.code(202);
-    return { id: cyno.send(text) };
+    return { id: await cyno.send(text) };
   });
 
   app.get(CYNO_SETTINGS_PATH, async (): Promise<CynoSettingsResponse> => cyno.settingsView());

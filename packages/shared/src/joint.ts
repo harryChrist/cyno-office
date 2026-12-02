@@ -68,6 +68,8 @@ export const jointProjectSchema = z.object({
   /** O dono pausou o conjunto: as partes em andamento pausam e nenhuma parte nova é liberada. */
   paused: z.boolean().optional(),
   parts: z.array(jointPartSchema).min(1),
+  /** A conversa do Cyno que criou o conjunto: as linhas dele aparecem nela. */
+  conversation: z.string().max(40).optional(),
   createdAt: z.iso.datetime(),
   dueAt: z.iso.datetime().optional(),
   finishedAt: z.iso.datetime().optional(),

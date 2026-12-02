@@ -92,6 +92,10 @@ export type CynoConversationView = {
   updatedAt: string;
   /** É a conversa aberta agora. */
   active: boolean;
+  /** Está trabalhando agora (cada conversa nova tem o próprio processo, então várias podem). */
+  working?: boolean;
+  /** Chegou algo nela enquanto outra estava aberta. */
+  unread?: boolean;
   /** Ninguém falou nela ainda. */
   empty: boolean;
   /** A CLI dona da sessão ("claude", "gemini"...), quando já houve resposta. */
@@ -361,6 +365,8 @@ export const sentRequestSchema = z.object({
   sentAt: z.iso.datetime(),
   /** Último estado que o servidor já avisou no chat (para avisar só quando muda). */
   notified: z.string().max(30).optional(),
+  /** A conversa do Cyno que enviou o pedido: o retorno volta para ela. */
+  conversation: z.string().max(40).optional(),
   /** O próximo passo que o Cyno combinou: só com isto ele é acordado quando o pedido conclui. */
   whenDone: z.string().max(600).optional(),
   /** Este pedido é uma parte de um projeto conjunto: o aviso passivo fica por conta do conjunto, não de cada parte. */

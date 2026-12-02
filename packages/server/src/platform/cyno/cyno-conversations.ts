@@ -21,6 +21,10 @@ export type StoredConversation = {
   sessionId?: string;
   /** A CLI dona da sessão: outra CLI não entende o id (a conversa abre, mas a próxima fala começa sessão nova). */
   provider?: string;
+  /** Tem processo e pasta próprios (as conversas de antes dividem a raia principal do Cyno). */
+  own?: boolean;
+  /** Chegou algo enquanto outra estava aberta. */
+  unread?: boolean;
   createdAt: string;
   updatedAt: string;
 };
@@ -93,7 +97,7 @@ export class CynoConversations {
     const activeId = this.active().id;
     return [...this.data.items]
       .sort((a, b) => (b.title === "" ? 1 : 0) - (a.title === "" ? 1 : 0) || b.updatedAt.localeCompare(a.updatedAt))
-      .map((item) => ({ id: item.id, title: item.title, createdAt: item.createdAt, updatedAt: item.updatedAt, active: item.id === activeId, empty: item.title === "", ...(item.provider ? { provider: item.provider } : {}) }));
+      .map((item) => ({ id: item.id, title: item.title, createdAt: item.createdAt, updatedAt: item.updatedAt, active: item.id === activeId, empty: item.title === "", ...(item.unread ? { unread: true } : {}), ...(item.provider ? { provider: item.provider } : {}) }));
   }
 
   /** Renomeia (o título deixa de acompanhar a primeira fala). Devolve false se não existe ou ainda está vazia. */
@@ -122,7 +126,7 @@ export class CynoConversations {
     if (current.title === "" && current.sessionId === undefined) return { conversation: current, created: false };
     const now = this.deps.now().toISOString();
     const id = randomUUID().replaceAll("-", "").slice(0, 8);
-    const conversation: StoredConversation = { id, title: "", logAgentId: `cynoc-${id}`, createdAt: now, updatedAt: now };
+    const conversation: StoredConversation = { id, title: "", logAgentId: `cynoc-${id}`, own: true, createdAt: now, updatedAt: now };
     this.data.items.push(conversation);
     this.data.activeId = id;
     this.trim();
@@ -136,26 +140,41 @@ export class CynoConversations {
     if (!target) return undefined;
     const previous = this.active();
     this.data.activeId = id;
+    delete target.unread;
     if (previous.id !== id && previous.title === "" && previous.sessionId === undefined) this.data.items = this.data.items.filter((item) => item.id !== previous.id);
     this.save();
     return target;
   }
 
-  /** O dono falou na conversa aberta: a primeira fala vira o título. */
-  noteMessage(text: string): void {
-    const current = this.active();
-    if (current.title === "") current.title = conversationTitle(text) || "Conversa";
-    current.updatedAt = this.deps.now().toISOString();
+  /** O dono falou na conversa: a primeira fala vira o título. */
+  noteMessage(id: string, text: string): void {
+    const item = this.get(id);
+    if (!item) return;
+    if (item.title === "") item.title = conversationTitle(text) || "Conversa";
+    item.updatedAt = this.deps.now().toISOString();
     this.save();
   }
 
-  /** A sessão da CLI da conversa aberta (guardada para retomar depois). */
-  noteSession(sessionId: string, provider: string): void {
-    const current = this.active();
-    if (current.sessionId === sessionId && current.provider === provider) return;
-    current.sessionId = sessionId;
-    current.provider = provider;
+  /** A sessão da CLI da conversa (guardada para retomar depois). */
+  noteSession(id: string, sessionId: string, provider: string): void {
+    const item = this.get(id);
+    if (!item || (item.sessionId === sessionId && item.provider === provider)) return;
+    item.sessionId = sessionId;
+    item.provider = provider;
     this.save();
+  }
+
+  /** Chegou algo numa conversa que não é a aberta. Devolve false se nada mudou. */
+  markUnread(id: string): boolean {
+    const item = this.get(id);
+    if (!item || item.unread || item.id === this.active().id) return false;
+    item.unread = true;
+    this.save();
+    return true;
+  }
+
+  all(): StoredConversation[] {
+    return [...this.data.items];
   }
 
   /** A conversa deixou de ter sessão (a CLI trocou, ou a sessão sumiu): a próxima fala abre uma nova. */
@@ -193,6 +212,8 @@ function parse(raw: unknown): StoredFile | undefined {
       id: value.id,
       title: typeof value.title === "string" ? value.title : "",
       logAgentId: value.logAgentId,
+      ...(value.own === true ? { own: true } : {}),
+      ...(value.unread === true ? { unread: true } : {}),
       ...(typeof value.sessionId === "string" && value.sessionId ? { sessionId: value.sessionId } : {}),
       ...(typeof value.provider === "string" && value.provider ? { provider: value.provider } : {}),
       createdAt: value.createdAt,

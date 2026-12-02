@@ -147,8 +147,8 @@ pm2 save && pm2 startup  # optional: start on boot
 
 Cyno is closed until a password exists.
 
-- **Desktop app:** you create the password on the first screen. No code is needed.
-- **Everything else:** the server prints a one-time code to its log, in a box that starts with `CYNO: falta criar a senha de acesso` ("the password still has to be created"). Open Cyno, enter the code, then choose a password. To see the code again:
+- **On the same computer** (the desktop app, or the browser opened on the machine that runs Cyno): you just create the password on the first screen. No code is needed.
+- **From another device on your network:** a one-time code is also required. The server prints it to its log, in a box that starts with `CYNO: falta criar a senha de acesso` ("the password still has to be created"). To see it again:
 
   ```bash
   npm run auth:code

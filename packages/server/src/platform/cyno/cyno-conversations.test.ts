@@ -27,8 +27,8 @@ describe("CynoConversations", () => {
 
   it("a primeira fala vira o título (numa linha, cortada) e as seguintes não o trocam", async () => {
     const { conversations } = await open(path.join(await tempDir(), "c.json"));
-    conversations.noteMessage("  Quero um\n\nplano de   posts  ");
-    conversations.noteMessage("outra coisa");
+    conversations.noteMessage(conversations.active().id, "  Quero um\n\nplano de   posts  ");
+    conversations.noteMessage(conversations.active().id, "outra coisa");
     expect(conversations.active().title).toBe("Quero um plano de posts");
     expect(conversationTitle("x".repeat(200))).toHaveLength(60);
     expect(conversationTitle("x".repeat(200)).endsWith("…")).toBe(true);
@@ -37,8 +37,8 @@ describe("CynoConversations", () => {
   it("'Nova conversa': reaproveita a vazia; com sessão na aberta, cria outra com log próprio", async () => {
     const { conversations } = await open(path.join(await tempDir(), "d.json"));
     expect(conversations.startNew().created).toBe(false);
-    conversations.noteMessage("primeira");
-    conversations.noteSession("s1", "claude");
+    conversations.noteMessage(conversations.active().id, "primeira");
+    conversations.noteSession(conversations.active().id, "s1", "claude");
     const { conversation, created } = conversations.startNew();
     expect(created).toBe(true);
     expect(conversation.logAgentId).toMatch(/^cynoc-[0-9a-f]{8}$/);
@@ -50,8 +50,8 @@ describe("CynoConversations", () => {
 
   it("abrir outra conversa descarta a vazia que estava aberta e guarda a sessão de cada uma", async () => {
     const { conversations } = await open(path.join(await tempDir(), "e.json"));
-    conversations.noteMessage("A");
-    conversations.noteSession("sa", "claude");
+    conversations.noteMessage(conversations.active().id, "A");
+    conversations.noteSession(conversations.active().id, "sa", "claude");
     const idA = conversations.active().id;
     conversations.startNew();
     expect(conversations.views()).toHaveLength(2);
@@ -71,8 +71,8 @@ describe("CynoConversations", () => {
   it("renomear e tirar da lista: a vazia não renomeia, a aberta não sai, e a view traz o motor", async () => {
     const { conversations } = await open(path.join(await tempDir(), "i.json"));
     expect(conversations.rename("principal", "Nome")).toBe(false);
-    conversations.noteMessage("primeira");
-    conversations.noteSession("s1", "gemini");
+    conversations.noteMessage(conversations.active().id, "primeira");
+    conversations.noteSession(conversations.active().id, "s1", "gemini");
     expect(conversations.rename("principal", "  Plano   do mês ")).toBe(true);
     expect(conversations.active().title).toBe("Plano do mês");
     expect(conversations.views()[0]).toMatchObject({ provider: "gemini", title: "Plano do mês" });
@@ -81,7 +81,7 @@ describe("CynoConversations", () => {
     const idA = conversations.active().id;
     expect(conversations.remove(idA)).toBe(false);
     conversations.startNew();
-    conversations.noteMessage("segunda");
+    conversations.noteMessage(conversations.active().id, "segunda");
     expect(conversations.remove(idA)).toBe(true);
     expect(conversations.views().map((view) => view.title)).toEqual(["segunda"]);
     expect(conversations.remove("nao-existe")).toBe(false);
@@ -90,8 +90,8 @@ describe("CynoConversations", () => {
   it("grava no disco e volta igual depois de reabrir", async () => {
     const file = path.join(await tempDir(), "g.json");
     const first = await open(file);
-    first.conversations.noteMessage("persistida");
-    first.conversations.noteSession("sx", "gemini");
+    first.conversations.noteMessage(first.conversations.active().id, "persistida");
+    first.conversations.noteSession(first.conversations.active().id, "sx", "gemini");
     first.conversations.startNew();
     await first.queue.idle();
     expect(JSON.parse(await readFile(file, "utf8")).items).toHaveLength(2);

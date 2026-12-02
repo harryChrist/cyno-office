@@ -50,11 +50,13 @@ export type CynoRequestsHost = {
   workspaces: Pick<WorkspaceManager, "list" | "find" | "listHub">;
   now: () => Date;
   log: FastifyBaseLogger;
-  /** Escreve no chat do Cyno (log da conversa do dia). */
-  chat: (body: AgentLogBody) => void;
+  /** Escreve no chat de uma conversa do Cyno (sem ela: a da chamada em andamento, ou a aberta). */
+  chat: (body: AgentLogBody, conversation?: string) => void;
+  /** A conversa da chamada em andamento (ou a aberta). */
+  current: () => string;
   emit: (event: CynoServerEvent) => void;
   /** Acorda o Cyno com uma mensagem (`build` monta o texto só quando ela sai). Lança se ele não pode acordar. */
-  wake: (tag: string, build: () => string) => void;
+  wake: (tag: string, build: () => string, conversation?: string) => void;
   /** Os estados dos pedidos foram recalculados (os projetos conjuntos conferem as partes por aqui). */
   onChange?: () => void;
 };
@@ -74,7 +76,9 @@ export type CynoRequestsHost = {
 export class CynoRequests {
   private readonly views = new Map<string, SentRequestView>();
   /** Linhas para o contexto do Cyno (o que mudou nos pedidos enviados desde a última mensagem). */
-  private notices: string[] = [];
+  private notices: { conversation: string | undefined; text: string }[] = [];
+  /** A conversa que recebeu cada pergunta de Maestro. */
+  private readonly askConversations = new Map<string, string>();
   private readonly watching = new Map<string, () => void>();
   private readonly dirty = new Set<string>();
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -244,20 +248,20 @@ export class CynoRequests {
     const title = shorten(view.title, 80);
     switch (view.state) {
       case "concluido":
-        this.host.chat({ kind: "status", status: "resumed", message: `Pedido “${title}” ${where}: concluído` });
-        this.notices.push(`request ${view.projectId} "${title}" (${view.workspace}) is now DONE`);
+        this.host.chat({ kind: "status", status: "resumed", message: `Pedido “${title}” ${where}: concluído` }, record.conversation);
+        this.notices.push({ conversation: record.conversation, text: `request ${view.projectId} "${title}" (${view.workspace}) is now DONE` });
         break;
       case "falhou":
-        this.host.chat({ kind: "status", status: "failed", message: `Pedido “${title}” ${where}: falhou` });
-        this.notices.push(`request ${view.projectId} "${title}" (${view.workspace}) FAILED`);
+        this.host.chat({ kind: "status", status: "failed", message: `Pedido “${title}” ${where}: falhou` }, record.conversation);
+        this.notices.push({ conversation: record.conversation, text: `request ${view.projectId} "${title}" (${view.workspace}) FAILED` });
         break;
       case "cancelado":
-        this.host.chat({ kind: "status", status: "resumed", message: `Pedido “${title}” ${where}: cancelado` });
-        this.notices.push(`request ${view.projectId} "${title}" (${view.workspace}) was CANCELLED`);
+        this.host.chat({ kind: "status", status: "resumed", message: `Pedido “${title}” ${where}: cancelado` }, record.conversation);
+        this.notices.push({ conversation: record.conversation, text: `request ${view.projectId} "${title}" (${view.workspace}) was CANCELLED` });
         break;
       case "esperando_voce":
-        this.host.chat({ kind: "status", status: "waiting", message: `Pedido “${title}” ${where}: espera você${view.waitingForYou > 0 ? ` (${view.waitingForYou} no Para você)` : ""}` });
-        this.notices.push(`request ${view.projectId} "${title}" (${view.workspace}) now WAITS FOR THE OWNER${view.waitingForYou > 0 ? ` (${view.waitingForYou} item(s) in Para você)` : ""}`);
+        this.host.chat({ kind: "status", status: "waiting", message: `Pedido “${title}” ${where}: espera você${view.waitingForYou > 0 ? ` (${view.waitingForYou} no Para você)` : ""}` }, record.conversation);
+        this.notices.push({ conversation: record.conversation, text: `request ${view.projectId} "${title}" (${view.workspace}) now WAITS FOR THE OWNER${view.waitingForYou > 0 ? ` (${view.waitingForYou} item(s) in Para você)` : ""}` });
         break;
       default:
     }
@@ -267,7 +271,7 @@ export class CynoRequests {
   /** Acorda o Cyno com o resultado de um pedido. Se ele não pode acordar (sem motor), a linha fica para a próxima mensagem. */
   private wake(record: SentRequest): void {
     try {
-      this.host.wake(`result:${record.projectId}`, () => resultMessage(this.requestStatus({ requestId: record.projectId }), record.whenDone, this.takeNotices()));
+      this.host.wake(`result:${record.projectId}`, () => resultMessage(this.requestStatus({ requestId: record.projectId }), record.whenDone, this.takeNotices(record.conversation)), record.conversation);
     } catch (error) {
       this.host.log.warn({ err: error, projectId: record.projectId }, "não foi possível acordar o Cyno com o retorno do pedido");
     }
@@ -284,8 +288,11 @@ export class CynoRequests {
   }
 
   /** As linhas dos pedidos que mudaram desde a última mensagem ao Cyno (esvazia a lista). */
-  takeNotices(): string[] {
-    return this.notices.splice(0);
+  takeNotices(conversation?: string): string[] {
+    const mine = (notice: { conversation: string | undefined }) => conversation === undefined || notice.conversation === undefined || notice.conversation === conversation;
+    const taken = this.notices.filter(mine);
+    this.notices = this.notices.filter((notice) => !mine(notice));
+    return taken.map((notice) => notice.text);
   }
 
   // ---------- send_request ----------
@@ -334,11 +341,11 @@ export class CynoRequests {
       },
       message: (request) => briefingMessage(request.id, { ...input, title, brief, ...(dueAt ? { dueAt } : {}), ...(startAt ? { startAt } : {}) }),
     });
-    const record: SentRequest = { projectId: task.id, workspace: found.id, title, address: agentAddress(found.id, maestro.id), sentAt: this.host.now().toISOString(), ...(input.whenDone ? { whenDone: input.whenDone } : {}), ...(input.joint ? { jointId: input.joint.id } : {}) };
+    const record: SentRequest = { projectId: task.id, workspace: found.id, title, address: agentAddress(found.id, maestro.id), sentAt: this.host.now().toISOString(), conversation: input.conversation ?? this.host.current(), ...(input.whenDone ? { whenDone: input.whenDone } : {}), ...(input.joint ? { jointId: input.joint.id } : {}) };
     this.records.add(record);
     this.watch();
     // Parte de um projeto conjunto: o cartão do conjunto é o que aparece no chat, não um cartão por parte.
-    if (!input.joint) this.host.chat({ kind: "status", status: "started", message: requestMarker(found.id, task.id, title) });
+    if (!input.joint) this.host.chat({ kind: "status", status: "started", message: requestMarker(found.id, task.id, title) }, record.conversation);
     this.host.emit({ type: "cyno:requests", requests: this.views_() });
     this.host.log.info({ workspace: found.id, projectId: task.id }, "Cyno enviou um pedido ao Maestro");
     return {
@@ -371,7 +378,7 @@ export class CynoRequests {
     if (same) return `An open request with this title already exists: ${same.projectId}. Nothing new was opened; use that request_id.`;
     const task = runtime.cliMaestro.openExternalRequest({ title, description: input.description, origin: "Cyno (agente da plataforma), em nome do dono", originLabel: "Origem (Cyno)" });
     void runtime.plans.openFromCyno(task, { title, kind: "tarefa", brief: input.description });
-    this.records.add({ projectId: task.id, workspace: workspaceId, title, address: agentAddress(workspaceId, maestro.id), sentAt: this.host.now().toISOString() });
+    this.records.add({ projectId: task.id, workspace: workspaceId, title, address: agentAddress(workspaceId, maestro.id), sentAt: this.host.now().toISOString(), conversation: this.host.current() });
     this.watch();
     this.host.chat({ kind: "status", status: "started", message: requestMarker(workspaceId, task.id, title) });
     this.host.emit({ type: "cyno:requests", requests: this.views_() });
@@ -518,13 +525,16 @@ export class CynoRequests {
     this.expireAsks();
     const record = this.asks.open({ workspace: workspaceId, ...(input.requestId ? { requestId: input.requestId } : {}), question: input.question, ...(input.context ? { context: input.context } : {}) });
     try {
-      this.host.wake(`ask:${record.id}`, () => askMessage(record, name, this.requestTitle(workspaceId, input.requestId), this.takeNotices()));
+      // Pergunta sobre um pedido vai para a conversa dele; sem pedido, para a aberta.
+      const conversation = this.records.all().find((item) => item.projectId === input.requestId)?.conversation ?? this.host.current();
+      this.askConversations.set(record.id, conversation);
+      this.host.wake(`ask:${record.id}`, () => askMessage(record, name, this.requestTitle(workspaceId, input.requestId), this.takeNotices(conversation)), conversation);
     } catch (error) {
       // O Cyno não pode acordar (motor ausente): a pergunta não fica aberta para sempre.
       this.asks.answer(record.id, "(not delivered)");
       throw new Error(`The Cyno cannot be reached right now: ${errorMessage(error)}`, { cause: error });
     }
-    this.host.chat({ kind: "status", status: "resumed", message: askMarker(`Maestro de ${name} perguntou: ${input.question}`) });
+    this.host.chat({ kind: "status", status: "resumed", message: askMarker(`Maestro de ${name} perguntou: ${input.question}`) }, this.askConversations.get(record.id));
     const timer = setTimeout(() => {
       this.askTimers.delete(timer);
       this.expireAsks();
@@ -548,7 +558,7 @@ export class CynoRequests {
     if (!text) throw new Error("The answer is empty.");
     this.asks.answer(askId, text);
     const name = this.host.workspaces.list().find((ws) => ws.id === record.workspace)?.name ?? record.workspace;
-    this.host.chat({ kind: "status", status: "resumed", message: askMarker(`Cyno respondeu ao Maestro de ${name}: ${text}`) });
+    this.host.chat({ kind: "status", status: "resumed", message: askMarker(`Cyno respondeu ao Maestro de ${name}: ${text}`) }, this.askConversations.get(askId));
     const runtime = this.runtimeOf(record.workspace);
     const delivered = runtime?.cliMaestro.deliverNote({ id: `ask-${record.id}`, text: answerMessage(record, text), line: `Cyno respondeu (${record.id}): ${text}` }) ?? false;
     return delivered ? `Answer delivered to the Maestro of ${name}.` : `Answer recorded, but the Maestro of ${name} is not reachable (not on a CLI engine).`;

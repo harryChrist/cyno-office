@@ -45,7 +45,9 @@ export type JointHost = {
   queue: WriteQueue;
   now: () => Date;
   log: FastifyBaseLogger;
-  chat: (body: AgentLogBody) => void;
+  chat: (body: AgentLogBody, conversation?: string) => void;
+  /** A conversa do Cyno da chamada em andamento. */
+  current?: () => string;
   emit: (event: CynoServerEvent) => void;
 };
 
@@ -263,7 +265,7 @@ export class JointCoordinator {
     if (cycle) throw new Error(`The dependencies form a cycle (${cycle.join(" → ")}). Fix depends_on.`);
     if (!parts.some((part) => part.dependsOn.length === 0)) throw new Error("At least one part must have no dependencies (the one that starts).");
 
-    const joint: JointProject = { id: this.nextId(), title: title.slice(0, 200), brief: (input.brief ?? "").trim().slice(0, JOINT_LIMITS.briefChars), status: "ativo", parts, createdAt: now.toISOString(), ...(dueAt ? { dueAt } : {}) };
+    const joint: JointProject = { id: this.nextId(), title: title.slice(0, 200), brief: (input.brief ?? "").trim().slice(0, JOINT_LIMITS.briefChars), status: "ativo", parts, createdAt: now.toISOString(), ...(dueAt ? { dueAt } : {}), ...(this.host.current ? { conversation: this.host.current() } : {}) };
     this.joints.push(joint);
     // Quem não depende de ninguém começa já (um pedido normal ao Maestro); quem depende espera num projeto pausado.
     for (const part of joint.parts) {
@@ -272,7 +274,7 @@ export class JointCoordinator {
       else part.placeholderId = runtime.plans.openJointPlaceholder({ title: part.title, brief: part.briefing, joint: { id: joint.id, part: part.ref, dependsOn: part.dependsOn }, ...(part.dueAt ? { dueAt: part.dueAt } : {}), ...(part.doneWhen?.length ? { doneWhen: part.doneWhen } : {}) }).id;
     }
     this.finish(joint, "criado");
-    this.host.chat({ kind: "status", status: "started", message: jointMarker(joint.id, joint.title) });
+    this.host.chat({ kind: "status", status: "started", message: jointMarker(joint.id, joint.title) }, joint.conversation);
     this.host.log.info({ joint: joint.id, parts: joint.parts.length }, "projeto conjunto criado");
     activity({ category: "plano", action: "conjunto_criado", actor: "cyno", summary: `Projeto conjunto “${shorten(joint.title, 80)}” com ${joint.parts.length} partes (${[...new Set(joint.parts.map((part) => this.nameOf(part.workspace)))].join(", ")})`, data: { joint: joint.id } });
     return { joint: structuredClone(joint), duplicate: false };
@@ -327,6 +329,7 @@ export class JointCoordinator {
         ...(part.doneWhen?.length ? { doneWhen: part.doneWhen } : {}),
         ...(part.dueAt ?? joint.dueAt ? { dueAt: (part.dueAt ?? joint.dueAt)! } : {}),
         joint: { id: joint.id, part: part.ref, dependsOn: [...part.dependsOn] },
+        conversation: joint.conversation,
       });
       part.projectId = sent.projectId;
       part.status = "em-andamento";
@@ -391,7 +394,7 @@ export class JointCoordinator {
         part.finishedAt = at;
         if (delivered?.summary) part.summary = delivered.summary.slice(0, JOINT_LIMITS.summaryChars);
         part.deliverables = (delivered?.media ?? []).slice(0, JOINT_LIMITS.mediaPerPart).map((media) => media.id);
-        this.host.chat({ kind: "status", status: "resumed", message: `Projeto conjunto “${shorten(joint.title, 70)}”: a parte ${part.ref} (${this.nameOf(part.workspace)}) terminou` });
+        this.host.chat({ kind: "status", status: "resumed", message: `Projeto conjunto “${shorten(joint.title, 70)}”: a parte ${part.ref} (${this.nameOf(part.workspace)}) terminou` }, joint.conversation);
         this.notices.push(`joint ${joint.id} "${shorten(joint.title, 60)}": part ${part.ref} (${part.workspace}) is DONE${part.deliverables.length > 0 ? ` with ${part.deliverables.length} media` : ""}`);
       } else if (view.state === "falhou" || view.state === "cancelado") {
         part.status = view.state === "falhou" ? "falhou" : "cancelada";
@@ -410,7 +413,7 @@ export class JointCoordinator {
         await this.release(joint, part, deps);
         const now = part.status as JointPart["status"];
         if (now === "em-andamento") {
-          this.host.chat({ kind: "status", status: "resumed", message: `Projeto conjunto “${shorten(joint.title, 70)}”: a parte ${part.ref} (${this.nameOf(part.workspace)}) foi liberada com a entrega de ${part.dependsOn.join(" e ")}` });
+          this.host.chat({ kind: "status", status: "resumed", message: `Projeto conjunto “${shorten(joint.title, 70)}”: a parte ${part.ref} (${this.nameOf(part.workspace)}) foi liberada com a entrega de ${part.dependsOn.join(" e ")}` }, joint.conversation);
           this.notices.push(`joint ${joint.id} "${shorten(joint.title, 60)}": part ${part.ref} (${part.workspace}) was RELEASED with the output of ${part.dependsOn.join(", ")}`);
         } else if (now === "falhou") events.push(`a parte ${part.ref} (${this.nameOf(part.workspace)}) não conseguiu começar`);
       }
@@ -431,11 +434,11 @@ export class JointCoordinator {
       joint.status = status;
       if (status === "concluido") {
         joint.finishedAt = at;
-        this.host.chat({ kind: "status", status: "resumed", message: `Projeto conjunto “${shorten(joint.title, 70)}” concluído: todas as partes terminaram` });
+        this.host.chat({ kind: "status", status: "resumed", message: `Projeto conjunto “${shorten(joint.title, 70)}” concluído: todas as partes terminaram` }, joint.conversation);
         this.notices.push(`joint ${joint.id} "${shorten(joint.title, 60)}" is DONE (all ${joint.parts.length} parts)`);
         activity({ category: "plano", action: "conjunto_concluido", actor: "cyno", summary: `Projeto conjunto “${shorten(joint.title, 80)}” concluído`, data: { joint: joint.id } });
       } else if (status === "travado") {
-        this.host.chat({ kind: "status", status: "failed", message: `Projeto conjunto “${shorten(joint.title, 70)}” travou: ${events.join("; ") || "uma parte falhou"}. As partes que dependem dela ficam bloqueadas até você refazer ou cancelar` });
+        this.host.chat({ kind: "status", status: "failed", message: `Projeto conjunto “${shorten(joint.title, 70)}” travou: ${events.join("; ") || "uma parte falhou"}. As partes que dependem dela ficam bloqueadas até você refazer ou cancelar` }, joint.conversation);
         this.notices.push(`joint ${joint.id} "${shorten(joint.title, 60)}" is BLOCKED: ${events.join("; ") || "a part failed"}; the owner was warned and decides (redo or cancel)`);
         activity({ category: "plano", action: "conjunto_travado", actor: "cyno", summary: `Projeto conjunto “${shorten(joint.title, 80)}” travou: ${events.join("; ") || "uma parte falhou"}`, data: { joint: joint.id } });
       }
@@ -513,7 +516,7 @@ export class JointCoordinator {
     joint.status = "cancelado";
     joint.finishedAt = at;
     this.persist(joint);
-    this.host.chat({ kind: "status", status: "resumed", message: `Projeto conjunto “${shorten(joint.title, 70)}” cancelado` });
+    this.host.chat({ kind: "status", status: "resumed", message: `Projeto conjunto “${shorten(joint.title, 70)}” cancelado` }, joint.conversation);
     this.notices.push(`joint ${joint.id} "${shorten(joint.title, 60)}" was CANCELLED (${shorten(why, 80)})`);
     activity({ category: "plano", action: "conjunto_cancelado", actor: "dono", summary: `Projeto conjunto “${shorten(joint.title, 80)}” cancelado`, data: { joint: joint.id } });
     this.emitIfChanged();
@@ -537,7 +540,7 @@ export class JointCoordinator {
       }
     }
     this.persist(joint);
-    this.host.chat({ kind: "status", status: "resumed", message: `Projeto conjunto “${shorten(joint.title, 70)}” ${paused ? "pausado" : "retomado"}` });
+    this.host.chat({ kind: "status", status: "resumed", message: `Projeto conjunto “${shorten(joint.title, 70)}” ${paused ? "pausado" : "retomado"}` }, joint.conversation);
     if (!paused) this.refresh();
     this.emitIfChanged();
     return structuredClone(joint);
@@ -568,7 +571,7 @@ export class JointCoordinator {
     // Reabre agora pelo caminho de sempre (copia o que falta e abre o pedido).
     await this.release(joint, part, deps);
     this.persist(joint);
-    this.host.chat({ kind: "status", status: "resumed", message: `Projeto conjunto “${shorten(joint.title, 70)}”: a parte ${part.ref} (${this.nameOf(part.workspace)}) foi refeita` });
+    this.host.chat({ kind: "status", status: "resumed", message: `Projeto conjunto “${shorten(joint.title, 70)}”: a parte ${part.ref} (${this.nameOf(part.workspace)}) foi refeita` }, joint.conversation);
     this.refresh();
     this.emitIfChanged();
     return structuredClone(joint);

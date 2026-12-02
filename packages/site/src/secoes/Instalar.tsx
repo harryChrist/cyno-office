@@ -11,7 +11,7 @@ cd cyno-office
 npm install
 npm i -g pm2
 npm run pm2:start`,
-    nota: "Tenha ao menos uma CLI de agente instalada e logada, como o claude. Para ver o código de primeiro acesso:",
+    nota: "Tenha ao menos uma CLI de agente instalada e logada, como o claude. No próprio computador você só cria a senha. Para o primeiro acesso de outro aparelho, veja o código com:",
     codigoNota: "npm run auth:code",
   },
 } as const;

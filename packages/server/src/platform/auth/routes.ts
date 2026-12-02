@@ -30,7 +30,7 @@ import {
 import { rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { resolveClientIp } from "./client-ip";
+import { isLoopback, resolveClientIp } from "./client-ip";
 import { IpGuard } from "./ip-guard";
 import { SESSION_TTL_MS, type AuthStore } from "./store";
 
@@ -148,11 +148,17 @@ function fromLoopback(request: FastifyRequest): boolean {
   }
 }
 
+/** O pedido é desta máquina: endereço de loopback na barra, na página e em quem de fato conectou (o proxy não esconde um aparelho da rede). */
+function fromThisMachine(request: FastifyRequest): boolean {
+  return fromLoopback(request) && isLoopback(clientIp(request));
+}
+
 /**
  * Senha única de acesso. Com `DATA_DIR/auth.json` presente, um hook onRequest barra TUDO (rotas
  * HTTP e o upgrade dos WebSockets) sem sessão válida, menos as exceções de `isAuthExempt`.
  * SEM senha o app também fica fechado (só status, configuração inicial e health respondem), até alguém
- * criar a senha com o código que o server escreve no log; `open: true` (CYNO_AUTH=off) mantém o app aberto.
+ * criar a senha: nesta máquina, direto na tela; de outro aparelho, com o código que o server escreve no log.
+ * `open: true` (CYNO_AUTH=off) mantém o app aberto.
  */
 export function registerAuth(app: FastifyInstance, auth: AuthStore, dataDir: string, options: AuthOptions = {}): void {
   const now = options.now ?? Date.now;
@@ -190,7 +196,8 @@ export function registerAuth(app: FastifyInstance, auth: AuthStore, dataDir: str
       "══════════════════════════════════════════════════════════════",
       "  CYNO: falta criar a senha de acesso",
       "",
-      `  Abra o Cyno e use o código  ${setupCode}  para criar a senha.`,
+      "  Nesta máquina, abra o Cyno e crie a senha: não precisa de código.",
+      `  De outro aparelho da rede, use o código  ${setupCode}`,
       "",
       "  Para ver o código de novo:  npm run auth:code",
       "  (Alternativa no terminal: npm run auth:set-password -w @cyno/server)",
@@ -243,12 +250,12 @@ export function registerAuth(app: FastifyInstance, auth: AuthStore, dataDir: str
     const enabled = await auth.enabled();
     if (!enabled && !open) {
       await ensureSetupCode();
-      return { enabled: false, authenticated: false, setupRequired: true, ...(codeless ? { setupCodeRequired: false } : {}) };
+      return { enabled: false, authenticated: false, setupRequired: true, ...(codeless || fromThisMachine(request) ? { setupCodeRequired: false } : {}) };
     }
     return { enabled, authenticated: enabled ? await authenticated(request) : true };
   });
 
-  // Configuração inicial: o código do log + a senha nova criam o auth.json e já abrem a sessão.
+  // Configuração inicial: a senha nova cria o auth.json e já abre a sessão. De fora desta máquina, só com o código do log.
   app.post(AUTH_SETUP_PATH, async (request, reply) => {
     reply.header("cache-control", "no-store");
     const body = setupBodySchema.parse(request.body ?? {});
@@ -260,11 +267,13 @@ export function registerAuth(app: FastifyInstance, auth: AuthStore, dataDir: str
     await ensureSetupCode();
     // Outra requisição acabou de usar o código enquanto esta esperava.
     if (setupDone) return reply.code(409).send({ error: "A senha já foi criada" });
-    if (codeless) {
+    if (codeless || fromThisMachine(request)) {
       if (!fromLoopback(request)) return failed(ip, "configuracao", reply, 403, "A senha só pode ser criada pelo próprio aplicativo");
       // Vale uma vez: fecha antes de qualquer espera, para duas requisições juntas não criarem duas senhas.
       setupDone = true;
+      setupCode = null;
       try {
+        await forgetSetupCodeFile();
         await auth.setPassword(body.password);
       } catch (error) {
         setupDone = false; // não gravou: o dono ainda pode tentar de novo

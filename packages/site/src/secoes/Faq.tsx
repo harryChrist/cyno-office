@@ -20,7 +20,7 @@ const PERGUNTAS: Array<{ p: string; r: ReactNode }> = [
   },
   {
     p: "Como entro na primeira vez?",
-    r: "No aplicativo para Windows, você cria a senha na primeira tela. No Linux e no macOS, rode npm run auth:code: o código também aparece no log do servidor. Você digita o código e cria a senha na tela.",
+    r: "No computador onde o Cyno roda, você só cria a senha na primeira tela. Se o primeiro acesso for de outro aparelho da rede, a tela também pede um código: ele aparece no log do servidor ou com npm run auth:code.",
   },
   {
     p: "O mapa deste site é de verdade?",

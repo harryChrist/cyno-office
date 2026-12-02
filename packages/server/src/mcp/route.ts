@@ -27,7 +27,7 @@ const INSTRUCTIONS = "Cyno tools: use them to receive and submit work and to tal
  * de agente (Authorization: Bearer). O token diz o workspace e o agente; as ferramentas são as do
  * papel dele (Maestro ou agente de time). GET/DELETE: 405 (sem stream SSE nem sessão).
  */
-export function registerMcpRoute(app: FastifyInstance, manager: WorkspaceManager, tokens: McpTokens, platform?: { tools(): McpTool[] }): void {
+export function registerMcpRoute(app: FastifyInstance, manager: WorkspaceManager, tokens: McpTokens, platform?: { tools(agentId?: string): McpTool[] }): void {
   app.post(OFFICE_MCP_PATH, async (request, reply) => {
     if (!LOOPBACK.has(request.socket.remoteAddress ?? "")) {
       noteMcpForbidden();
@@ -41,7 +41,7 @@ export function registerMcpRoute(app: FastifyInstance, manager: WorkspaceManager
     if (!identity || (!runtime && !platformTools)) {
       return reply.code(401).send({ error: "Token MCP inválido" });
     }
-    const toolsOf = () => (platformTools ? platformTools.tools() : runtime!.officeTools(identity.agentId));
+    const toolsOf = () => (platformTools ? platformTools.tools(identity.agentId) : runtime!.officeTools(identity.agentId));
     const response = await handleMcpPayload(request.body, toolsOf, INSTRUCTIONS);
     const sent = response === undefined ? reply.code(202).send() : reply.code(200).header("content-type", "application/json").send(response);
     // Depois de responder: o `tools/list` respondido é o que libera a primeira mensagem do terminal.

@@ -315,19 +315,30 @@ describe("desktop: criar a senha sem código de configuração", () => {
     expect((await app.inject({ method: "POST", url: AUTH_SETUP_PATH, payload: { password: PASSWORD }, headers: { origin: "http://127.0.0.1:3067" } })).statusCode).toBe(200);
   });
 
-  it("fora do desktop o código continua obrigatório (um pedido sem código é recusado)", async () => {
+  it("fora do desktop, de outro aparelho o código continua obrigatório", async () => {
     const { app, code } = await freshInstall();
     await app.ready();
-    expect((await app.inject({ url: "/api/auth/status" })).json<AuthStatus>()).toEqual({ enabled: false, authenticated: false, setupRequired: true });
-    expect((await app.inject({ method: "POST", url: AUTH_SETUP_PATH, payload: { password: PASSWORD } })).statusCode).toBe(403);
-    expect((await app.inject({ method: "POST", url: AUTH_SETUP_PATH, payload: { code: code(), password: PASSWORD } })).statusCode).toBe(200);
+    const lan = from("192.168.1.20");
+    expect((await app.inject({ url: "/api/auth/status", headers: lan })).json<AuthStatus>()).toEqual({ enabled: false, authenticated: false, setupRequired: true });
+    expect((await app.inject({ method: "POST", url: AUTH_SETUP_PATH, headers: lan, payload: { password: PASSWORD } })).statusCode).toBe(403);
+    expect((await app.inject({ method: "POST", url: AUTH_SETUP_PATH, headers: lan, payload: { code: code(), password: PASSWORD } })).statusCode).toBe(200);
+  });
+
+  it("fora do desktop, nesta máquina basta a senha; página de outro site não conta como desta máquina", async () => {
+    const { app, dataDir } = await freshInstall();
+    await app.ready();
+    expect((await app.inject({ url: "/api/auth/status" })).json<AuthStatus>()).toEqual({ enabled: false, authenticated: false, setupRequired: true, setupCodeRequired: false });
+    expect((await app.inject({ method: "POST", url: AUTH_SETUP_PATH, headers: { origin: "http://evil.example" }, payload: { password: PASSWORD } })).statusCode).toBe(403);
+    expect((await app.inject({ method: "POST", url: AUTH_SETUP_PATH, headers: { origin: "http://127.0.0.1:3067" }, payload: { password: PASSWORD } })).statusCode).toBe(200);
+    await expect(stat(path.join(dataDir, SETUP_CODE_FILE))).rejects.toThrow();
+    expect((await login(app, PASSWORD)).statusCode).toBe(200);
   });
 });
 
 describe("seguro desde a instalação (sem auth.json)", () => {
   it("o app não fica aberto: tudo responde 401 menos status, configuração inicial e health", async () => {
     const { app } = await freshInstall();
-    expect((await app.inject({ url: "/api/auth/status" })).json<AuthStatus>()).toEqual({ enabled: false, authenticated: false, setupRequired: true });
+    expect((await app.inject({ url: "/api/auth/status" })).json<AuthStatus>()).toMatchObject({ enabled: false, authenticated: false, setupRequired: true });
     for (const url of ["/api/workspaces", "/api/w/principal/office", "/api/engines", "/api/auth/security", "/api/nao-existe"]) {
       const response = await app.inject({ url });
       expect(response.statusCode, url).toBe(401);

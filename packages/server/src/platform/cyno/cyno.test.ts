@@ -1,4 +1,4 @@
-import { access, readFile } from "node:fs/promises";
+import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
@@ -178,7 +178,6 @@ describe("CynoService: sob demanda", () => {
 
     const fresh = await test.app.inject({ method: "POST", url: "/api/cyno/new-conversation" });
     expect(fresh.json<CynoState>().newConversation).toBe(true);
-    await expect(readFile(path.join(test.dataDir, "platform", "cyno", "nova-conversa.json"), "utf8")).resolves.toContain("pending");
 
     await say(test, "conversa do zero");
     await replyTo(test, "conversa do zero");
@@ -190,7 +189,6 @@ describe("CynoService: sob demanda", () => {
     expect(last.text).not.toContain("conversa velha");
     expect(last.sessionId).not.toBe(oldSession);
     expect((await snapshot(test)).state.newConversation).toBe(false);
-    await expect(access(path.join(test.dataDir, "platform", "cyno", "nova-conversa.json"))).rejects.toThrow();
     // A conversa nova tem o próprio chat; a velha continua na lista, com o chat dela.
     const { entries } = await snapshot(test);
     expect(entries.some((entry) => entry.kind === "chat" && entry.text === "conversa do zero")).toBe(true);
@@ -240,8 +238,6 @@ describe("CynoService: sob demanda", () => {
     const back = (await jsonLines<{ sessionId: string; text: string }>(test.messageLog)).at(-1)!;
     expect(back.sessionId).toBe(sessionA);
     expect(back.text).not.toContain("[Platform context");
-    const spawns = await jsonLines<Spawn>(test.spawnLog);
-    expect(spawns.at(-1)!.argv[spawns.at(-1)!.argv.indexOf("--resume") + 1]).toBe(sessionA);
     await waitStatus(test, "awake");
 
     // E de volta na B: a sessão dela, não a da A.
@@ -341,19 +337,51 @@ describe("CynoService: sob demanda", () => {
     expect((await jsonLines<{ sessionId: string }>(second.messageLog)).at(-1)!.sessionId).toBe(sessionOne);
   });
 
-  it("não troca de conversa com o Cyno trabalhando (409), e id desconhecido dá 404", async () => {
+  it("conversas trabalham ao mesmo tempo: abre outra com uma ocupada, fala nela, e cada uma tem processo, pasta, sessão e chat", async () => {
     const test = await setup();
-    await say(test, "primeira");
-    await replyTo(test, "primeira");
-    await test.app.inject({ method: "POST", url: "/api/cyno/new-conversation" });
-    await say(test, "segunda");
-    await replyTo(test, "segunda");
-    const { conversations } = (await test.app.inject({ method: "GET", url: "/api/cyno/conversations" })).json<CynoConversationsResponse>();
-    const other = conversations.find((item) => !item.active)!;
-    expect((await test.app.inject({ method: "POST", url: "/api/cyno/conversations/nao-existe/open" })).statusCode).toBe(404);
-    await say(test, "ocupa o terminal");
+    const list = async () => (await test.app.inject({ method: "GET", url: "/api/cyno/conversations" })).json<CynoConversationsResponse>().conversations;
+    await say(test, "[lento] assunto demorado");
     await waitStatus(test, "working");
-    expect((await test.app.inject({ method: "POST", url: `/api/cyno/conversations/${other.id}/open` })).statusCode).toBe(409);
+
+    expect((await test.app.inject({ method: "POST", url: "/api/cyno/new-conversation" })).statusCode).toBe(200);
+    expect((await snapshot(test)).state.status).toBe("sleeping");
+    expect((await snapshot(test)).entries).toEqual([]);
+    expect((await say(test, "assunto rápido")).statusCode).toBe(202);
+    await replyTo(test, "assunto rápido");
+
+    const conversations = await list();
+    const slow = conversations.find((item) => item.title.includes("demorado"))!;
+    expect(slow.working).toBe(true);
+    expect((await snapshot(test)).entries.some((entry) => entry.kind === "chat" && entry.text.includes("demorado"))).toBe(false);
+    const spawns = await jsonLines<Spawn>(test.spawnLog);
+    expect(spawns).toHaveLength(2);
+    expect(spawns[0]!.cwd).toBe(path.join(test.dataDir, "platform", "cyno"));
+    expect(spawns[1]!.cwd).toContain(path.join("platform", "cyno", "conversas"));
+    expect(new Set((await jsonLines<{ sessionId: string }>(test.messageLog)).map((message) => message.sessionId)).size).toBe(2);
+
+    // A que trabalha não sai da lista; abri-la volta o chat dela, ainda trabalhando.
+    expect((await test.app.inject({ method: "DELETE", url: `/api/cyno/conversations/${slow.id}` })).statusCode).toBe(409);
+    expect((await test.app.inject({ method: "POST", url: "/api/cyno/conversations/nao-existe/open" })).statusCode).toBe(404);
+    const opened = await test.app.inject({ method: "POST", url: `/api/cyno/conversations/${slow.id}/open` });
+    expect(opened.statusCode).toBe(200);
+    expect(opened.json<CynoSnapshot>().state.status).toBe("working");
+  });
+
+  it("as conversas de antes dividem um processo: com uma trabalhando, falar em outra delas dá 409 com a explicação", async () => {
+    // Uma pasta de dados já criada, com a lista de conversas no formato de antes (sem processo próprio).
+    const seed = await setup();
+    await seed.app.close();
+    const dir = seed.dataDir;
+    await mkdir(path.join(dir, "platform", "cyno"), { recursive: true });
+    const old = (id: string, title: string) => ({ id, title, logAgentId: id === "principal" ? "cyno" : `cynoc-${id}`, createdAt: "2026-11-01T10:00:00.000Z", updatedAt: "2026-11-01T10:00:00.000Z" });
+    await writeFile(path.join(dir, "platform", "cyno", "conversas.json"), JSON.stringify({ activeId: "principal", items: [old("principal", "antiga um"), old("aaaa1111", "antiga dois")] }));
+    const test = await setup({ dataDir: dir });
+    await say(test, "[lento] ocupa");
+    await waitStatus(test, "working");
+    expect((await test.app.inject({ method: "POST", url: "/api/cyno/conversations/aaaa1111/open" })).statusCode).toBe(200);
+    const refused = await say(test, "agora aqui");
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json<{ error: string }>().error).toContain("Outra conversa antiga");
   });
 
   it("nunca renova a conversa sozinho: muitas mensagens seguidas ficam na mesma sessão", async () => {

@@ -12,13 +12,19 @@ export function ConversationsButton({ className = "ui-button ui-button--ghost cy
   const open = useCynoStore((state) => state.conversationsOpen);
   const setOpen = useCynoStore((state) => state.setConversationsOpen);
   const count = conversations.filter((item) => !item.empty).length;
+  // Ponto no botão: alguma outra conversa tem novidade ou está trabalhando.
+  const others = conversations.filter((item) => !item.active);
+  const news = others.some((item) => item.unread);
+  const running = others.some((item) => item.working);
+  const note = news ? "há novidade em outra conversa" : running ? "outra conversa está trabalhando" : "";
   return (
-    <button type="button" className={className} aria-expanded={open} aria-haspopup="dialog" aria-label={count > 1 ? `Conversas (${count})` : "Conversas"} onClick={() => setOpen(!open)} title="Conversas do Cyno" data-testid="cyno-convs">
+    <button type="button" className={className} aria-expanded={open} aria-haspopup="dialog" aria-label={`${count > 1 ? `Conversas (${count})` : "Conversas"}${note ? `: ${note}` : ""}`} onClick={() => setOpen(!open)} title={note ? `Conversas do Cyno: ${note}` : "Conversas do Cyno"} data-testid="cyno-convs">
       <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
         <path d="M4 5h16v11H9l-5 4V5z" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
       </svg>
       <span className="cyno-btn__label">Conversas</span>
       {count > 1 && <span className="cyno-convs__count">{count}</span>}
+      {note && <span className={`cyno-convs__dot${news ? " cyno-convs__dot--news" : ""}`} aria-hidden="true" data-testid="cyno-convs-note" />}
     </button>
   );
 }
@@ -29,7 +35,7 @@ function Badge({ provider }: { provider: string | undefined }) {
 }
 
 /** A pré-visualização da conversa escolhida (as últimas falas, sem abri-la) com Continuar, Renomear e Tirar da lista. */
-function Pane({ item, now, working, onContinue }: { item: CynoConversationView; now: Date; working: boolean; onContinue: () => Promise<void> }) {
+function Pane({ item, now, onContinue }: { item: CynoConversationView; now: Date; onContinue: () => Promise<void> }) {
   const rename = useCynoStore((state) => state.renameConversation);
   const remove = useCynoStore((state) => state.deleteConversation);
   const [messages, setMessages] = useState<CynoConversationPreview["messages"] | null>(null);
@@ -149,6 +155,7 @@ function Pane({ item, now, working, onContinue }: { item: CynoConversationView; 
       <div className="cyno-convs__pane-meta">
         <Badge provider={item.provider} />
         <span>última fala {clockLabel(item.updatedAt, now)}</span>
+        {item.working && <span>trabalhando agora</span>}
       </div>
 
       <div ref={scroller} className="cyno-convs__msgs" onScroll={onScroll} data-testid="cyno-conv-msgs">
@@ -189,10 +196,10 @@ function Pane({ item, now, working, onContinue }: { item: CynoConversationView; 
           </span>
         ) : (
           <>
-            <button type="button" className="ui-button cyno-solid" disabled={item.active || working || busy} onClick={() => void onContinue()} data-testid="cyno-conv-continue">
-              {item.active ? "Conversa aberta" : working ? "O Cyno está trabalhando" : "Continuar esta conversa"}
+            <button type="button" className="ui-button cyno-solid" disabled={item.active || busy} onClick={() => void onContinue()} data-testid="cyno-conv-continue">
+              {item.active ? "Conversa aberta" : "Continuar esta conversa"}
             </button>
-            {!item.active && (
+            {!item.active && !item.working && (
               <button type="button" className="cyno-convs__icon cyno-convs__icon--danger" onClick={() => setConfirming(true)} aria-label="Tirar da lista" title="Tirar da lista" data-testid="cyno-conv-delete">
                 <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
                   <path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
@@ -221,7 +228,6 @@ function PanelBody({ now }: { now: Date }) {
   const setOpen = useCynoStore((state) => state.setConversationsOpen);
   const conversations = useCynoStore((state) => state.conversations);
   const openConversation = useCynoStore((state) => state.openConversation);
-  const working = useCynoStore((state) => state.state?.status === "working" || state.state?.status === "waking");
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -274,7 +280,8 @@ function PanelBody({ now }: { now: Date }) {
                     onDoubleClick={() => item.id === current?.id && void onContinue()}
                     data-testid="cyno-conv-item"
                   >
-                    {item.active && working && <span className="cyno-convs__dot" title="Trabalhando" />}
+                    {item.working && <span className="cyno-convs__dot" title="Trabalhando" />}
+                    {item.unread && <span className="cyno-convs__new">novo</span>}
                     <span className="cyno-convs__title">{item.title}</span>
                     <Badge provider={item.provider} />
                     <span className="cyno-convs__time">{item.active ? "aberta" : clockLabel(item.updatedAt, now)}</span>
@@ -284,7 +291,7 @@ function PanelBody({ now }: { now: Date }) {
             ))}
           </div>
         </aside>
-        {current ? <Pane key={current.id} item={current} now={now} working={working} onContinue={onContinue} /> : <section className="cyno-convs__pane cyno-convs__pane--empty">Escolha uma conversa para ver as últimas falas.</section>}
+        {current ? <Pane key={current.id} item={current} now={now} onContinue={onContinue} /> : <section className="cyno-convs__pane cyno-convs__pane--empty">Escolha uma conversa para ver as últimas falas.</section>}
       </div>
     </div>,
     document.body,

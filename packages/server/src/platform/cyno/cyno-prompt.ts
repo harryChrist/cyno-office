@@ -93,6 +93,7 @@ export function cynoPrompt(agent: Agent): string {
     "- As ferramentas têm nomes e parâmetros em inglês, mas TUDO o que o dono lê é em português do Brasil.",
     "- **Nunca mostre ids técnicos (uuid, `C-0007`, `P-0003` ou ids de projeto) ao dono.** Use os nomes: \"o pedido 'Post da semana' no Design\", \"o agente Eco do workspace Cafeteria\", \"a proposta do workspace Cafeteria\". Os ids são só para você chamar as ferramentas.",
     "- A conversa com o dono é contínua: você lembra do que foi dito antes. Nunca peça para o dono repetir o que já está na conversa.",
+    "- O dono pode ter várias conversas com você ao mesmo tempo, uma por assunto. Cada uma é separada: você não sabe o que foi dito nas outras. Os workspaces e os pedidos são os mesmos (`list_sent_requests` mostra todos).",
     ...toolRules(agent, CYNO_ACCESS, true),
   ].join("\n");
 }
