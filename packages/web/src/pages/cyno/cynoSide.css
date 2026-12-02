@@ -1,51 +1,101 @@
 /*
- * Painel lateral da página do Cyno: uma aba por vez (Resumo, Workspaces, Agenda, Mural), só o corpo rola.
- * Computador: coluna de 360 px (arrastável, de 300 a 640) (ou uma faixa fina de contadores quando recolhido). Celular: folha de baixo
- * para cima aberta pelos chips. Pouca borda: o espaço e o peso do texto fazem a hierarquia.
+ * A gaveta do Cyno (Resumo, Workspaces, Agenda, Mural): fechada por padrão, para a conversa ter a tela toda.
+ * Computador: entra pela direita. Celular: sobe de baixo. Pouca borda: o espaço e o peso do texto fazem a hierarquia.
  */
 
+.cyno-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 59;
+  background: rgba(0, 0, 0, 0.5);
+}
+
 .cyno-side {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 60;
   display: flex;
   flex-direction: column;
+  /* A barra lateral do app fica por cima da página: a gaveta nunca passa por baixo dela. */
+  width: min(440px, 100% - var(--nav-w, 0px));
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  background: var(--ui-surface);
-  backdrop-filter: var(--ui-blur);
-  border: 1px solid var(--ui-border);
-  border-radius: var(--ui-radius-panel);
-  box-shadow: var(--ui-shadow);
+  background: var(--ui-surface-solid);
+  border-left: 1px solid var(--ui-border-strong);
+  box-shadow: -18px 0 50px rgba(0, 0, 0, 0.45);
+  animation: cyno-side-in var(--ui-med) ease-out;
 }
 
-.cyno[data-side="closed"] .cyno-side {
-  display: none;
+@keyframes cyno-side-in {
+  from {
+    transform: translateX(100%);
+  }
 }
 
-.cyno-side__top {
+@keyframes cyno-side-up {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+.cyno-side__head {
   display: flex;
   flex: none;
-  gap: 4px;
+  gap: 8px;
   align-items: center;
-  padding: 8px 8px 0 10px;
-  border-bottom: 1px solid var(--ui-border);
+  padding: 12px 10px 4px 16px;
+}
+
+.cyno-side__heading {
+  flex: 1;
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ui-text);
+}
+
+.cyno-side__city {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 34px;
+  padding: 0 10px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ui-text-2);
+  cursor: pointer;
+  background: transparent;
+  border: 1px solid var(--ui-border);
+  border-radius: 9px;
+}
+
+.cyno-side__city:hover {
+  color: var(--ui-text);
+  background: var(--ui-surface-2);
 }
 
 .cyno-side__tabs {
   display: flex;
-  flex: 1;
+  flex: none;
   gap: 2px;
   min-width: 0;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--ui-border);
 }
 
 .cyno-side__tab {
   position: relative;
   display: inline-flex;
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   gap: 5px;
   align-items: center;
   justify-content: center;
-  min-height: 38px;
-  padding: 0 7px;
+  min-height: 42px;
+  padding: 0 6px;
   font: inherit;
   font-size: 13px;
   font-weight: 600;
@@ -77,10 +127,8 @@
 }
 
 .cyno-side__tab:focus-visible,
-.cyno-side__collapse:focus-visible,
+.cyno-side__city:focus-visible,
 .cyno-side__close:focus-visible,
-.cyno-rail__btn:focus-visible,
-.cyno-chip-btn:focus-visible,
 .srow:focus-visible,
 .rrow:focus-visible,
 .sblock__action:focus-visible {
@@ -105,14 +153,12 @@
   background: var(--ui-danger-solid);
 }
 
-.cyno-side__collapse,
 .cyno-side__close {
   display: grid;
   flex: none;
   place-items: center;
-  width: 32px;
-  height: 32px;
-  margin-bottom: 3px;
+  width: 36px;
+  height: 36px;
   color: var(--ui-text-3);
   cursor: pointer;
   background: transparent;
@@ -120,73 +166,25 @@
   border-radius: 8px;
 }
 
-.cyno-side__collapse:hover,
 .cyno-side__close:hover {
   color: var(--ui-text);
   background: var(--ui-surface-2);
 }
 
-.cyno-side__grab,
-.cyno-chips,
-.cyno-sheet-backdrop,
-.cyno-side__close.cyno-side__close {
+.cyno-side__grab {
   display: none;
 }
 
 .cyno-side__body {
   flex: 1;
   min-height: 0;
-  padding: 14px 14px 18px;
+  padding: 14px 16px 18px;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
 
 .cyno-side__body:focus-visible {
   outline: none;
-}
-
-/* ---------- Faixa recolhida (computador) ---------- */
-.cyno-rail {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  align-items: center;
-  padding: 8px 0;
-  background: var(--ui-surface);
-  border: 1px solid var(--ui-border);
-  border-radius: var(--ui-radius-panel);
-}
-
-.cyno-rail__btn {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  color: var(--ui-text-2);
-  cursor: pointer;
-  background: transparent;
-  border: 0;
-  border-radius: 10px;
-}
-
-.cyno-rail__btn:hover {
-  color: var(--ui-text);
-  background: var(--ui-surface-2);
-}
-
-.cyno-rail__btn--open {
-  margin-bottom: 4px;
-  color: var(--cyno);
-}
-
-.cyno-rail .sbadge {
-  position: absolute;
-  top: 1px;
-  right: 0;
-  min-width: 16px;
-  font-size: 10px;
-  line-height: 16px;
 }
 
 /* ---------- Seções do Resumo ---------- */
@@ -436,80 +434,17 @@
   grid-template-columns: 78px minmax(0, 1fr);
 }
 
-/* ---------- Celular: chips e folha ---------- */
-@media (max-width: 900px) {
-  .cyno-rail {
-    display: none;
-  }
-
-  .cyno-chips {
-    display: flex;
-    flex: none;
-    gap: 6px;
-    min-width: 0;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-
-  .cyno-chips::-webkit-scrollbar {
-    display: none;
-  }
-
-  .cyno-chip-btn {
-    flex: none;
-    min-height: 40px;
-    padding: 0 12px;
-    font: inherit;
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--ui-text-2);
-    white-space: nowrap;
-    cursor: pointer;
-    background: var(--ui-surface);
-    border: 1px solid var(--ui-border);
-    border-radius: var(--ui-radius-pill);
-  }
-
-  .cyno-chip-btn--alert {
-    color: var(--ui-text);
-    background: var(--cyno-bg);
-    border-color: var(--cyno-border);
-  }
-
-  .cyno[data-side="closed"] .cyno-side {
-    display: flex;
-  }
-
+/* ---------- Celular: a gaveta sobe de baixo ---------- */
+@media (max-width: 640px) {
   .cyno-side {
-    position: fixed;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    z-index: 60;
-    height: min(82dvh, 720px);
-    visibility: hidden;
-    background: var(--ui-surface-solid);
-    border-bottom: 0;
+    top: auto;
+    left: var(--nav-w, 0px);
+    width: auto;
+    height: min(86dvh, 760px);
+    border-left: 0;
     border-radius: 18px 18px 0 0;
     box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.5);
-    transform: translateY(104%);
-    transition:
-      transform var(--ui-med),
-      visibility 0s linear var(--ui-med);
-  }
-
-  .cyno-side[data-sheet="open"] {
-    visibility: visible;
-    transform: none;
-    transition: transform var(--ui-med);
-  }
-
-  .cyno-sheet-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 59;
-    display: block;
-    background: rgba(0, 0, 0, 0.5);
+    animation-name: cyno-side-up;
   }
 
   .cyno-side__grab {
@@ -522,24 +457,26 @@
     border-radius: 4px;
   }
 
-  .cyno-side__top {
-    padding-top: 2px;
+  .cyno-side__head {
+    padding-top: 4px;
   }
 
-  .cyno-side__collapse {
-    display: none;
+  .cyno-side__city,
+  .cyno-side__close {
+    min-height: 40px;
   }
 
-  .cyno-side__close.cyno-side__close {
-    display: grid;
+  .cyno-side__close {
     width: 40px;
-    height: 40px;
+  }
+
+  .cyno-side__tabs {
+    padding: 0 4px;
   }
 
   .cyno-side__tab {
-    flex: 1 1 0;
     min-height: 44px;
-    padding: 0 4px;
+    padding: 0 3px;
     font-size: 12.5px;
   }
 
@@ -567,6 +504,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .cyno-side {
-    transition: none;
+    animation: none;
   }
 }

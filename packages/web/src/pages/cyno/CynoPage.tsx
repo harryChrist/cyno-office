@@ -1,5 +1,5 @@
 import { CYNO_STATUS_LABELS, engineBlockLabel, type CynoState, type WorkspaceProposal } from "@cyno/shared";
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type RefObject } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { cynoChatItems, cynoLivePhase, type CynoChatItem, type CynoLivePhase, type CynoWorkStep } from "../../agentWork/cynoChat";
 import { clockLabel } from "../../agentWork/timelineView";
 import { useCynoStore } from "../../store/cynoStore";
@@ -10,11 +10,14 @@ import { useDictation } from "../../dictation/useDictation";
 import { Markdown } from "../../ui/markdown/Markdown";
 import { CynoPet } from "./CynoPet";
 import { ConversationsButton, ConversationsPanel } from "./CynoConversations";
+import { ConversationsOpener, ConversationsSidebar } from "./ConversationsSidebar";
+import { AttachButton, PendingList, useAttachments } from "./attachments";
+import { FilesButton, FilesLayer, MessageFiles } from "./files";
 import { CynoModelPicker } from "./CynoModelPicker";
 import { ConfirmationCard, PendingDecisions, ProposalCard } from "./DecisionCards";
 import { RequestCard } from "./RequestsPanel";
-import { CynoChips, CynoRail, CynoSide, useSideCounts } from "./CynoSide";
-import { clampSideWidth, loadSideCollapsed, loadSideTab, loadSideWidth, saveSideCollapsed, saveSideTab, saveSideWidth, SIDE_WIDTH_DEFAULT, SIDE_WIDTH_MAX, SIDE_WIDTH_MIN, SIDE_WIDTH_STEP, type SideTabId } from "./cynoSideView";
+import { CynoSide, PanelButton, useSideCounts } from "./CynoSide";
+import { loadSideTab, saveSideTab, type SideTabId } from "./cynoSideView";
 import { FirstUseScreen } from "./firstUse/FirstUseScreen";
 import { cynoScreenMode } from "./onboardingView";
 import { JointCard } from "../joint/JointCard";
@@ -157,7 +160,8 @@ function Item({ item, now, onAdjust }: { item: CynoChatItem; now: Date; onAdjust
   }
   return (
     <li className={`mchat__msg mchat__msg--${item.from}`} data-testid="cyno-message" data-from={item.from}>
-      <div className="mchat__bubble">{item.from === "agent" ? <Markdown source={item.text} resolveWiki={noWiki} headingOffset={3} className="mchat__md" /> : <p className="mchat__text">{item.text}</p>}</div>
+      {item.attachments && <MessageFiles files={item.attachments} />}
+      {(item.text || !item.attachments) && <div className="mchat__bubble">{item.from === "agent" ? <Markdown source={item.text} resolveWiki={noWiki} headingOffset={3} className="mchat__md" /> : <p className="mchat__text">{item.text}</p>}</div>}
       <span className="mchat__meta">
         {item.from === "user" ? "Você" : "Cyno"} · {time}
       </span>
@@ -216,8 +220,10 @@ function Composer({ text, setText, inputRef, blocked, waking, away, onJump, onSe
   const sending = useCynoStore((state) => state.sending);
   const error = useCynoStore((state) => state.error);
   const clearError = useCynoStore((state) => state.clearError);
+  const attachments = useAttachments();
+  const choice = useCynoStore((state) => state.state?.choice);
   const trimmed = text.trim();
-  const canSend = trimmed.length > 0 && trimmed.length <= MAX_CHARS && !sending;
+  const canSend = (trimmed.length > 0 || attachments.ids.length > 0) && trimmed.length <= MAX_CHARS && !attachments.busy && !sending;
   // Ditado por voz: a fala só escreve na caixa (com o trecho interino ao vivo); enviar continua sendo do dono.
   const dictation = useDictation({ value: text, onChange: setText, inputRef });
 
@@ -226,7 +232,10 @@ function Composer({ text, setText, inputRef, blocked, waking, away, onJump, onSe
     dictation.cancel();
     // Ao enviar, a conversa volta a acompanhar o fim (mesmo que a pessoa tivesse rolado para cima).
     onSent();
-    if (await send(trimmed)) setText("");
+    if (await send(trimmed, attachments.ids)) {
+      setText("");
+      attachments.clear();
+    }
     inputRef.current?.focus();
   };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -239,6 +248,8 @@ function Composer({ text, setText, inputRef, blocked, waking, away, onJump, onSe
       className="cyno-compose"
       noValidate
       aria-label="Mensagem para o Cyno"
+      data-dragging={attachments.dragging ? "true" : undefined}
+      {...attachments.drop}
       onSubmit={(event) => {
         event.preventDefault();
         void submit();
@@ -254,6 +265,7 @@ function Composer({ text, setText, inputRef, blocked, waking, away, onJump, onSe
           </svg>
         </button>
       )}
+      <PendingList attachments={attachments} />
       <div className="cyno-compose__box">
         <textarea
           ref={inputRef}
@@ -270,8 +282,13 @@ function Composer({ text, setText, inputRef, blocked, waking, away, onJump, onSe
             setText(event.currentTarget.value);
           }}
           onKeyDown={onKeyDown}
+          onPaste={attachments.onPaste}
           data-testid="cyno-input"
         />
+        <div className="cyno-bar">
+        <AttachButton attachments={attachments} />
+        {choice && <CynoModelPicker choice={choice} />}
+        <span className="cyno-bar__gap" />
         <MicButton dictation={dictation} testId="cyno-mic" />
         <button type="submit" className="cyno-compose__send" disabled={!canSend} aria-label="Enviar" data-testid="cyno-send">
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
@@ -279,6 +296,7 @@ function Composer({ text, setText, inputRef, blocked, waking, away, onJump, onSe
           </svg>
           <span className="cyno-compose__send-text">{sending ? "Enviando…" : "Enviar"}</span>
         </button>
+        </div>
       </div>
       <DictationStatus dictation={dictation} className="cyno-compose__dictation" testId="cyno-dictation-status" />
       {error && (
@@ -311,75 +329,9 @@ function useNow(everyMs = 60_000): Date {
 }
 
 /**
- * A alça entre a conversa e o painel (só no computador): arrastar, setas, Home/End e duplo clique.
- * O ponteiro fica "capturado" na alça, então nem o chat nem iframes roubam o arraste.
- */
-function SideResizer({ width, available, onChange, onCommit, onDragging }: { width: number; available: number; onChange: (width: number) => void; onCommit: (width: number) => void; onDragging: (dragging: boolean) => void }) {
-  const drag = useRef<{ x: number; width: number; last: number } | null>(null);
-  const max = clampSideWidth(SIDE_WIDTH_MAX, available);
-  const move = (next: number) => {
-    const value = clampSideWidth(next, available);
-    onChange(value);
-    return value;
-  };
-  const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return;
-    event.preventDefault();
-    event.currentTarget.setPointerCapture(event.pointerId);
-    drag.current = { x: event.clientX, width, last: width };
-    onDragging(true);
-  };
-  const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
-    const current = drag.current;
-    if (!current) return;
-    current.last = move(current.width - (event.clientX - current.x));
-  };
-  const end = (event: PointerEvent<HTMLDivElement>) => {
-    const current = drag.current;
-    if (!current) return;
-    drag.current = null;
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
-    onDragging(false);
-    onCommit(current.last);
-  };
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    let next: number | null = null;
-    if (event.key === "ArrowLeft") next = width + SIDE_WIDTH_STEP;
-    else if (event.key === "ArrowRight") next = width - SIDE_WIDTH_STEP;
-    else if (event.key === "Home") next = SIDE_WIDTH_MIN;
-    else if (event.key === "End") next = max;
-    if (next === null) return;
-    event.preventDefault();
-    onCommit(move(next));
-  };
-  return (
-    <div
-      className="cyno-resizer"
-      role="separator"
-      aria-orientation="vertical"
-      aria-label="Largura do painel lateral: arraste ou use as setas"
-      aria-valuenow={width}
-      aria-valuemin={SIDE_WIDTH_MIN}
-      aria-valuemax={max}
-      tabIndex={0}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={end}
-      onPointerCancel={end}
-      onKeyDown={onKeyDown}
-      onDoubleClick={() => onCommit(move(SIDE_WIDTH_DEFAULT))}
-      data-testid="cyno-resizer"
-    >
-      <span className="cyno-resizer__line" aria-hidden="true" />
-    </div>
-  );
-}
-
-/**
- * Página inicial (`#/cyno`, fora dos workspaces). A conversa com o agente da plataforma ocupa a coluna
- * principal; ao lado, um único painel com abas (Resumo, Workspaces, Agenda, Mural) que pode ser recolhido.
- * No celular a conversa ocupa a tela e o painel vira uma folha aberta por uma fileira de chips. Dentro
- * de um workspace nada muda: o chat do meio continua sendo do Maestro.
+ * Página inicial (`#/cyno`, fora dos workspaces). A conversa com o agente da plataforma ocupa a tela; Resumo,
+ * Workspaces, Agenda, Mural e a Cidade ficam numa gaveta aberta pelo botão "Painel" do cabeçalho. Dentro de um
+ * workspace nada muda: o chat do meio continua sendo do Maestro.
  */
 export function CynoPage() {
   const state = useCynoStore((store) => store.state);
@@ -400,20 +352,17 @@ export function CynoPage() {
   const noWorkspaces = useCynoStore((store) => store.cardsLoaded && store.cards.length === 0);
   const counts = useSideCounts(now);
   const [tab, setTab] = useState<SideTabId>(loadSideTab);
-  const [collapsed, setCollapsed] = useState(loadSideCollapsed);
-  // Largura do painel no computador (lembrada) e do espaço disponível, que limita o que ela pode valer.
-  const [sideWidth, setSideWidth] = useState(loadSideWidth);
-  const [available, setAvailable] = useState(() => (typeof window === "undefined" ? 1440 : window.innerWidth));
-  const [resizing, setResizing] = useState(false);
-  const layoutRef = useRef<HTMLDivElement>(null);
-  // Celular: o painel é uma folha que sobe de baixo; no computador este estado não faz nada.
-  const [sheet, setSheet] = useState(false);
+  const [panelOpen, setPanelOpen] = useState(false);
+  const panelButton = useRef<HTMLButtonElement>(null);
+  const closePanel = useCallback(() => {
+    setPanelOpen(false);
+    panelButton.current?.focus();
+  }, []);
   const picked = useRef(false);
   const [cityOpen, setCityOpen] = useState(false);
-  const cityButton = useRef<HTMLButtonElement>(null);
   const closeCity = useCallback(() => {
     setCityOpen(false);
-    cityButton.current?.focus();
+    panelButton.current?.focus();
   }, []);
   const [draft, setDraft] = useState("");
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -432,6 +381,8 @@ export function CynoPage() {
   const items = useMemo(() => cynoChatItems(entries, working || waking, Number.POSITIVE_INFINITY), [entries, working, waking]);
   const live = cynoLivePhase(items, working, waking);
   const conversationEmpty = items.length === 0 || Boolean(state?.newConversation);
+  const activeConversation = useCynoStore((store) => store.conversations.find((item) => item.active)?.id);
+  const sentFiles = useMemo(() => items.reduce((sum, item) => sum + (item.kind === "message" ? (item.attachments?.length ?? 0) : 0), 0), [items]);
   const workspaceCount = workspaces?.length ?? 0;
   const screenMode = cynoScreenMode({
     workspacesLoaded: workspaces !== null,
@@ -455,30 +406,14 @@ export function CynoPage() {
   useEffect(() => {
     if (noWorkspaces && !picked.current) setTab("workspaces");
   }, [noWorkspaces]);
-  useLayoutEffect(() => {
-    const element = layoutRef.current;
-    if (!element) return;
-    const measure = () => setAvailable(element.clientWidth || window.innerWidth);
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [screenMode]);
-  const effectiveWidth = clampSideWidth(sideWidth, available);
   const chooseTab = (next: SideTabId) => {
     picked.current = true;
     setTab(next);
     saveSideTab(next);
   };
-  const setSideCollapsed = (value: boolean) => {
-    setCollapsed(value);
-    saveSideCollapsed(value);
-  };
-  const openPanel = (next: SideTabId) => {
-    chooseTab(next);
-    setSideCollapsed(false);
-    setSheet(true);
+  const openCity = () => {
+    setPanelOpen(false);
+    setCityOpen(true);
   };
 
   const scroller = useRef<HTMLDivElement>(null);
@@ -546,7 +481,12 @@ export function CynoPage() {
   if (screenMode === "first-use") {
     return (
       <section className="page page--fill cyno cyno--first-use" aria-label="Cyno" data-testid="cyno-page">
-        <FirstUseScreen state={state} now={now} />
+        <div className="cyno-shell cyno-shell--first">
+          <ConversationsSidebar now={now} onNew={() => void startNew()} />
+          <div className="cyno-shell__main">
+            <FirstUseScreen state={state} now={now} />
+          </div>
+        </div>
         <ConversationsPanel now={now} />
       </section>
     );
@@ -563,11 +503,14 @@ export function CynoPage() {
   }
 
   return (
-    <section className="page page--fill cyno" aria-labelledby="cyno-title" data-side={collapsed ? "closed" : "open"} data-resizing={resizing ? "true" : undefined} data-testid="cyno-page">
-      <div ref={layoutRef} className="cyno-layout" style={{ "--cyno-side-w": `${effectiveWidth}px` } as CSSProperties}>
+    <section className="page page--fill cyno" aria-labelledby="cyno-title" data-testid="cyno-page">
+      <div className="cyno-shell">
+      <ConversationsSidebar now={now} onNew={() => void startNew()} />
+      <div className="cyno-layout">
         <div className="cyno-conv">
           <header className="cyno-head">
             <div className="cyno-head__who">
+              <ConversationsOpener />
               <Orb status={state?.status} />
               <h2 id="cyno-title" className="cyno-head__title">
                 Cyno
@@ -575,24 +518,16 @@ export function CynoPage() {
               <StatusPill state={state} now={now} />
             </div>
             <div className="cyno-head__tools">
-              {state && <CynoModelPicker choice={state.choice} />}
-              <ConversationsButton />
-              <button ref={cityButton} type="button" className="ui-button ui-button--ghost cyno-new cyno-city-btn" onClick={() => setCityOpen(true)} aria-haspopup="dialog" aria-label="Cidade" title="Cidade" data-testid="cyno-city-open">
-                <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-                  <path d="M4 21V9l6-4v16M10 21V3l10 5v13M3 21h18M14 11h2M14 15h2" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-                <span className="cyno-btn__label">Cidade</span>
-              </button>
-              <button type="button" className="ui-button ui-button--ghost cyno-new" onClick={() => void startNew()} disabled={!state || state.newConversation} title={state?.newConversation ? "Você já está numa conversa nova: ela abre na próxima mensagem" : "Abrir uma conversa nova (a atual fica em Conversas)"} aria-label="Nova conversa" data-testid="cyno-new">
-                <svg className="cyno-btn__icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+              <button type="button" className="cyno-tool" onClick={() => void startNew()} disabled={!state || state.newConversation} title={state?.newConversation ? "Você já está numa conversa nova: ela abre na próxima mensagem" : "Nova conversa (a atual fica em Conversas)"} aria-label="Nova conversa" data-testid="cyno-new">
+                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
                   <path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
                 </svg>
-                <span className="cyno-btn__label">{state?.newConversation ? "Conversa nova" : "Nova conversa"}</span>
               </button>
+              <ConversationsButton className="cyno-tool" />
+              <FilesButton />
+              <PanelButton counts={counts} open={panelOpen} onOpen={() => setPanelOpen(true)} buttonRef={panelButton} />
             </div>
           </header>
-
-          <CynoChips counts={counts} noWorkspaces={noWorkspaces} onOpen={openPanel} />
 
           <div className="cyno-chat" data-testid="cyno-chat">
             <PendingDecisions onAdjust={adjust} />
@@ -617,22 +552,11 @@ export function CynoPage() {
           </div>
         </div>
 
-        {!collapsed && (
-          <SideResizer
-            width={effectiveWidth}
-            available={available}
-            onChange={setSideWidth}
-            onCommit={(value) => {
-              setSideWidth(value);
-              saveSideWidth(value);
-            }}
-            onDragging={setResizing}
-          />
-        )}
-        {collapsed && <CynoRail counts={counts} onOpen={openPanel} />}
-        <CynoSide now={now} tab={tab} onTab={chooseTab} counts={counts} onCollapse={() => setSideCollapsed(true)} sheet={sheet} onClose={() => setSheet(false)} />
       </div>
+      {panelOpen && <CynoSide now={now} tab={tab} onTab={chooseTab} counts={counts} onClose={closePanel} onCity={openCity} />}
       {cityOpen && <CityDialog onClose={closeCity} />}
+      </div>
+      <FilesLayer conversationId={activeConversation} sent={sentFiles} now={now} />
       <ConversationsPanel now={now} />
     </section>
   );

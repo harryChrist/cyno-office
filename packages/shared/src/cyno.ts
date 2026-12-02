@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CYNO_ATTACHMENT_ID, CYNO_ATTACHMENTS_MAX } from "./cyno-attachments";
 import type { AgentLogEntry } from "./agent-log";
 import { AGENDA_EVENT_TYPES, type AgendaServerEvent } from "./agenda";
 import { ATTENTION_EVENT_TYPES, type AttentionServerEvent } from "./attention";
@@ -149,8 +150,12 @@ export function parseCynoEvent(raw: unknown): CynoServerEvent | null {
 }
 
 export const CYNO_MESSAGE_MAX = 8000;
+export { CYNO_ATTACHMENT_ID, CYNO_ATTACHMENTS_MAX, CYNO_ATTACHMENTS_PATH, cynoAttachmentSchema, cynoAttachmentUrl, cynoFileKind, type CynoAttachment, type CynoConversationFile, type CynoConversationFilesResponse, type CynoFileKind } from "./cyno-attachments";
+
 /** POST /api/cyno/messages */
-export const cynoMessageBodySchema = z.strictObject({ text: z.string().trim().min(1, "A mensagem está vazia").max(CYNO_MESSAGE_MAX) });
+export const cynoMessageBodySchema = z
+  .strictObject({ text: z.string().trim().max(CYNO_MESSAGE_MAX).default(""), attachments: z.array(z.string().regex(CYNO_ATTACHMENT_ID)).max(CYNO_ATTACHMENTS_MAX).optional() })
+  .refine((body) => body.text.length > 0 || (body.attachments?.length ?? 0) > 0, { message: "A mensagem está vazia", path: ["text"] });
 export type CynoMessageBody = z.input<typeof cynoMessageBodySchema>;
 export type CynoMessageResponse = { id: string };
 

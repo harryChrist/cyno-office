@@ -6,6 +6,10 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
 ### Adicionado
 
+- **Página do Cyno mais limpa:** o cabeçalho cabe numa linha; Resumo, Workspaces, Agenda, Mural e Cidade abrem numa gaveta pelo botão **Painel** (o painel fixo ao lado saiu), e o seletor de modelo foi para a caixa de mensagem.
+- **Ver e limpar os arquivos do chat do Cyno:** imagem amplia por cima da conversa, vídeo e áudio tocam no chat, PDF e texto abrem no visualizador; o botão **Arquivos** lista os da conversa e apaga um ou todos. Cada arquivo tem ícones para abrir em outra aba, copiar o link, baixar e, no computador onde o Cyno roda, mostrar na pasta. Anexos não enviados saem do disco depois de um dia.
+- **Anexos no chat do Cyno:** pelo clipe, colando ou arrastando. O Cyno lê o arquivo na pasta da conversa, o chat mostra miniaturas e `attachment_to_workspace` leva um anexo para a biblioteca de mídia de um workspace.
+- **Coluna de conversas no Cyno:** à esquerda do chat, com "Nova conversa", a lista por dia, quem está trabalhando e quem tem novidade; dá para recolher.
 - **Criar a senha sem código nesta máquina:** rodando pelo código-fonte, quem abre o Cyno no próprio computador só escolhe a senha. De outro aparelho da rede o código de configuração continua obrigatório.
 - **Conversas do Cyno em paralelo:** cada conversa nova tem o próprio processo, pasta e sessão. Dá para trocar de conversa com outras trabalhando; a lista mostra quem trabalha e quem tem novidade; o retorno de um pedido volta para a conversa que o enviou. As conversas anteriores dividem o processo principal.
 - **Link de download do instalador de Windows que não muda:** a release do GitHub passa a trazer também uma cópia `CynoOffice-x64-setup.exe` (sem a versão no nome), então `.../releases/latest/download/CynoOffice-x64-setup.exe` sempre baixa a versão mais nova. O arquivo com a versão no nome continua na release, porque é para ele que o `latest.json` do atualizador aponta. README e site usam o link fixo.
@@ -27,6 +31,7 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
 ### Corrigido
 
+- **A gaveta do Cyno ficava cortada pela barra lateral em janelas estreitas:** agora ela começa depois da barra, e a coluna de conversas continua visível, mais fina.
 - **O Maestro gravava qualquer nome de modelo ao trocar o de um agente:** `set_agent_model` agora confere o modelo na lista que o motor informou (Claude Code, Antigravity) antes de gravar em qualquer agente do time e, se não existir, responde com as opções em vez de deixar o erro só aparecer na próxima tarefa. Sem lista (vazia ou de texto livre), não bloqueia.
 
 ## [1.0.0] - 2026-11-30

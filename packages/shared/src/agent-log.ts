@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CYNO_ATTACHMENTS_MAX, cynoAttachmentSchema } from "./cyno-attachments";
 
 /**
  * Log de trabalho dos agentes: cada agente é um "terminal" observável. Cada entrada é uma linha
@@ -140,6 +141,8 @@ const chatBodySchema = z.object({
   from: z.enum(["user", "agent"]),
   text: z.string(),
   via: z.enum(["painel", "terminal"]).optional(),
+  /** Arquivos que o dono anexou à fala (hoje, no chat do Cyno). */
+  attachments: z.array(cynoAttachmentSchema).max(CYNO_ATTACHMENTS_MAX).optional(),
 });
 
 /** Linha crua do processo do agente que não virou nenhum tipo estruturado. */

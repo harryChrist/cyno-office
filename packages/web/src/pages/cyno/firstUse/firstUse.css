@@ -134,35 +134,6 @@
   outline-offset: 2px;
 }
 
-/* Alinha o CynoModelPicker existente ao visual exato dos chips do protótipo. */
-.first-use .cyno-chip {
-  min-height: 0;
-  padding: 7px 14px;
-  font-size: 13px;
-  line-height: 1.25;
-  color: var(--fu-text-chip);
-  background: transparent;
-  border: 1px solid var(--fu-border);
-  border-radius: 999px;
-}
-
-.first-use .cyno-chip--button:hover,
-.first-use .cyno-chip--button[aria-expanded="true"] {
-  color: var(--fu-text);
-  background: var(--fu-pill-bg-hover);
-  border-color: var(--fu-border-prompt);
-}
-
-.first-use .cyno-chip--button:focus-visible {
-  outline: 2px solid var(--fu-focus);
-  outline-offset: 2px;
-}
-
-.first-use .cyno-model__pop {
-  background: var(--fu-surface-done);
-  border-color: var(--fu-border-input);
-}
-
 .first-use .cyno-solid.ui-button {
   color: var(--fu-on-accent);
   background: var(--fu-accent);
@@ -242,15 +213,17 @@
 }
 
 .first-use__prompt-box {
+  position: relative;
   display: flex;
-  align-items: center;
-  gap: 12px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
   width: 100%;
-  min-height: 64px;
-  padding: 8px 8px 8px 26px;
+  padding: 8px;
+  text-align: left;
   background: var(--fu-surface-active);
   border: 1px solid var(--fu-border);
-  border-radius: 32px;
+  border-radius: 24px;
   transition:
     border-color var(--ui-fast),
     box-shadow var(--ui-fast);
@@ -262,10 +235,10 @@
 }
 
 .first-use__prompt-input {
-  flex: 1;
+  width: 100%;
   min-width: 0;
   max-height: 180px;
-  padding: 10px 0;
+  padding: 10px 14px 6px;
   font: inherit;
   font-size: 17px;
   line-height: 1.4;
@@ -767,9 +740,8 @@
   }
 
   .first-use__prompt-box {
-    min-height: 56px;
-    padding: 6px 6px 6px 20px;
-    border-radius: 28px;
+    padding: 6px;
+    border-radius: 22px;
   }
 
   .first-use__title--c {
@@ -803,11 +775,6 @@
     padding: 16px 20px;
   }
 
-  .first-use .cyno-model__pop {
-    right: 0;
-    left: auto;
-  }
-
   .first-use__stage--a,
   .first-use__stage--c {
     padding: 12px 20px 36px;
@@ -823,9 +790,8 @@
   }
 
   .first-use__prompt-box {
-    min-height: 56px;
-    padding: 6px 6px 6px 20px;
-    border-radius: 28px;
+    padding: 6px;
+    border-radius: 22px;
   }
 
   .first-use__title--c {
@@ -859,10 +825,6 @@
     justify-content: flex-start;
   }
 
-  .first-use .cyno-model__pop {
-    right: auto;
-    left: 0;
-  }
 }
 
 /* "Continuar de onde parou": as conversas mais recentes, em uma linha de atalhos para a tela inicial não crescer (nunca rola por causa delas). */

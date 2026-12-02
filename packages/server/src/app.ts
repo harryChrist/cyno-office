@@ -4,6 +4,7 @@ import websocket from "@fastify/websocket";
 import { ENGINE_LABELS, ENGINE_RETRY_PATH, WS_HEARTBEAT_MS, agentEngine, engineRetryBodySchema, INITIAL_MODEL_DEFAULTS, isActiveTaskStatus, isOneShotEngineId, openFreebuffSessions, PUSH_OWNER_PRESENT_MS, type EngineInfo, type EngineInstallJob, type EnginesResponse, type InstallableEngineId, type ModelDefaults, type OneShotEngineId, type RunMode, type ServerEvent, type SupportedEngineId } from "@cyno/shared";
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from "fastify";
 import { z } from "zod";
+import type { Revealer } from "./platform/system/reveal";
 import { AgendaService } from "./platform/agenda/agenda-service";
 import { AttentionService } from "./platform/attention/service";
 import { registerAttentionRoutes } from "./routes/attention";
@@ -246,6 +247,8 @@ export type AppDeps = {
   activity?: ActivityLog;
   /** Ociosidade do Cyno em ms antes de dormir (testes e `CYNO_IDLE_MS`); ausente = 10 min. */
   cynoIdleMs?: number;
+  /** "Mostrar na pasta" dos anexos do Cyno (testes passam um falso); ausente = o gerenciador de arquivos do computador. */
+  reveal?: Revealer;
   /** As ações perigosas do Cyno pedem OK num cartão? Ausente = sim (os testes); o servidor em produção passa `CYNO_REQUIRE_APPROVAL`. */
   cynoRequireApproval?: boolean;
   /** Senha de acesso (DATA_DIR/auth.json): pausa após erro e relógio; os testes ajustam. */
@@ -565,6 +568,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     mural,
     simulated,
     ...(deps.cynoIdleMs ? { idleMs: deps.cynoIdleMs } : {}),
+    ...(deps.reveal ? { reveal: deps.reveal } : {}),
     ...(deps.cynoRequireApproval !== undefined ? { requireApproval: deps.cynoRequireApproval } : {}),
     log: app.log,
     now,

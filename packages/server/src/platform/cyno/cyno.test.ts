@@ -35,7 +35,7 @@ function freePort(): Promise<number> {
 type Setup = TestApp & { spawnLog: string; messageLog: string; fakeState: string; port: number };
 
 /** App com a CLI falsa e o server ouvindo de verdade (a CLI falsa chama o MCP por HTTP). */
-async function setup(options: { cynoIdleMs?: number; dataDir?: string; fakeState?: string; password?: string } = {}): Promise<Setup> {
+async function setup(options: { cynoIdleMs?: number; dataDir?: string; fakeState?: string; password?: string; reveal?: (target: { path: string; kind: string }) => Promise<void> } = {}): Promise<Setup> {
   const dir = await tempDir();
   const port = await freePort();
   const spawnLog = path.join(dir, "spawns.jsonl");
@@ -52,7 +52,7 @@ async function setup(options: { cynoIdleMs?: number; dataDir?: string; fakeState
     gemini: { command: process.execPath, prefixArgs: [FAKE_AGY] },
     env: { ...process.env, FAKE_CLI_STATE: fakeState, FAKE_CLI_LOG: spawnLog, FAKE_CLI_MESSAGES: messageLog, ANTHROPIC_API_KEY: "sk-ant-NAO-PODE", GEMINI_API_KEY: "gemini-NAO-PODE" },
   };
-  const testApp = await setupApp({ terminals, ...(options.dataDir ? { dataDir: options.dataDir } : {}), ...(options.cynoIdleMs ? { cynoIdleMs: options.cynoIdleMs } : {}) });
+  const testApp = await setupApp({ terminals, ...(options.reveal ? { reveal: options.reveal } : {}), ...(options.dataDir ? { dataDir: options.dataDir } : {}), ...(options.cynoIdleMs ? { cynoIdleMs: options.cynoIdleMs } : {}) });
   if (options.password) await writeAuthFile(testApp.dataDir, options.password);
   await testApp.app.listen({ port, host: "127.0.0.1" });
   return { ...testApp, spawnLog, messageLog, fakeState, port };
@@ -382,6 +382,64 @@ describe("CynoService: sob demanda", () => {
     const refused = await say(test, "agora aqui");
     expect(refused.statusCode).toBe(409);
     expect(refused.json<{ error: string }>().error).toContain("Outra conversa antiga");
+  });
+
+  it("anexos: o arquivo vai para a pasta da conversa, o Cyno recebe o caminho, o chat mostra e dá para entregar a um workspace", async () => {
+    const shown: { path: string; kind: string }[] = [];
+    const test = await setup({ reveal: async (target) => void shown.push(target) });
+    const upload = await test.app.inject({ method: "POST", url: "/api/cyno/attachments?fileName=..%2F..%2Fnotas%3F.txt", headers: { "content-type": "text/plain" }, payload: "conteúdo do anexo" });
+    expect(upload.statusCode).toBe(201);
+    const file = upload.json<{ id: string; name: string; mime: string; size: number }>();
+    expect(file).toMatchObject({ name: "notas_.txt", mime: "text/plain" });
+
+    expect((await test.app.inject({ method: "POST", url: "/api/cyno/messages", payload: { attachments: ["0123456789ab"] } })).statusCode).toBe(400);
+    expect((await test.app.inject({ method: "POST", url: "/api/cyno/messages", payload: { text: "" } })).statusCode).toBe(400);
+    expect((await test.app.inject({ method: "POST", url: "/api/cyno/messages", payload: { attachments: [file.id] } })).statusCode).toBe(202);
+    const delivered = path.join(test.dataDir, "platform", "cyno", "anexos", `${file.id}-notas_.txt`);
+    const sent = await waitEntry(test, (entry) => entry.kind === "chat" && entry.from === "agent");
+    expect(sent).toBeTruthy();
+    expect(await readFile(delivered, "utf8")).toBe("conteúdo do anexo");
+    const received = (await jsonLines<{ text: string }>(test.messageLog)).at(-1)!.text;
+    expect(received).toContain(delivered);
+    expect(received).toContain(`id ${file.id}`);
+    const spoken = (await snapshot(test)).entries.find((entry) => entry.kind === "chat" && entry.from === "user")!;
+    expect(spoken.kind === "chat" && spoken.attachments).toEqual([file]);
+
+    const served = await test.app.inject({ method: "GET", url: `/api/cyno/attachments/${file.id}` });
+    expect(served.headers["content-type"]).toBe("text/plain; charset=utf-8");
+    expect(served.headers["content-disposition"]).toBe("inline");
+    expect((await test.app.inject({ method: "GET", url: `/api/cyno/attachments/${file.id}?download=1` })).headers["content-disposition"]).toContain("attachment");
+    const piece = await test.app.inject({ method: "GET", url: `/api/cyno/attachments/${file.id}`, headers: { range: "bytes=0-4" } });
+    expect([piece.statusCode, piece.body]).toEqual([206, "conte"]);
+    expect((await test.app.inject({ method: "GET", url: "/api/cyno/attachments/..%2F..%2Fx" })).statusCode).toBe(404);
+
+    const give = test.app.cyno.tools().find((tool) => tool.name === "attachment_to_workspace")!;
+    const given = await give.call({ attachment_id: file.id, workspace: "principal" } as never);
+    expect(given.isError).toBeUndefined();
+    expect(test.app.workspaces.get("principal").media.list({}).map((item) => item.fileName)).toContain("notas_.txt");
+
+    // A lista da conversa e a limpeza: apagar tira o original e a cópia, e a fala continua com o arquivo marcado.
+    const conversation = (await test.app.inject({ method: "GET", url: "/api/cyno/conversations" })).json<CynoConversationsResponse>().conversations.find((item) => item.active)!;
+    const files = async () => (await test.app.inject({ method: "GET", url: `/api/cyno/conversations/${conversation.id}/files` })).json<{ files: { id: string; deleted?: boolean }[] }>().files;
+    expect((await files()).map((item) => [item.id, item.deleted])).toEqual([[file.id, undefined]]);
+    // "Mostrar na pasta": a cópia na pasta da conversa, e a pasta inteira; de outro aparelho, não.
+    expect((await test.app.inject({ method: "POST", url: `/api/cyno/attachments/${file.id}/reveal`, headers: { host: "127.0.0.1" } })).statusCode).toBe(204);
+    expect((await test.app.inject({ method: "POST", url: `/api/cyno/conversations/${conversation.id}/reveal`, headers: { host: "127.0.0.1" } })).statusCode).toBe(204);
+    expect(shown.map((target) => [target.kind, path.basename(target.path)])).toEqual([["file", `${file.id}-notas_.txt`], ["folder", "anexos"]]);
+    expect((await test.app.inject({ method: "POST", url: `/api/cyno/attachments/${file.id}/reveal`, headers: { host: "192.168.0.10" } })).statusCode).toBe(403);
+    expect((await test.app.inject({ method: "POST", url: `/api/cyno/attachments/${file.id}/reveal`, headers: { host: "127.0.0.1" }, remoteAddress: "192.168.0.20" })).statusCode).toBe(403);
+    expect(shown).toHaveLength(2);
+    expect((await test.app.inject({ method: "DELETE", url: `/api/cyno/attachments/${file.id}` })).statusCode).toBe(204);
+    expect((await files())[0]!.deleted).toBe(true);
+    await expect(access(delivered)).rejects.toThrow();
+    expect((await test.app.inject({ method: "GET", url: `/api/cyno/attachments/${file.id}` })).statusCode).toBe(404);
+    expect((await test.app.inject({ method: "DELETE", url: `/api/cyno/attachments/${file.id}` })).statusCode).toBe(404);
+
+    // O que entrou na caixa e nunca foi enviado sai depois de um dia; o enviado nunca é varrido.
+    const unsent = (await test.app.inject({ method: "POST", url: "/api/cyno/attachments?fileName=rascunho.txt", headers: { "content-type": "text/plain" }, payload: "x" })).json<{ id: string }>();
+    expect(await test.app.cyno.attachments.sweepUnsent(Date.now())).toBe(0);
+    expect(await test.app.cyno.attachments.sweepUnsent(Date.now() + 25 * 3_600_000)).toBe(1);
+    expect(await test.app.cyno.attachments.find(unsent.id)).toBeUndefined();
   });
 
   it("nunca renova a conversa sozinho: muitas mensagens seguidas ficam na mesma sessão", async () => {

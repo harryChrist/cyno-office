@@ -5,7 +5,7 @@ import { busyAgents, nextRoutine, progressLabel } from "./cynoHome";
 
 /**
  * Funções puras do painel lateral da página do Cyno: as abas, o que cada uma conta, as linhas do Resumo
- * e a memória (`localStorage`, sempre com try/catch) da aba escolhida e do painel recolhido.
+ * e a memória (`localStorage`, sempre com try/catch) da aba escolhida.
  */
 
 export const SIDE_TABS = [
@@ -17,29 +17,6 @@ export const SIDE_TABS = [
 export type SideTabId = (typeof SIDE_TABS)[number]["id"];
 
 const TAB_KEY = "cyno:side-tab";
-const COLLAPSED_KEY = "cyno:side-collapsed";
-
-const WIDTH_KEY = "cyno:side-width";
-
-/** Largura do painel lateral no computador: padrão, limites e o mínimo que a conversa sempre mantém. */
-export const SIDE_WIDTH_DEFAULT = 360;
-export const SIDE_WIDTH_MIN = 300;
-export const SIDE_WIDTH_MAX = 640;
-export const CONV_WIDTH_MIN = 420;
-/** O vão entre a conversa e o painel (o mesmo `gap` do `.cyno-layout`). */
-export const SIDE_GAP = 16;
-export const SIDE_WIDTH_STEP = 16;
-
-/**
- * Largura que o painel pode ter de verdade: entre 300 e 640 px e, se o espaço (`available`, a largura do
- * layout) encolher, a conversa nunca fica com menos de 420 px; o painel cede primeiro, até os 300 px.
- */
-export function clampSideWidth(width: number, available: number): number {
-  const max = Math.max(SIDE_WIDTH_MIN, Math.min(SIDE_WIDTH_MAX, available - SIDE_GAP - CONV_WIDTH_MIN));
-  const value = Number.isFinite(width) ? Math.round(width) : SIDE_WIDTH_DEFAULT;
-  return Math.min(max, Math.max(SIDE_WIDTH_MIN, value));
-}
-
 export const isSideTab = (value: unknown): value is SideTabId => SIDE_TABS.some((tab) => tab.id === value);
 
 function read(key: string): string | null {
@@ -64,16 +41,6 @@ export function loadSideTab(): SideTabId {
   return isSideTab(stored) ? stored : "resumo";
 }
 export const saveSideTab = (tab: SideTabId): void => write(TAB_KEY, tab);
-
-export const loadSideCollapsed = (): boolean => read(COLLAPSED_KEY) === "1";
-export const saveSideCollapsed = (collapsed: boolean): void => write(COLLAPSED_KEY, collapsed ? "1" : "0");
-
-/** A largura lembrada do painel (360 px na primeira vez ou se o valor guardado não vale). */
-export function loadSideWidth(): number {
-  const stored = Number(read(WIDTH_KEY));
-  return Number.isFinite(stored) && stored >= SIDE_WIDTH_MIN && stored <= SIDE_WIDTH_MAX ? Math.round(stored) : SIDE_WIDTH_DEFAULT;
-}
-export const saveSideWidth = (width: number): void => write(WIDTH_KEY, String(Math.round(width)));
 
 /**
  * Os itens que esperam o dono, o mais antigo primeiro (os `max` primeiros). A entrega de uma sprint pendente

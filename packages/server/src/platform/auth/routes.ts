@@ -149,7 +149,7 @@ function fromLoopback(request: FastifyRequest): boolean {
 }
 
 /** O pedido é desta máquina: endereço de loopback na barra, na página e em quem de fato conectou (o proxy não esconde um aparelho da rede). */
-function fromThisMachine(request: FastifyRequest): boolean {
+export function fromThisMachine(request: FastifyRequest): boolean {
   return fromLoopback(request) && isLoopback(clientIp(request));
 }
 

@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from "react";
+import { useEffect, type ReactNode, type Ref } from "react";
 import { useAgendaStore } from "../../store/agendaStore";
 import { useCynoStore } from "../../store/cynoStore";
 import { useMuralStore } from "../../store/muralStore";
@@ -26,21 +26,6 @@ export function useSideCounts(now: Date): SideCounts {
     void useMuralStore.getState().load();
   }, []);
   return sideCounts({ waiting, openRequests: open, agendaToday: agendaTodayCount(events, now), muralNews: news });
-}
-
-const ICONS: Record<SideTabId, ReactNode> = {
-  resumo: <path d="M4 13l3-8h10l3 8v6H4v-6zm0 0h5l1 2h4l1-2h5" />,
-  workspaces: <path d="M4 5h7v7H4zM13 5h7v7h-7zM4 14h7v5H4zM13 14h7v5h-7z" />,
-  agenda: <path d="M5 6h14v13H5zM5 10h14M9 4v4M15 4v4" />,
-  mural: <path d="M5 5h14v14H5zM9 9h6M9 13h4" />,
-};
-
-function TabIcon({ id }: { id: SideTabId }) {
-  return (
-    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round">
-      {ICONS[id]}
-    </svg>
-  );
 }
 
 /** Uma seção do Resumo: título pequeno, o total e um atalho. */
@@ -203,42 +188,66 @@ function Count({ value, tone }: { value: number; tone?: "alert" }) {
 }
 
 /**
- * O painel lateral da página do Cyno: uma aba por vez (Resumo, Workspaces, Agenda, Mural), só o corpo rola.
- * No celular ele é a folha que sobe de baixo (`sheet`), com as mesmas abas.
+ * O botão "Painel" do cabeçalho: abre a gaveta e avisa o que há lá dentro (número vermelho = coisas esperando você;
+ * ponto = pedidos, compromissos ou novidades).
  */
-export function CynoSide({ now, tab, onTab, counts, onCollapse, sheet, onClose }: { now: Date; tab: SideTabId; onTab: (tab: SideTabId) => void; counts: SideCounts; onCollapse: () => void; sheet: boolean; onClose: () => void }) {
+export function PanelButton({ counts, open, onOpen, buttonRef }: { counts: SideCounts; open: boolean; onOpen: () => void; buttonRef?: Ref<HTMLButtonElement> }) {
+  const notes = [
+    counts.resumo > 0 ? `${counts.resumo} esperando você` : "",
+    counts.workspaces > 0 ? `${counts.workspaces} ${counts.workspaces === 1 ? "pedido aberto" : "pedidos abertos"}` : "",
+    counts.agenda > 0 ? `${counts.agenda} na agenda hoje` : "",
+    counts.mural > 0 ? `${counts.mural} no mural` : "",
+  ].filter(Boolean);
+  const label = notes.length > 0 ? `Painel: ${notes.join(", ")}` : "Painel";
+  return (
+    <button ref={buttonRef} type="button" className="cyno-tool cyno-tool--panel" onClick={onOpen} aria-haspopup="dialog" aria-expanded={open} aria-label={label} title={notes.length > 0 ? label : "Resumo, workspaces, agenda e mural"} data-testid="cyno-panel-open">
+      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M5 5h14a1 1 0 011 1v12a1 1 0 01-1 1H5a1 1 0 01-1-1V6a1 1 0 011-1zM14.5 5v14" />
+      </svg>
+      <span className="cyno-tool__text">Painel</span>
+      {counts.resumo > 0 ? <span className="cyno-tool__badge cyno-tool__badge--alert">{counts.resumo > 99 ? "99+" : counts.resumo}</span> : notes.length > 0 && <span className="cyno-tool__dot" aria-hidden="true" />}
+    </button>
+  );
+}
+
+/**
+ * A gaveta do Cyno: uma aba por vez (Resumo, Workspaces, Agenda, Mural), só o corpo rola. No computador entra pela
+ * direita; no celular sobe de baixo. A conversa fica com a tela toda enquanto ela está fechada.
+ */
+export function CynoSide({ now, tab, onTab, counts, onClose, onCity }: { now: Date; tab: SideTabId; onTab: (tab: SideTabId) => void; counts: SideCounts; onClose: () => void; onCity: () => void }) {
   useEffect(() => {
-    if (!sheet) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape" && !event.defaultPrevented) onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [sheet, onClose]);
+  }, [onClose]);
   return (
     <>
-      {sheet && <div className="cyno-sheet-backdrop" onClick={onClose} data-testid="cyno-sheet-backdrop" />}
-      <aside className="cyno-side" data-sheet={sheet ? "open" : "closed"} aria-label="Painel do Cyno" data-testid="cyno-side">
+      <div className="cyno-sheet-backdrop" onClick={onClose} data-testid="cyno-sheet-backdrop" />
+      <aside className="cyno-side" role="dialog" aria-label="Painel do Cyno" data-testid="cyno-side">
         <div className="cyno-side__grab" aria-hidden="true" />
-        <div className="cyno-side__top">
-          <div className="cyno-side__tabs" role="tablist" aria-label="Painel do Cyno" data-testid="cyno-tabs">
-            {SIDE_TABS.map((item) => (
-              <button key={item.id} type="button" role="tab" id={`cyno-tab-${item.id}`} aria-selected={tab === item.id} aria-controls="cyno-side-panel" className="cyno-side__tab" onClick={() => onTab(item.id)} data-testid={`cyno-tab-${item.id}`}>
-                {item.label}
-                <Count value={counts[item.id]} tone={item.id === "resumo" ? "alert" : undefined} />
-              </button>
-            ))}
-          </div>
-          <button type="button" className="cyno-side__collapse" onClick={onCollapse} aria-label="Recolher o painel" title="Recolher o painel" data-testid="cyno-side-collapse">
-            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M9 6l6 6-6 6" />
+        <header className="cyno-side__head">
+          <h3 className="cyno-side__heading">Painel</h3>
+          <button type="button" className="cyno-side__city" onClick={onCity} aria-haspopup="dialog" data-testid="cyno-city-open">
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+              <path d="M4 21V9l6-4v16M10 21V3l10 5v13M3 21h18M14 11h2M14 15h2" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
+            Cidade
           </button>
-          <button type="button" className="cyno-side__close" onClick={onClose} aria-label="Fechar o painel" data-testid="cyno-side-close">
+          <button type="button" className="cyno-side__close" onClick={onClose} aria-label="Fechar o painel" autoFocus data-testid="cyno-side-close">
             <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
               <path d="M6 6l12 12M18 6L6 18" />
             </svg>
           </button>
+        </header>
+        <div className="cyno-side__tabs" role="tablist" aria-label="Painel do Cyno" data-testid="cyno-tabs">
+          {SIDE_TABS.map((item) => (
+            <button key={item.id} type="button" role="tab" id={`cyno-tab-${item.id}`} aria-selected={tab === item.id} aria-controls="cyno-side-panel" className="cyno-side__tab" onClick={() => onTab(item.id)} data-testid={`cyno-tab-${item.id}`}>
+              {item.label}
+              <Count value={counts[item.id]} tone={item.id === "resumo" ? "alert" : undefined} />
+            </button>
+          ))}
         </div>
         <div className="cyno-side__body" role="tabpanel" id="cyno-side-panel" aria-labelledby={`cyno-tab-${tab}`} data-panel={tab} tabIndex={0}>
           {tab === "resumo" && <Summary now={now} goTab={onTab} />}
@@ -253,47 +262,5 @@ export function CynoSide({ now, tab, onTab, counts, onCollapse, sheet, onClose }
         </div>
       </aside>
     </>
-  );
-}
-
-/** Painel recolhido (computador): uma faixa fina com os contadores; cada botão reabre o painel naquela aba. */
-export function CynoRail({ counts, onOpen }: { counts: SideCounts; onOpen: (tab: SideTabId) => void }) {
-  return (
-    <nav className="cyno-rail" aria-label="Painel do Cyno recolhido" data-testid="cyno-rail">
-      <button type="button" className="cyno-rail__btn cyno-rail__btn--open" onClick={() => onOpen("resumo")} aria-label="Abrir o painel" title="Abrir o painel" data-testid="cyno-side-expand">
-        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M15 6l-6 6 6 6" />
-        </svg>
-      </button>
-      {SIDE_TABS.map((item) => (
-        <button key={item.id} type="button" className="cyno-rail__btn" onClick={() => onOpen(item.id)} aria-label={`${item.label}${counts[item.id] > 0 ? `: ${counts[item.id]}` : ""}`} title={item.label} data-testid={`cyno-rail-${item.id}`}>
-          <TabIcon id={item.id} />
-          <Count value={counts[item.id]} tone={item.id === "resumo" ? "alert" : undefined} />
-        </button>
-      ))}
-    </nav>
-  );
-}
-
-/** Celular: uma fileira de chips com os contadores; cada um abre a folha do painel na aba certa. */
-export function CynoChips({ counts, noWorkspaces, onOpen }: { counts: SideCounts; noWorkspaces: boolean; onOpen: (tab: SideTabId) => void }) {
-  const first = noWorkspaces ? "Criar o primeiro workspace" : counts.resumo > 0 ? `${counts.resumo} esperando você` : "Resumo";
-  return (
-    <div className="cyno-chips" role="group" aria-label="Atalhos do painel" data-testid="cyno-chips">
-      <button type="button" className={`cyno-chip-btn${counts.resumo > 0 ? " cyno-chip-btn--alert" : ""}`} onClick={() => onOpen(noWorkspaces ? "workspaces" : "resumo")} data-testid="cyno-chip-resumo">
-        {first}
-      </button>
-      {counts.workspaces > 0 && (
-        <button type="button" className="cyno-chip-btn" onClick={() => onOpen("workspaces")} data-testid="cyno-chip-workspaces">
-          {counts.workspaces} {counts.workspaces === 1 ? "pedido" : "pedidos"}
-        </button>
-      )}
-      <button type="button" className="cyno-chip-btn" onClick={() => onOpen("agenda")} data-testid="cyno-chip-agenda">
-        Agenda{counts.agenda > 0 ? ` · ${counts.agenda} hoje` : ""}
-      </button>
-      <button type="button" className="cyno-chip-btn" onClick={() => onOpen("mural")} data-testid="cyno-chip-mural">
-        Mural{counts.mural > 0 ? ` · ${counts.mural}` : ""}
-      </button>
-    </div>
   );
 }

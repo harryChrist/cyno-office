@@ -10,7 +10,9 @@ import { hasErrors, LIMITS, validateWorkspaceForm } from "../../../ui/validation
 import { createWorkspaceBody, newWorkspaceValues } from "../../../ui/workspaceFormView";
 import { settingsHash } from "../../settings/settingsView";
 import { useEngineAccounts } from "../../settings/useEngineAccounts";
+import { AttachButton, PendingList, useAttachments } from "../attachments";
 import { ConversationsButton } from "../CynoConversations";
+import { ConversationsOpener } from "../ConversationsSidebar";
 import { recentConversations } from "../conversationsLogic";
 import { CynoModelPicker } from "../CynoModelPicker";
 import { CynoPet } from "../CynoPet";
@@ -68,6 +70,7 @@ function FirstUseHeader({
   return (
     <header className="first-use__head">
       <div className="first-use__head-who">
+        <ConversationsOpener />
         <span className="first-use__brand">Cyno</span>
         {showStatus && (
           <span
@@ -82,7 +85,6 @@ function FirstUseHeader({
         )}
       </div>
       <div className="first-use__head-actions">
-        {state && <CynoModelPicker choice={state.choice} />}
         {showNewConversation && <ConversationsButton className="first-use__pill first-use__pill--action" />}
         {showNewConversation && (
           <button
@@ -114,7 +116,6 @@ function RecentConversations({ now }: { now: Date }) {
   const conversations = useCynoStore((store) => store.conversations);
   const openConversation = useCynoStore((store) => store.openConversation);
   const setOpen = useCynoStore((store) => store.setConversationsOpen);
-  const working = useCynoStore((store) => store.state?.status === "working" || store.state?.status === "waking");
   const recent = recentConversations(conversations);
   if (recent.length === 0) return null;
   const total = conversations.filter((item) => !item.empty).length;
@@ -124,7 +125,7 @@ function RecentConversations({ now }: { now: Date }) {
       <ul className="first-use__recent-list">
         {recent.map((item) => (
           <li key={item.id}>
-            <button type="button" className="first-use__recent-item" disabled={working} onClick={() => void openConversation(item.id)} title={item.title} data-testid="first-use-recent-item">
+            <button type="button" className="first-use__recent-item" onClick={() => void openConversation(item.id)} title={item.title} data-testid="first-use-recent-item">
               <span className="first-use__recent-title">{item.title}</span>
               <span className="first-use__recent-time">{clockLabel(item.updatedAt, now)}</span>
             </button>
@@ -148,6 +149,7 @@ function RecentConversations({ now }: { now: Date }) {
 export function FirstUseScreen({ state, now }: FirstUseScreenProps) {
   const [view, setView] = useState<FirstUseView>("a");
   const [draft, setDraft] = useState("");
+  const attachments = useAttachments();
   const [wsName, setWsName] = useState("");
   const [wsFieldError, setWsFieldError] = useState<string | null>(null);
 
@@ -191,14 +193,16 @@ export function FirstUseScreen({ state, now }: FirstUseScreenProps) {
 
   const sendPrompt = async (raw: string) => {
     const trimmed = raw.trim();
-    if (!trimmed || trimmed.length > CYNO_MESSAGE_MAX || sending) {
-      if (!trimmed) promptRef.current?.focus();
+    const empty = !trimmed && attachments.ids.length === 0;
+    if (empty || trimmed.length > CYNO_MESSAGE_MAX || attachments.busy || sending) {
+      if (empty) promptRef.current?.focus();
       return;
     }
     if (cynoError) clearCynoError();
-    const ok = await send(trimmed);
+    const ok = await send(trimmed, attachments.ids);
     if (ok) {
       setDraft("");
+      attachments.clear();
       // Mandou algo ao Cyno: abre o chat para ele aparecer trabalhando (e desliga o modo de revisão), com a caixa
       // descendo do centro para a base.
       withViewTransition(() => useFirstUseReviewStore.getState().openChat());
@@ -277,10 +281,11 @@ export function FirstUseScreen({ state, now }: FirstUseScreenProps) {
               Descreva o que precisa e eu preparo o workspace para você.
             </p>
 
-            <form className="first-use__prompt-form" noValidate onSubmit={onPromptSubmit}>
+            <form className="first-use__prompt-form" noValidate onSubmit={onPromptSubmit} data-dragging={attachments.dragging ? "true" : undefined} {...attachments.drop}>
               <label htmlFor={promptId} className="sr-only">
                 O que você quer fazer
               </label>
+              <PendingList attachments={attachments} />
               <div className="first-use__prompt-box">
                 <textarea
                   ref={promptRef}
@@ -295,8 +300,13 @@ export function FirstUseScreen({ state, now }: FirstUseScreenProps) {
                     setDraft(event.currentTarget.value);
                   }}
                   onKeyDown={onPromptKeyDown}
+                  onPaste={attachments.onPaste}
                   data-testid="first-use-prompt"
                 />
+                <div className="cyno-bar">
+                <AttachButton attachments={attachments} />
+                {state && <CynoModelPicker choice={state.choice} />}
+                <span className="cyno-bar__gap" />
                 <button
                   type="submit"
                   className="first-use__primary-btn first-use__prompt-btn"
@@ -309,6 +319,7 @@ export function FirstUseScreen({ state, now }: FirstUseScreenProps) {
                     <path d="M5 12h14M13 6l6 6-6 6" />
                   </svg>
                 </button>
+                </div>
               </div>
               {cynoError && (
                 <p className="first-use__error" role="alert" data-testid="first-use-cyno-error">

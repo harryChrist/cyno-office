@@ -1,4 +1,4 @@
-import { isConversationLogId, parseJointMarker, parseAskMarker, parseConfirmationMarker, parseProposalMarker, parseRequestMarker, type AgentLogEntry } from "@cyno/shared";
+import { isConversationLogId, parseJointMarker, parseAskMarker, parseConfirmationMarker, parseProposalMarker, parseRequestMarker, type AgentLogEntry, type CynoAttachment } from "@cyno/shared";
 import { type StatusTone } from "../ui/format";
 import { entryToActivity } from "./maestroActivityView";
 
@@ -19,7 +19,7 @@ export type CynoWorkStep = {
 };
 
 export type CynoChatItem =
-  | { kind: "message"; id: string; at: string; from: "user" | "agent"; text: string }
+  | { kind: "message"; id: string; at: string; from: "user" | "agent"; text: string; attachments?: CynoAttachment[] }
   | { kind: "notice"; id: string; at: string; text: string; tone: "info" | "attention" | "danger" }
   /** O Cyno enviou um pedido a um Maestro: cartão compacto, com o estado ao vivo (vem da lista de pedidos). */
   | { kind: "request"; id: string; at: string; workspace: string; projectId: string; title: string }
@@ -65,7 +65,7 @@ export function cynoChatItems(entries: readonly AgentLogEntry[], working: boolea
     if (!isConversationLogId(entry.taskId) || entry.thread !== undefined) continue;
     if (entry.kind === "chat") {
       flush(entry.from === "agent" ? entry.text : undefined, false);
-      items.push({ kind: "message", id: entry.id, at: entry.at, from: entry.from, text: entry.text });
+      items.push({ kind: "message", id: entry.id, at: entry.at, from: entry.from, text: entry.text, ...(entry.attachments ? { attachments: entry.attachments } : {}) });
     } else if (entry.kind === "status" && parseRequestMarker(entry.message)) {
       flush(undefined, false);
       const request = parseRequestMarker(entry.message)!;

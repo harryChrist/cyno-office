@@ -1,6 +1,6 @@
 import { cardSummarySchema, type AgendaEvent, type Card, type SentRequestView, type WaitingItem } from "@cyno/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { agendaTodayCount, clampSideWidth, loadSideWidth, saveSideWidth, loadSideCollapsed, loadSideTab, openRequests, oldestWaiting, saveSideCollapsed, saveSideTab, sideCounts, workspaceLine } from "./cynoSideView";
+import { agendaTodayCount, loadSideTab, openRequests, oldestWaiting, saveSideTab, sideCounts, workspaceLine } from "./cynoSideView";
 
 const NOW = new Date("2026-11-11T15:00:00Z"); // 12h em São Paulo
 
@@ -34,41 +34,14 @@ function stubStorage(): Map<string, string> {
 
 afterEach(() => vi.unstubAllGlobals());
 
-describe("largura do painel", () => {
-  it("clampSideWidth respeita 300–640 e deixa 420 px para a conversa", () => {
-    expect(clampSideWidth(360, 1440)).toBe(360);
-    expect(clampSideWidth(100, 1440)).toBe(300);
-    expect(clampSideWidth(900, 2560)).toBe(640);
-    expect(clampSideWidth(640, 900)).toBe(464); // 900 - 16 - 420
-    expect(clampSideWidth(500, 700)).toBe(300); // o painel cede até o mínimo
-    expect(clampSideWidth(Number.NaN, 1440)).toBe(360);
-  });
-
-  it("lembra a largura; valor fora dos limites volta a 360", () => {
-    const data = stubStorage();
-    expect(loadSideWidth()).toBe(360);
-    saveSideWidth(480);
-    expect(loadSideWidth()).toBe(480);
-    data.set("cyno:side-width", "50");
-    expect(loadSideWidth()).toBe(360);
-    data.set("cyno:side-width", "abc");
-    expect(loadSideWidth()).toBe(360);
-  });
-});
-
 describe("cynoSide", () => {
-  it("lembra a aba e o painel recolhido; valor estranho volta ao Resumo", () => {
+  it("lembra a aba; valor estranho volta ao Resumo", () => {
     const data = stubStorage();
     expect(loadSideTab()).toBe("resumo");
     saveSideTab("agenda");
     expect(loadSideTab()).toBe("agenda");
     data.set("cyno:side-tab", "esperando");
     expect(loadSideTab()).toBe("resumo");
-    expect(loadSideCollapsed()).toBe(false);
-    saveSideCollapsed(true);
-    expect(loadSideCollapsed()).toBe(true);
-    saveSideCollapsed(false);
-    expect(loadSideCollapsed()).toBe(false);
   });
 
   it("sem localStorage (bloqueado) nada quebra", () => {
@@ -81,9 +54,7 @@ describe("cynoSide", () => {
       },
     });
     expect(loadSideTab()).toBe("resumo");
-    expect(loadSideCollapsed()).toBe(false);
     expect(() => saveSideTab("mural")).not.toThrow();
-    expect(() => saveSideCollapsed(true)).not.toThrow();
   });
 
   it("os mais antigos esperando você, no máximo três", () => {

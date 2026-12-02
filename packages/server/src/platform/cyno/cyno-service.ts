@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
-import { readFile, rm } from "node:fs/promises";
+import { readFile, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import {
   CYNO_PREVIEW_PAGE,
@@ -29,6 +29,7 @@ import {
   type Workspace,
   type AgentUsageResponse,
   type AgentUsageTally,
+  type CynoConversationFile,
   type CynoConversationPreview,
   type CynoHistoryResponse,
   type CynoConversationView,
@@ -68,6 +69,7 @@ import { writeJsonAtomic } from "../../store/atomic-write";
 import { platformPaths, type PlatformPaths } from "../../store/paths";
 import { WriteQueue } from "../../store/write-queue";
 import { dayKeyOf, zonedParts } from "../../engines/usage/usage-time";
+import { attachmentTools } from "../../mcp/cyno/attachment-tools";
 import { guideTools } from "../../mcp/cyno/guide-tools";
 import { settingsTools, type PlatformSettingsPort } from "../../mcp/cyno/settings-tools";
 import type { FactsMap } from "../cards/compact";
@@ -89,6 +91,8 @@ import { renderPlatformToday, renderToday } from "../../workspace/today/today-te
 import { activity } from "../../workspace/activity/log";
 import { cynoStructureTools } from "../../mcp/cyno/structure-tools";
 import { maestroToolBridge, scopedGetTeam, scopedStructureTools } from "../../mcp/cyno/scoped";
+import { showInFileManager, type Revealer } from "../system/reveal";
+import { attachmentNote, CynoAttachments } from "./attachments";
 import { CynoStructure } from "./cyno-structure";
 import { CynoConversations, type StoredConversation } from "./cyno-conversations";
 import { CynoLanes, laneAgentId, type Lane } from "./cyno-lanes";
@@ -113,6 +117,8 @@ const SNAPSHOT_ENTRIES = 120;
 /** A pré-visualização de uma conversa no painel: quantas falas na primeira página e quanto de cada uma. */
 const PREVIEW_MESSAGES = CYNO_PREVIEW_PAGE;
 const PREVIEW_CHARS = 400;
+/** Quantas falas com anexo a lista "Arquivos" de uma conversa alcança. */
+const FILES_ENTRIES_MAX = 1000;
 
 export type CynoServiceDeps = {
   /** DATA_DIR (o Cyno vive em `data/platform/`). */
@@ -142,6 +148,8 @@ export type CynoServiceDeps = {
   idleMs?: number;
   /** Debounce do recálculo das fichas em ms (testes); ausente = 2 s. */
   cardDebounceMs?: number;
+  /** "Mostrar na pasta" dos anexos (testes passam um falso); ausente = o gerenciador de arquivos do computador. */
+  reveal?: Revealer;
   log: FastifyBaseLogger;
   now: () => Date;
 };
@@ -167,6 +175,8 @@ export class CynoService {
   private readonly queue = new WriteQueue();
   private readonly agentLog: AgentLogService;
   private readonly terminals: TerminalManager;
+  /** Os arquivos anexados no chat. */
+  readonly attachments: CynoAttachments;
   /** Um processo por conversa. */
   private lanes!: CynoLanes;
   /** A conversa de onde veio a chamada de ferramenta em andamento. */
@@ -193,6 +203,7 @@ export class CynoService {
   /** A configuração viva do terminal (o manager lê `idleMs` a cada subida: mudar aqui vale na próxima). */
   private readonly terminalConfig: TerminalsConfig;
   private digestTimer: NodeJS.Timeout | undefined;
+  private sweepTimer: NodeJS.Timeout | undefined;
   /** As configurações gerais; ligadas depois, porque parte delas só existe depois que o Cyno abre. */
   private platformSettings: PlatformSettingsPort | undefined;
   private lastDigestKey = "";
@@ -203,6 +214,7 @@ export class CynoService {
   ) {
     this.log = deps.log.child({ cyno: true });
     this.paths = platformPaths(deps.dataDir);
+    this.attachments = new CynoAttachments(path.join(this.paths.cynoDir, "uploads"), async () => [this.paths.cynoDir, ...(this.conversations?.all() ?? []).filter((item) => item.own).map((item) => this.folderOf(item.logAgentId))]);
     this.terminalConfig = { ...deps.terminals, idleMs: deps.idleMs ?? settings.idleMinutes * 60_000, maestroPty: undefined };
     this.agentLog = new AgentLogService({
       paths: { logsDir: this.paths.logsDir, taskLogFile: (logId) => this.paths.logFile(logId) },
@@ -223,7 +235,7 @@ export class CynoService {
     this.terminals = new TerminalManager({
       workspaceId: CYNO_PLATFORM_ID,
       workspaceName: () => "plataforma",
-      paths: { agentDir: (agentId) => (agentId === CYNO_AGENT_ID ? this.paths.cynoDir : path.join(this.paths.cynoDir, "conversas", agentId)) },
+      paths: { agentDir: (agentId) => this.folderOf(agentId) },
       state: { read: () => this.office() },
       publish: (event) => this.onTerminalPublish(event),
       tokens: deps.tokens,
@@ -326,6 +338,7 @@ export class CynoService {
       await rm(service.flagFile(), { force: true }).catch(() => undefined);
     }
     service.startDigestTimer();
+    service.sweepAttachments();
     // Cota que voltou (ou "Tentar agora"): as mensagens que esperavam seguem.
     service.offAvailability = deps.availability?.onChange(() => {
       for (const lane of service.lanes.all()) lane.session.flushHeld();
@@ -389,9 +402,49 @@ export class CynoService {
     // Sem `before`: "depois de qualquer id" (os ids são base 36 minúsculo, então "~" vem depois de todos).
     const page = await this.agentLog.olderForAgent(target.logAgentId, options.before ?? "~", options.limit ?? PREVIEW_MESSAGES, isSpeech);
     const messages = page.entries.flatMap((entry) =>
-      entry.kind === "chat" ? [{ id: entry.id, from: entry.from, text: entry.text.length > PREVIEW_CHARS ? `${entry.text.slice(0, PREVIEW_CHARS - 1).trimEnd()}…` : entry.text, at: entry.at }] : [],
+      entry.kind === "chat" ? [{ id: entry.id, from: entry.from, text: previewOf(entry.text, entry.attachments), at: entry.at }] : [],
     );
     return { id, messages, hasMore: page.hasMore };
+  }
+
+  /** Os arquivos enviados numa conversa, dos mais novos para os mais antigos (os apagados vêm marcados). */
+  async conversationFiles(id: string): Promise<CynoConversationFile[]> {
+    const target = this.conversations.get(id);
+    if (!target) throw new HttpError(404, "Conversa não encontrada");
+    const page = await this.agentLog.olderForAgent(target.logAgentId, "~", FILES_ENTRIES_MAX, (entry) => entry.kind === "chat" && (entry.attachments?.length ?? 0) > 0);
+    const files = page.entries.flatMap((entry) => (entry.kind === "chat" ? (entry.attachments ?? []).map((file) => ({ ...file, at: entry.at })) : []));
+    const marked = await Promise.all(files.map(async (file) => ((await this.attachments.isDeleted(file.id)) ? { ...file, deleted: true } : file)));
+    return marked.reverse();
+  }
+
+  /** Mostra um anexo, selecionado, no gerenciador de arquivos deste computador. */
+  async revealAttachment(id: string): Promise<void> {
+    const file = await this.attachments.locate(id);
+    if (!file) throw new HttpError(404, "Anexo não encontrado");
+    await this.reveal({ path: file, kind: "file" });
+  }
+
+  /** Abre a pasta onde ficam as cópias dos arquivos de uma conversa. */
+  async revealConversationFiles(id: string): Promise<void> {
+    const target = this.conversations.get(id);
+    if (!target) throw new HttpError(404, "Conversa não encontrada");
+    const folder = path.join(target.own ? this.folderOf(target.logAgentId) : this.paths.cynoDir, "anexos");
+    if (!(await stat(folder).catch(() => undefined))) throw new HttpError(404, "Esta conversa não tem pasta de arquivos");
+    await this.reveal({ path: folder, kind: "folder" });
+  }
+
+  private async reveal(target: Parameters<Revealer>[0]): Promise<void> {
+    try {
+      await (this.deps.reveal ?? showInFileManager)(target);
+    } catch (error) {
+      this.log.warn({ err: error }, "não foi possível abrir o gerenciador de arquivos");
+      throw new HttpError(500, "Não deu para abrir a pasta neste computador");
+    }
+  }
+
+  /** Arquivos que entraram na caixa e nunca foram enviados saem do disco depois de um dia. */
+  private sweepAttachments(): void {
+    void this.attachments.sweepUnsent(this.deps.now().getTime()).catch((error: unknown) => this.log.warn({ err: error }, "não foi possível limpar os anexos não enviados"));
   }
 
   /** Renomeia uma conversa da lista. */
@@ -466,6 +519,8 @@ export class CynoService {
    */
   private startDigestTimer(): void {
     this.digestTimer = setInterval(() => this.maybePostDigest(), 30_000);
+    this.sweepTimer = setInterval(() => this.sweepAttachments(), 6 * 60 * 60_000);
+    this.sweepTimer.unref();
     this.digestTimer.unref();
   }
 
@@ -491,9 +546,9 @@ export class CynoService {
    * O dono fala na conversa aberta: a fala entra no chat e a mensagem vai para o processo dela (acorda se
    * dorme). Devolve o id da mensagem. Sem terminal (motor simulado ou sem adaptador), 409.
    */
-  async send(text: string): Promise<string> {
+  async send(text: string, attachmentIds: readonly string[] = []): Promise<string> {
     const body = text.trim();
-    if (!body) throw new HttpError(400, "A mensagem está vazia");
+    if (!body && attachmentIds.length === 0) throw new HttpError(400, "A mensagem está vazia");
     if (this.closed) throw new HttpError(409, "O Cyno está desligando");
     const conversation = this.conversations.active();
     let lane: Lane;
@@ -504,12 +559,23 @@ export class CynoService {
       if (error instanceof HttpError && error.message.startsWith("Outra conversa")) throw error;
       throw new HttpError(409, `O Cyno não pode acordar com este motor: ${errorMessage(error)}`);
     }
+    // Todos os anexos são conferidos antes de qualquer coisa entrar no chat.
+    const found = await Promise.all(
+      attachmentIds.map(async (attachmentId) => {
+        const file = await this.attachments.find(attachmentId);
+        if (!file) throw new HttpError(400, "Um dos anexos não foi encontrado: anexe de novo");
+        return file;
+      }),
+    );
+    const delivered = await Promise.all(found.map(async (file) => ({ meta: file.meta, path: await this.attachments.deliver(file, this.folderOf(lane.agentId)) })));
+    await Promise.all(found.map((file) => this.attachments.markSent(file.meta.id)));
+    const message = delivered.length > 0 ? [body, attachmentNote(delivered)].filter(Boolean).join("\n\n") : body;
     const id = randomUUID();
     this.requests.ownerSpoke();
-    this.chat({ kind: "chat", from: "user", text: body, via: "painel" }, conversation.id);
-    this.conversations.noteMessage(conversation.id, body);
+    this.chat({ kind: "chat", from: "user", text: body, via: "painel", ...(found.length > 0 ? { attachments: found.map((file) => file.meta) } : {}) }, conversation.id);
+    this.conversations.noteMessage(conversation.id, body || found[0]!.meta.name);
     // O texto sai só na hora de ir (depois do digest, se a conversa é nova): leva o que mudou nas fichas desde a última vez.
-    this.lanes.push(lane, `${CHAT_TAG_PREFIX}${id}`, () => withCardChanges(body, [...this.cards.delta(), ...this.requests.takeNotices(conversation.id), ...this.structure.takeNotices(), ...(this.deps.mural?.takeNotices() ?? []), ...this.joints.takeNotices()]));
+    this.lanes.push(lane, `${CHAT_TAG_PREFIX}${id}`, () => withCardChanges(message, [...this.cards.delta(), ...this.requests.takeNotices(conversation.id), ...this.structure.takeNotices(), ...(this.deps.mural?.takeNotices() ?? []), ...this.joints.takeNotices()]));
     this.emitConversations();
     this.emitStatus();
     return id;
@@ -520,6 +586,11 @@ export class CynoService {
     if (this.closed) throw new Error("The Cyno is shutting down");
     this.lanes.wake(this.currentConversation(conversationId), tag, build);
     this.emitStatus();
+  }
+
+  /** A pasta de trabalho de um processo do Cyno. */
+  private folderOf(agentId: string): string {
+    return agentId === CYNO_AGENT_ID ? this.paths.cynoDir : path.join(this.paths.cynoDir, "conversas", agentId);
   }
 
   /** A conversa pedida; sem ela, a da chamada de ferramenta em andamento; sem isso, a aberta. */
@@ -620,7 +691,7 @@ export class CynoService {
   private allTools(): McpTool[] {
     const agenda = this.deps.agenda ? agendaTools({ agenda: this.deps.agenda, actor: { kind: "cyno" }, now: this.deps.now, workspaceName: (id) => this.deps.workspaces.list().find((workspace) => workspace.id === id)?.name }) : [];
     const mural = this.deps.mural ? cynoMuralTools({ mural: this.deps.mural, workspaces: () => this.deps.workspaces.list().map((workspace) => ({ id: workspace.id, name: workspace.name })), workspaceName: (id) => this.deps.workspaces.list().find((workspace) => workspace.id === id)?.name }) : [];
-    return [...this.platformToolList(), ...agenda, ...mural, ...this.jointToolList(), ...this.structureToolList(), ...this.settingsToolList(), ...guideTools()];
+    return [...this.platformToolList(), ...agenda, ...mural, ...this.jointToolList(), ...this.structureToolList(), ...this.settingsToolList(), ...guideTools(), ...attachmentTools({ attachments: this.attachments, workspaces: this.deps.workspaces })];
   }
 
   /** Liga `get_settings` e `update_settings` às configurações gerais do servidor. */
@@ -891,6 +962,7 @@ export class CynoService {
     this.offAgenda?.();
     this.offMural?.();
     clearInterval(this.digestTimer);
+    clearInterval(this.sweepTimer);
     this.cards.close();
     this.requests.close();
     this.joints.close();
@@ -1090,6 +1162,12 @@ function statusOf(status: string | undefined): CynoStatus {
     default:
       return "sleeping";
   }
+}
+
+/** A fala na pré-visualização: o texto cortado; só com anexos, os nomes deles. */
+function previewOf(text: string, attachments: { name: string }[] | undefined): string {
+  const shown = text || (attachments ?? []).map((file) => file.name).join(", ");
+  return shown.length > PREVIEW_CHARS ? `${shown.slice(0, PREVIEW_CHARS - 1).trimEnd()}…` : shown;
 }
 
 /** O cabeçalho do digest que abre uma conversa (montado por código; o Cyno detalha com `get_workspace_card`). */

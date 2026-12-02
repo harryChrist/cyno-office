@@ -7,7 +7,7 @@ import { useCynoStore } from "../../store/cynoStore";
 import { groupConversations, providerLabel } from "./conversationsLogic";
 
 /** O botão "Conversas" do cabeçalho: abre o painel (que fica escondido até pedirem). */
-export function ConversationsButton({ className = "ui-button ui-button--ghost cyno-new cyno-city-btn" }: { className?: string }) {
+export function ConversationsButton({ className }: { className: string }) {
   const conversations = useCynoStore((state) => state.conversations);
   const open = useCynoStore((state) => state.conversationsOpen);
   const setOpen = useCynoStore((state) => state.setConversationsOpen);
@@ -19,7 +19,7 @@ export function ConversationsButton({ className = "ui-button ui-button--ghost cy
   const note = news ? "há novidade em outra conversa" : running ? "outra conversa está trabalhando" : "";
   return (
     <button type="button" className={className} aria-expanded={open} aria-haspopup="dialog" aria-label={`${count > 1 ? `Conversas (${count})` : "Conversas"}${note ? `: ${note}` : ""}`} onClick={() => setOpen(!open)} title={note ? `Conversas do Cyno: ${note}` : "Conversas do Cyno"} data-testid="cyno-convs">
-      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
         <path d="M4 5h16v11H9l-5 4V5z" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
       </svg>
       <span className="cyno-btn__label">Conversas</span>

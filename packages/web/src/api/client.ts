@@ -122,6 +122,7 @@ import { ATTENTION_PATH, ATTENTION_PREFS_PATH, type AttentionPrefs, type Attenti
 import { AGENDA_AVAILABILITY_PATH, AGENDA_CHECK_PATH, AGENDA_PATH, type AgendaEvent, type AgendaResponse, type Availability, type CheckAgendaBody, type CreateAgendaEventBody, type SlotCheck, type UpdateAgendaEventBody } from "@cyno/shared";
 import { CONFIRMATIONS_PATH, PROPOSALS_PATH, type Confirmation, type ConfirmationsResponse, type ProposalsResponse, type WorkspaceProposal, CARDS_PATH, CYNO_PATH, CYNO_CONVERSATIONS_PATH, CYNO_HISTORY_PATH, type CynoHistoryResponse, type CynoConversationPreview, type CynoConversationsResponse, SENT_REQUESTS_PATH, WAITING_PATH, type SentRequestsResponse, type Card, type CardsResponse, type CynoMessageResponse, type CynoSnapshot, type CynoState, type WaitingResponse } from "@cyno/shared";
 import { JOINT_PATH, type JointsResponse, type JointView } from "@cyno/shared";
+import { CYNO_ATTACHMENTS_PATH, type CynoAttachment, type CynoConversationFilesResponse } from "@cyno/shared";
 import { MURAL_PATH, type MuralEntry, type MuralResponse, type MuralShareBody, type MuralUseResponse } from "@cyno/shared";
 import { FREEBUFF_MODELS_REFRESH_PATH, FREEBUFF_SETTINGS_PATH, FREEBUFF_TEST_PATH, type FreebuffSettingsBody } from "@cyno/shared";
 import { ENGINE_ACCOUNTS_PATH, engineAccountItemPath, type CreateEngineAccountBody, type EngineAccountResponse, type EngineAccountsResponse, type PatchEngineAccountBody } from "@cyno/shared";
@@ -269,7 +270,11 @@ export const api = {
   twoFactorDisable: (body: { password: string; code: string }) => requestJson<void>(AUTH_2FA_DISABLE_PATH, { method: "POST", body }),
   /** O Cyno (o agente da plataforma, fora dos workspaces). */
   getCyno: () => requestJson<CynoSnapshot>(CYNO_PATH),
-  sendToCyno: (text: string) => requestJson<CynoMessageResponse>(`${CYNO_PATH}/messages`, { method: "POST", body: { text } }),
+  sendToCyno: (text: string, attachments: readonly string[] = []) => requestJson<CynoMessageResponse>(`${CYNO_PATH}/messages`, { method: "POST", body: { text, ...(attachments.length > 0 ? { attachments } : {}) } }),
+  cynoConversationFiles: (id: string) => requestJson<CynoConversationFilesResponse>(`${CYNO_CONVERSATIONS_PATH}/${segment(id)}/files`),
+  revealCynoAttachment: (id: string) => requestJson<void>(`${CYNO_ATTACHMENTS_PATH}/${segment(id)}/reveal`, { method: "POST" }),
+  revealCynoConversationFiles: (id: string) => requestJson<void>(`${CYNO_CONVERSATIONS_PATH}/${segment(id)}/reveal`, { method: "POST" }),
+  deleteCynoAttachment: (id: string) => requestJson<void>(`${CYNO_ATTACHMENTS_PATH}/${segment(id)}`, { method: "DELETE" }),
   cynoNewConversation: () => requestJson<CynoState>(`${CYNO_PATH}/new-conversation`, { method: "POST" }),
   /** A página de entradas da conversa aberta que vem antes da entrada `before` (o chat rolou para cima). */
   cynoHistory: (before: string, limit?: number) => requestJson<CynoHistoryResponse>(`${CYNO_HISTORY_PATH}?before=${encodeURIComponent(before)}${limit ? `&limit=${limit}` : ""}`),
@@ -750,6 +755,15 @@ export function uploadMedia(file: File, options: { onProgress?: (fraction: numbe
     };
     request.send(file);
   });
+}
+
+/** Anexo do chat do Cyno: o File vai cru no corpo, com o mime dele no Content-Type. */
+export async function uploadCynoAttachment(file: File): Promise<CynoAttachment> {
+  const response = await fetch(`${CYNO_ATTACHMENTS_PATH}?fileName=${segment(file.name || "arquivo")}`, { method: "POST", headers: { "content-type": file.type || "application/octet-stream", accept: "application/json" }, body: file });
+  const body = (await response.json().catch(() => undefined)) as unknown;
+  if (response.ok) return body as CynoAttachment;
+  if (response.status === 401) useAuthStore.getState().expire();
+  throw new ApiRequestError(response.status, (body as ApiErrorBody | undefined)?.error ?? `Erro HTTP ${response.status}`);
 }
 
 /**

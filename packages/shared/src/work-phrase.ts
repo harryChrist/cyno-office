@@ -226,6 +226,7 @@ export const OFFICE_TOOL_PHRASES: Readonly<Record<string, OfficeToolPhrase>> = {
   get_catalog: row("📚", "ver catálogo", "Vendo o que existe para montar o workspace", "Consultou o que existe para montar o workspace"),
   create_workspace: row("🏢", "criar workspace", "Criando um workspace", "Criou um workspace"),
   rename_workspace: row("🏢", "renomear workspace", "Renomeando um workspace", "Renomeou um workspace"),
+  attachment_to_workspace: row("📎", "anexo para o workspace", "Entregando um anexo ao workspace", "Entregou um anexo ao workspace"),
   app_guide: row("📖", "guias do aplicativo", "Consultando os guias do aplicativo", "Consultou os guias do aplicativo"),
   get_settings: row("⚙️", "configurações gerais", "Lendo as configurações gerais", "Leu as configurações gerais"),
   update_settings: row("⚙️", "configurações gerais", "Mudando as configurações gerais", "Mudou as configurações gerais"),

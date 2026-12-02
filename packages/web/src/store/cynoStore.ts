@@ -55,7 +55,7 @@ type CynoStore = {
   dismissProposal: (workspace: string) => Promise<void>;
   applyEvent: (event: CynoServerEvent) => void;
   setSocketStatus: (status: CynoSocketStatus) => void;
-  send: (text: string) => Promise<boolean>;
+  send: (text: string, attachments?: readonly string[]) => Promise<boolean>;
   newConversation: () => Promise<void>;
   /** As conversas do Cyno (a aberta marcada); o servidor avisa por `cyno:conversations`. */
   conversations: CynoConversationView[];
@@ -308,10 +308,10 @@ export const useCynoStore = create<CynoStore>()((set, get) => ({
 
   setSocketStatus: (socket) => set({ socket }),
 
-  async send(text) {
+  async send(text, attachments) {
     set({ sending: true, error: null });
     try {
-      await api.sendToCyno(text);
+      await api.sendToCyno(text, attachments);
       set({ sending: false });
       return true;
     } catch (error) {
