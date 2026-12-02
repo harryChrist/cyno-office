@@ -18,6 +18,7 @@ import { registerAgendaRoutes } from "./routes/agenda";
 import { MuralService } from "./platform/mural/mural-service";
 import { registerMuralRoutes } from "./routes/mural";
 import { CynoService } from "./platform/cyno/cyno-service";
+import { collectModelUses, findStaleModels } from "./platform/cyno/stale-models";
 import { registerCynoRoutes } from "./routes/cyno";
 import { registerPlatformTodayRoute } from "./routes/today";
 import { registerPlatformDayStatsRoute } from "./routes/day-stats";
@@ -195,7 +196,7 @@ export type AppDeps = {
    * (nada de rede, nada de instalar de verdade); o turno de teste real usa as CLIs falsas dos `terminals`.
    */
   oneShot?: { recipe?: (engine: OneShotEngineId) => InstallRecipe; installFetch?: InstallFetch; openrouter?: OpenRouterClientOptions; turn?: OneShotEnginesDeps["turn"]; turnTimeoutMs?: number; fenceSupport?: OneShotEnginesDeps["fenceSupport"] };
-  engineTools?: Partial<Pick<EngineRoutesDeps, "probe" | "pathEnv" | "homeDir" | "testRunner" | "testMinGapMs" | "testTimeoutMs">>;
+  engineTools?: Partial<Pick<EngineRoutesDeps, "probe" | "pathEnv" | "homeDir" | "testRunner" | "testMinGapMs" | "testTimeoutMs" | "staleModels">>;
   /** Detecção dos motores (GET /api/engines). Padrão: `--version` dos binários de `terminals`. */
   detectEngines?: () => Promise<EngineInfo[]>;
   /**
@@ -935,6 +936,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     settings: engineSettings,
     usage: () => usage.snapshot(),
     redetect: () => engines.list(true),
+    staleModels: async () => findStaleModels(engines.known() ?? [], collectModelUses(manager)),
     dataDir: deps.dataDir,
     now,
     // O "Testar" de um motor gasta tokens da assinatura: entra no histórico de uso da plataforma, marcado como teste.
@@ -943,6 +945,26 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     },
     ...deps.engineTools,
   }).applySavedPaths();
+  cyno.attachPlatformSettings({
+    models: { get: () => modelDefaults.get(), set: (defaults) => modelDefaults.set(defaults) },
+    retention: { get: async () => (await retention.snapshot()).settings, update: (change) => retention.update(change) },
+    budget: {
+      status: () => budget.status(),
+      set: async (change) => {
+        await spendSettings.setBudget(change, now());
+        await budget.limitsChanged();
+      },
+    },
+    planLimits: { view: () => usageGuard.view(), setRule: (body) => usageGuard.setRule(body), release: (key) => usageGuard.release(key) },
+    remoteControl: { get: () => platformSettings.remoteControlChoice() ?? remoteControlEnvDefault, set: (enabled) => platformSettings.setRemoteControl(enabled) },
+    localConnectors: {
+      get: () => library.stdioAllowed(),
+      set: async (enabled) => {
+        await platformSettings.setStdio(enabled);
+        library.setAllowStdio(enabled);
+      },
+    },
+  });
   registerSettingsRoutes(app, retention, modelDefaults, { settings: platformSettings, library, envDefault: deps.connectors?.allowStdio ?? true }, { settings: platformSettings, envDefault: remoteControlEnvDefault });
   registerEngineStorageRoutes(app, engineStorage);
   registerSystemActivityRoutes(app, deps.dataDir);

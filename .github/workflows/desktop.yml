@@ -110,6 +110,7 @@ jobs:
         run: npm install --no-audit --no-fund
 
       - name: Compilar instaladores NSIS/MSI e gerar rascunho com latest.json
+        id: tauri
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -124,6 +125,31 @@ jobs:
           prerelease: false
           includeUpdaterJson: true
           args: --target x86_64-pc-windows-msvc
+
+      # O Tauri nomeia o instalador CynoOffice_<versão>_x64-setup.exe, e o latest.json do atualizador aponta para esse nome
+      # (por isso ele não é renomeado). Aqui entra uma CÓPIA com nome fixo na mesma release, para o link de download
+      # (https://github.com/<repo>/releases/latest/download/CynoOffice-x64-setup.exe) nunca mudar de uma versão para outra.
+      - name: Anexar o instalador com nome fixo (CynoOffice-x64-setup.exe) à release
+        if: steps.tauri.outputs.releaseId != ''
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ARTIFACTS: ${{ steps.tauri.outputs.artifactPaths }}
+          RELEASE_ID: ${{ steps.tauri.outputs.releaseId }}
+          UPLOAD_URL: ${{ steps.tauri.outputs.releaseUploadUrl }}
+        run: |
+          $name = 'CynoOffice-x64-setup.exe'
+          $setup = ($env:ARTIFACTS | ConvertFrom-Json) | Where-Object { $_ -like '*-setup.exe' } | Select-Object -First 1
+          if (-not $setup) { throw 'Instalador NSIS (*-setup.exe) não encontrado nos artefatos do Tauri.' }
+          $headers = @{ Authorization = "Bearer $env:GITHUB_TOKEN"; Accept = 'application/vnd.github+json' }
+          # Reexecução: tira a cópia anterior, senão o GitHub recusa o nome repetido.
+          $assets = Invoke-RestMethod -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/$env:RELEASE_ID/assets?per_page=100" -Headers $headers
+          foreach ($asset in ($assets | Where-Object { $_.name -eq $name })) {
+            Invoke-RestMethod -Method Delete -Uri $asset.url -Headers $headers | Out-Null
+          }
+          $url = ($env:UPLOAD_URL -replace '\{.*$', '') + "?name=$name"
+          Invoke-RestMethod -Method Post -Uri $url -Headers ($headers + @{ 'Content-Type' = 'application/octet-stream' }) -InFile $setup | Out-Null
+          Write-Host "Anexado $name (cópia de $setup)."
 
       - name: Publicar instaladores como artefato do workflow (para testes manuais)
         uses: actions/upload-artifact@v4

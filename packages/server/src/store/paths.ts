@@ -167,8 +167,6 @@ export type PlatformPaths = {
   requestsFile: string;
   /** O que o Cyno já viu das fichas (`cyno/cards-seen.json`): o cursor do delta sobrevive a um reinício. */
   cardsSeenFile: string;
-  /** Quantos turnos o Cyno usou hoje (`cyno/turns.json`). */
-  turnsFile: string;
   /** Pedidos de ajuda dos Maestros ao Cyno (`asks.json`). */
   asksFile: string;
   /** Confirmações de ações perigosas (`cyno/confirmations.json`) e propostas de workspace (`cyno/proposals.json`). */
@@ -214,7 +212,6 @@ export function platformPaths(dataRoot: string): PlatformPaths {
     settingsFile: path.join(root, "settings.json"),
     requestsFile: path.join(root, "sent-requests.json"),
     cardsSeenFile: path.join(cynoDir, "cards-seen.json"),
-    turnsFile: path.join(cynoDir, "turns.json"),
     asksFile: path.join(root, "asks.json"),
     confirmationsFile: path.join(cynoDir, "confirmations.json"),
     proposalsFile: path.join(cynoDir, "proposals.json"),

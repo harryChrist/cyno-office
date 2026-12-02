@@ -8,7 +8,7 @@ export type RequestToolsDeps = {
   requestStatus: (ref: { requestId?: string; workspace?: string }) => string;
   listSent: (filter: { workspace?: string; open?: boolean }) => string;
   messageAgent: (input: { workspace: string; agent: string; message: string }) => Promise<string>;
-  cancelRequest: (requestId: string, reason: string) => Promise<string>;
+  cancelRequest: (requestId: string | undefined, reason: string, workspace?: string) => Promise<string>;
   updateRequest: (requestId: string, patch: UpdateRequestInput) => Promise<string>;
   answerMaestro: (askId: string, message: string) => string;
 };
@@ -23,6 +23,8 @@ export type SendRequestInput = {
   startAt?: string;
   doneWhen?: string[];
   suggestedAgents?: string[];
+  /** O próximo passo combinado com o dono: faz o Cyno ser acordado quando o pedido concluir. */
+  whenDone?: string;
   /** Este pedido é uma parte de um projeto conjunto (só o coordenador passa; o Cyno não). */
   joint?: { id: string; part: string; dependsOn: string[] };
 };
@@ -66,8 +68,9 @@ export function requestTools(deps: RequestToolsDeps): McpTool[] {
         start_at: z.string().trim().max(40).optional().describe("Do not start before this date (ISO 8601)"),
         done_when: z.array(z.string().trim().min(1).max(300)).max(10).optional().describe("Short, checkable done criteria"),
         suggested_agents: z.array(z.string().trim().min(1).max(80)).max(8).optional().describe("Names of agents of that workspace's team that fit each part (the Maestro may adjust)"),
+        when_done: z.string().trim().min(3).max(600).optional().describe("Only when the owner asked for a next step that depends on this result: say it here and you are woken when the request finishes, to do it. Without it you are not woken on success"),
       }),
-      call: ({ workspace, title, brief, kind, priority, due_at, start_at, done_when, suggested_agents }) =>
+      call: ({ workspace, title, brief, kind, priority, due_at, start_at, done_when, suggested_agents, when_done }) =>
         guarded(() => {
           const sent = deps.sendRequest({
             workspace,
@@ -79,10 +82,11 @@ export function requestTools(deps: RequestToolsDeps): McpTool[] {
             ...(start_at ? { startAt: start_at } : {}),
             ...(done_when?.length ? { doneWhen: done_when } : {}),
             ...(suggested_agents?.length ? { suggestedAgents: suggested_agents } : {}),
+            ...(when_done ? { whenDone: when_done } : {}),
           });
           return sent.duplicate
             ? `An open request with this title already exists in ${sent.workspace}: ${sent.projectId}. Nothing new was sent. Follow it with get_request_status(request_id: "${sent.projectId}").`
-            : `Sent to the Maestro of ${sent.workspaceName} (${sent.address}). Request id: ${sent.projectId}. The Maestro distributes the work to its team; you are NOT woken when it finishes: the owner sees it on the page and you can read the state any time with get_request_status(request_id: "${sent.projectId}"). Tell the owner in one or two sentences what you sent and to whom (in Brazilian Portuguese).${sent.note ? ` Note: ${sent.note}` : ""}`;
+            : `Sent to the Maestro of ${sent.workspaceName} (${sent.address}). Request id: ${sent.projectId}. The Maestro distributes the work to its team; the Maestro handles the problems along the way. You are woken only if it fails, if the Maestro asks you for help${when_done ? ", or when it finishes (for your next step)" : ""}, so do not poll; you can read the state any time with get_request_status(request_id: "${sent.projectId}"). Tell the owner in one or two sentences what you sent and to whom (in Brazilian Portuguese).${sent.note ? ` Note: ${sent.note}` : ""}`;
         }),
     }),
     defineTool({
@@ -101,7 +105,7 @@ export function requestTools(deps: RequestToolsDeps): McpTool[] {
     defineTool({
       name: "message_agent",
       description:
-        "Talks directly to ONE agent of a workspace (or to its Maestro with agent: \"maestro\"), outside any request. This is the EXCEPTION: the normal way to get work done is send_request, which gives the Maestro the full briefing. Use message_agent only for a quick question or a nudge to someone you already know is working. The message goes to the agent's chat marked as coming from you in the owner's name; no task is created and the reply is NOT returned to you (the owner sees it in the workspace). Limited to a few messages per hour.",
+        "Talks directly to ONE agent of a workspace (or to its Maestro with agent: \"maestro\"), outside any request. This is the EXCEPTION: the normal way to get work done is send_request, which gives the Maestro the full briefing. Use message_agent only for a quick question or a nudge to someone you already know is working. The message goes to the agent's chat marked as coming from you in the owner's name; no task is created. A Maestro can answer you back with ask_cyno; a team agent's reply is NOT returned to you (the owner sees it in the workspace).",
       input: z.object({ workspace: workspaceField, agent: z.string().trim().min(1).max(80).describe('Agent id or name, or "maestro"'), message: z.string().trim().min(1).max(2000).describe("The message, in Brazilian Portuguese") }),
       call: ({ workspace, agent, message }) => guarded(() => deps.messageAgent({ workspace, agent, message })),
     }),
@@ -120,9 +124,10 @@ export function requestTools(deps: RequestToolsDeps): McpTool[] {
     }),
     defineTool({
       name: "cancel_request",
-      description: "Cancels a request you sent: running steps stop and its items waiting for the owner are withdrawn. Only for requests you sent; for work the owner or the Maestro started, tell the owner. Do it only when the owner asked or confirmed.",
-      input: z.object({ request_id: requestField, reason: z.string().trim().min(1).max(400).describe("Why, in Brazilian Portuguese (shown in the workspace)") }),
-      call: ({ request_id, reason }) => guarded(() => deps.cancelRequest(request_id, reason)),
+      description:
+        "Cancels work: running steps stop and its items waiting for the owner are withdrawn. For a request you sent, pass request_id. For work the owner or the Maestro opened, pass `workspace` and the request or project id (call with only `workspace` and the reason to list what is open there). Do it only when the owner asked or confirmed.",
+      input: z.object({ request_id: requestField.optional(), workspace: workspaceField.optional(), reason: z.string().trim().min(1).max(400).describe("Why, in Brazilian Portuguese (shown in the workspace)") }),
+      call: ({ request_id, workspace, reason }) => guarded(() => deps.cancelRequest(request_id, reason, workspace)),
     }),
     defineTool({
       name: "answer_maestro",

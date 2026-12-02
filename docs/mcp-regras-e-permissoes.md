@@ -131,11 +131,10 @@ Só o usuário muda, em **Configurações > Acesso e segurança**.
   - se der erro, nada foi repassado.
 - `request_help`: a tarefa espera até 10 minutos pela resposta do Maestro e depois segue sem ela.
 - `ask_cyno`:
-  - até 2 perguntas abertas por workspace;
-  - 4 por hora por workspace e 12 por hora na plataforma toda;
+  - sem limite de quantidade; o Cyno responde uma vez por pergunta;
   - a pergunta expira em 1 hora;
   - pergunta e contexto têm até 1500 caracteres cada.
-- Cyno falando com os workspaces: 10 `message_agent` por hora e 12 `send_request` por hora.
+- Cyno falando com os workspaces: sem limite por hora. O mesmo pedido aberto não é enviado de novo, e o mesmo trabalho que falhou duas vezes só volta depois que o dono responde.
 - Mural: no máximo 10 itens por dia por workspace.
 
 ### Navegador
@@ -196,7 +195,7 @@ Regras do `run_host_command`:
 - **Desligar ferramentas específicas por agente**, além das chaves gerais (por exemplo, tirar `delete_task` de um Maestro).
 - **Modo só leitura do workspace**, que esconde todas as ferramentas que escrevem.
 - **Limites configuráveis em Configurações** para `send_to_colleague`, `ask_cyno`, mural e as ferramentas do Cyno, que hoje são fixos no código.
-- **Limite por hora para as ferramentas destrutivas** (`delete_*`), como já existe para pedidos e mensagens.
+- **Limite por hora para as ferramentas destrutivas** (`delete_*`).
 - **Validade para cartões pendentes:** um `PENDING_CONFIRMATION` antigo expira e precisa ser pedido de novo.
 - **Domínios do navegador por agente**, além das listas do workspace.
 

@@ -4,6 +4,29 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
 ## [Não lançado]
 
+### Adicionado
+
+- **Link de download do instalador de Windows que não muda:** a release do GitHub passa a trazer também uma cópia `CynoOffice-x64-setup.exe` (sem a versão no nome), então `.../releases/latest/download/CynoOffice-x64-setup.exe` sempre baixa a versão mais nova. O arquivo com a versão no nome continua na release, porque é para ele que o `latest.json` do atualizador aponta. README e site usam o link fixo.
+- **A tela Motores e o Cyno avisam quando um agente usa um modelo que o motor não lista mais:** o cartão do motor mostra quais agentes (de todos os workspaces) vão falhar na próxima tarefa e o modelo parecido que existe agora, e o `get_catalog` do Cyno ganhou a seção "Models that no longer exist", comparando o modelo de cada agente (ou o padrão do motor, se ele não escolheu) com a lista que o motor informa agora, com o modelo parecido mais próximo como sugestão. A troca continua só com o OK do dono. Sem lista confiável (motor indisponível, vazia ou de texto livre), não acusa nada.
+- **O Cyno cancela qualquer pedido ou projeto e tira dúvidas sobre o aplicativo:** `cancel_request` com o workspace alcança o que o dono ou o Maestro abriram (e lista o que está aberto), e a ferramenta `app_guide` consulta os guias só quando precisa; os guias vão junto no app de Windows.
+- **O Cyno cria tarefas e projetos como o Maestro:** `open_request` pela ponte abre o pedido sem acordar o Maestro, com projeto de origem Cyno e acompanhado; em seguida `create_project` ou `delegate_task` põem o trabalho. Cada agente é acionado quando chega a vez dele.
+- **Trocar as configurações gerais pelo chat do Cyno:** ferramentas `get_settings` e `update_settings` (modelos padrão, limites do plano, orçamento, retenção, Remote Control, conectores locais e ajustes do Cyno). O que apaga dados ou afrouxa uma proteção exige a confirmação do dono; contas, logins, caminhos dos programas e senha ficam de fora.
+- **O Maestro avisa quando o modelo ou o motor de um agente quebra:** em vez de repetir a tarefa no mesmo modelo, ele te diz qual agente falhou, o erro e a troca que sugere, e só troca depois que você pedir.
+- **O Cyno só é chamado quando precisa:** os problemas de um pedido são resolvidos pelo Maestro. O Cyno acorda sozinho quando o pedido falha (com o motivo, quem fez e em que motor), quando o Maestro pede ajuda ou quando há um próximo passo combinado para depois da entrega. O Maestro pode responder a um recado dele com `ask_cyno`.
+
+### Alterado
+
+- **README e site deixam de oferecer o Docker como forma de instalar:** o caminho recomendado é o aplicativo de Windows e, no Linux e no macOS, rodar pelo código com o pm2. O Docker dava trabalho com as pastas dos projetos (os volumes). O `Dockerfile`, o `docker-compose.yml` e o guia em `docs/como-rodar.md` continuam no repositório.
+
+### Removido
+
+- **Teto de turnos por dia do Cyno:** ele recusava as mensagens do dono depois de 40 no dia. Saiu das Configurações, da API e do servidor.
+- **Limites por hora entre o Cyno e os Maestros:** pedidos, recados e perguntas deixam de ter teto. No lugar, o mesmo trabalho que falhou duas vezes só é reenviado depois que o dono responde.
+
+### Corrigido
+
+- **O Maestro gravava qualquer nome de modelo ao trocar o de um agente:** `set_agent_model` agora confere o modelo na lista que o motor informou (Claude Code, Antigravity) antes de gravar em qualquer agente do time e, se não existir, responde com as opções em vez de deixar o erro só aparecer na próxima tarefa. Sem lista (vazia ou de texto livre), não bloqueia.
+
 ## [1.0.0] - 2026-11-30
 
 - Docker: dados e home das CLIs em pastas escolhidas por você (`CYNO_DATA_DIR`, `CYNO_HOME_DIR` no `.env` ao lado do compose), dono das pastas acertado sozinho (`PUID`/`PGID`, o app nunca roda como root), volumes extras por `docker-compose.override.yml` (modelo incluído), `curl` na imagem para os instaladores do app. Proposta do aplicativo para Windows em `docs/empacotamento-windows.md`.

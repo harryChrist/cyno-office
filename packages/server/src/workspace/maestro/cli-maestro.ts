@@ -228,12 +228,20 @@ export class CliMaestro implements ProjectHost {
    */
   openServerRequest(input: { title: string; message: string | ((task: Task) => string); origin: string; originLabel?: string; description?: string; before?: (task: Task) => void }): Task {
     const text = (task: Task) => (typeof input.message === "function" ? input.message(task) : input.message);
-    const task = this.openRequest({ title: input.title, description: input.description ?? (typeof input.message === "string" ? input.message : input.title), origin: input.origin, originLabel: input.originLabel ?? "Origem (servidor)" });
-    // Não foi aberto por um turno do modelo: o id não vale como "pedido do turno" para as outras ferramentas.
-    this.turn.openedInTurn = this.turn.openedInTurn.filter((id) => id !== task.id);
+    const task = this.openExternalRequest({ title: input.title, description: input.description ?? (typeof input.message === "string" ? input.message : input.title), origin: input.origin, originLabel: input.originLabel ?? "Origem (servidor)" });
     // O que o pedido precisa ter antes de o Maestro ler (o Projeto-casca do Cyno).
     input.before?.(task);
     this.session.push(task.id, `Pedido ${task.id}: ${input.title}\n\n${text(task)}`);
+    return task;
+  }
+
+  /**
+   * Pedido aberto de FORA de um turno do Maestro (o servidor, ou o Cyno criando o trabalho ele mesmo). Ninguém é
+   * acordado aqui, e o id não vale como "pedido do turno" para o que o Maestro estiver fazendo.
+   */
+  openExternalRequest(input: { title: string; description: string; origin?: string; originLabel?: string }): Task {
+    const task = this.openRequest(input);
+    this.turn.openedInTurn = this.turn.openedInTurn.filter((id) => id !== task.id);
     return task;
   }
 

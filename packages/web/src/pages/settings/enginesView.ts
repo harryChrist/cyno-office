@@ -121,3 +121,14 @@ export function loginInstruction(engine: EngineStatus): string | null {
   if (!engine.supported) return null;
   return engine.loginCommand;
 }
+
+/**
+ * O aviso de modelo que sumiu do motor: uma linha por agente (até 3) e quantos mais. Nada quando ninguém usa um modelo
+ * que o motor deixou de listar.
+ */
+export function staleModelLines(engine: Pick<EngineStatus, "staleModels">): string[] {
+  const stale = engine.staleModels ?? [];
+  const shown = stale.slice(0, 3).map((item) => `${item.agent} (${item.workspace}) usa ${item.model}${item.suggestion ? `; o parecido que existe agora é ${item.suggestion}` : "; não há um parecido na lista"}.`);
+  if (stale.length > shown.length) shown.push(`E mais ${stale.length - shown.length}.`);
+  return shown;
+}

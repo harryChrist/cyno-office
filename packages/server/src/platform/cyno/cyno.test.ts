@@ -545,24 +545,16 @@ describe("Cyno: depois de um reinício e as configurações", () => {
     expect(messages.some((message) => message.text.includes(`${id}: -5 waiting for you (now 0)`))).toBe(true);
   });
 
-  it("configurações: lê, grava só o que veio, e o teto de turnos do dia bate com mensagem clara (429)", async () => {
+  it("configurações: lê, grava só o que veio e não limita quantas vezes o dono fala no dia", async () => {
     const test = await setup();
-    const initial = (await test.app.inject({ method: "GET", url: "/api/cyno/settings" })).json() as { settings: { idleMinutes: number; dailyTurnCap: number; digest: { enabled: boolean } }; turnsToday: number };
-    expect(initial.settings).toMatchObject({ idleMinutes: 10, dailyTurnCap: 40, digest: { enabled: false } });
-    expect(initial.turnsToday).toBe(0);
-    const saved = await test.app.inject({ method: "PATCH", url: "/api/cyno/settings", payload: { dailyTurnCap: 2, digest: { enabled: true } } });
-    expect(saved.json()).toMatchObject({ settings: { idleMinutes: 10, dailyTurnCap: 2, digest: { enabled: true, time: "08:00" } } });
-    expect((await test.app.inject({ method: "PATCH", url: "/api/cyno/settings", payload: { dailyTurnCap: 0 } })).statusCode).toBe(400);
-    await say(test, "um");
+    const initial = (await test.app.inject({ method: "GET", url: "/api/cyno/settings" })).json() as { settings: { idleMinutes: number; digest: { enabled: boolean } } };
+    expect(initial.settings).toMatchObject({ idleMinutes: 10, digest: { enabled: false } });
+    expect(initial.settings).not.toHaveProperty("dailyTurnCap");
+    const saved = await test.app.inject({ method: "PATCH", url: "/api/cyno/settings", payload: { digest: { enabled: true } } });
+    expect(saved.json()).toMatchObject({ settings: { idleMinutes: 10, digest: { enabled: true, time: "08:00" } } });
+    expect((await test.app.inject({ method: "PATCH", url: "/api/cyno/settings", payload: { idleMinutes: 0 } })).statusCode).toBe(400);
+    expect((await say(test, "um")).statusCode).toBe(202);
     await replyTo(test, "um");
-    expect((await say(test, "dois")).statusCode).toBe(202);
-    const capped = await say(test, "três");
-    expect(capped.statusCode).toBe(429);
-    expect(capped.json<{ error: string }>().error).toMatch(/teto de 2 turnos de hoje/);
-    expect(((await test.app.inject({ method: "GET", url: "/api/cyno/settings" })).json() as { turnsToday: number }).turnsToday).toBe(2);
-    // Subir o teto libera na hora.
-    await test.app.inject({ method: "PATCH", url: "/api/cyno/settings", payload: { dailyTurnCap: 5 } });
-    expect((await say(test, "quatro")).statusCode).toBe(202);
   });
 });
 

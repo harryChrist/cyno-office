@@ -67,6 +67,8 @@ import { writeJsonAtomic } from "../../store/atomic-write";
 import { platformPaths, type PlatformPaths } from "../../store/paths";
 import { WriteQueue } from "../../store/write-queue";
 import { dayKeyOf, zonedParts } from "../../engines/usage/usage-time";
+import { guideTools } from "../../mcp/cyno/guide-tools";
+import { settingsTools, type PlatformSettingsPort } from "../../mcp/cyno/settings-tools";
 import type { FactsMap } from "../cards/compact";
 import { errorMessage } from "../../util/text";
 import { HttpError } from "../http/errors";
@@ -183,9 +185,9 @@ export class CynoService {
   private lastStatus = "";
   /** A configuração viva do terminal (o manager lê `idleMs` a cada subida: mudar aqui vale na próxima). */
   private readonly terminalConfig: TerminalsConfig;
-  /** Turnos do Cyno no dia (horário de Brasília); `settings.dailyTurnCap` é o teto. */
-  private turns = { day: "", count: 0 };
   private digestTimer: NodeJS.Timeout | undefined;
+  /** As configurações gerais; ligadas depois, porque parte delas só existe depois que o Cyno abre. */
+  private platformSettings: PlatformSettingsPort | undefined;
   private lastDigestKey = "";
 
   private constructor(
@@ -260,12 +262,6 @@ export class CynoService {
       if (seen && typeof seen === "object" && !Array.isArray(seen)) service.cards.restoreSeen(seen as FactsMap);
     } catch {
       // Sem cursor gravado: o primeiro delta só marca o ponto de partida.
-    }
-    try {
-      const turns = JSON.parse(await readFile(paths.turnsFile, "utf8")) as { day?: unknown; count?: unknown };
-      if (typeof turns.day === "string" && typeof turns.count === "number") service.turns = { day: turns.day, count: turns.count };
-    } catch {
-      // Sem contagem gravada: zero hoje.
     }
     service.requests = await CynoRequests.open(
       {
@@ -413,13 +409,12 @@ export class CynoService {
 
   // ---------- Configurações do Cyno ----------
 
-  /** Configurações atuais, os padrões e o consumo de turnos de hoje (a tela Configurações). */
+  /** Configurações atuais e os padrões (a tela Configurações). */
   settingsView(): CynoSettingsResponse {
-    const day = this.today();
-    return { settings: structuredClone(this.settings), defaults: cynoSettingsSchema.parse({}), turnsToday: this.turns.day === day ? this.turns.count : 0, day, idleFromEnv: this.deps.idleMs !== undefined };
+    return { settings: structuredClone(this.settings), defaults: cynoSettingsSchema.parse({}), idleFromEnv: this.deps.idleMs !== undefined };
   }
 
-  /** Grava (só os campos presentes) e aplica: o sono vale na próxima subida, o teto e o resumo valem já. */
+  /** Grava (só os campos presentes) e aplica: o sono vale na próxima subida, o resumo vale já. */
   async updateSettings(patch: UpdateCynoSettingsBody): Promise<CynoSettingsResponse> {
     const { digest, ...rest } = patch;
     const defined = (value: object) => Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined));
@@ -433,19 +428,6 @@ export class CynoService {
 
   private today(): string {
     return dayKeyOf(this.deps.now().getTime());
-  }
-
-  /** Mensagem clara quando o teto de turnos do dia já foi atingido (undefined = pode seguir). */
-  private turnCapMessage(): string | undefined {
-    if (this.turns.day !== this.today() || this.turns.count < this.settings.dailyTurnCap) return undefined;
-    return `O Cyno chegou ao teto de ${this.settings.dailyTurnCap} turnos de hoje (protege a cota da sua assinatura). Ele volta amanhã; para liberar agora, aumente o teto em Configurações > Cyno.`;
-  }
-
-  private countTurn(): void {
-    const day = this.today();
-    this.turns = this.turns.day === day ? { day, count: this.turns.count + 1 } : { day, count: 1 };
-    const snapshot = { ...this.turns };
-    void this.queue.enqueue(() => writeJsonAtomic(this.paths.turnsFile, snapshot)).catch(() => undefined);
   }
 
   /**
@@ -483,19 +465,13 @@ export class CynoService {
     const body = text.trim();
     if (!body) throw new HttpError(400, "A mensagem está vazia");
     if (this.closed) throw new HttpError(409, "O Cyno está desligando");
-    const capped = this.turnCapMessage();
-    if (capped) {
-      this.chat({ kind: "chat", from: "user", text: body, via: "painel" });
-      this.chat({ kind: "status", status: "waiting", message: capped });
-      throw new HttpError(429, capped);
-    }
     try {
       this.session.terminal();
     } catch (error) {
       throw new HttpError(409, `O Cyno não pode acordar com este motor: ${errorMessage(error)}`);
     }
     const id = randomUUID();
-    this.countTurn();
+    this.requests.ownerSpoke();
     this.chat({ kind: "chat", from: "user", text: body, via: "painel" });
     this.conversations.noteMessage(body);
     this.emitConversations();
@@ -510,13 +486,7 @@ export class CynoService {
   /** Acorda o Cyno por outro motivo que a fala do dono (um Maestro perguntou). Lança se ele não pode acordar. */
   private wakeFor(tag: string, build: () => string): void {
     if (this.closed) throw new Error("The Cyno is shutting down");
-    const capped = this.turnCapMessage();
-    if (capped) {
-      this.chat({ kind: "status", status: "waiting", message: capped });
-      throw new Error(`The Cyno reached today's turn limit (${this.settings.dailyTurnCap}); the owner can raise it in Settings. Try again tomorrow.`);
-    }
     this.session.terminal();
-    this.countTurn();
     this.session.push(tag, build);
     this.emitStatus();
   }
@@ -614,7 +584,22 @@ export class CynoService {
   tools(): McpTool[] {
     const agenda = this.deps.agenda ? agendaTools({ agenda: this.deps.agenda, actor: { kind: "cyno" }, now: this.deps.now, workspaceName: (id) => this.deps.workspaces.list().find((workspace) => workspace.id === id)?.name }) : [];
     const mural = this.deps.mural ? cynoMuralTools({ mural: this.deps.mural, workspaces: () => this.deps.workspaces.list().map((workspace) => ({ id: workspace.id, name: workspace.name })), workspaceName: (id) => this.deps.workspaces.list().find((workspace) => workspace.id === id)?.name }) : [];
-    return [...this.platformToolList(), ...agenda, ...mural, ...this.jointToolList(), ...this.structureToolList()];
+    return [...this.platformToolList(), ...agenda, ...mural, ...this.jointToolList(), ...this.structureToolList(), ...this.settingsToolList(), ...guideTools()];
+  }
+
+  /** Liga `get_settings` e `update_settings` às configurações gerais do servidor. */
+  attachPlatformSettings(port: PlatformSettingsPort): void {
+    this.platformSettings = port;
+  }
+
+  private settingsToolList(): McpTool[] {
+    if (!this.platformSettings) return [];
+    return settingsTools({
+      platform: this.platformSettings,
+      cyno: { get: () => this.settingsView(), update: (patch) => this.updateSettings(patch) },
+      engines: async () => (await this.deps.engines?.()) ?? [],
+      announce: (changes) => this.chat({ kind: "status", status: "resumed", message: `Cyno mudou nas configurações: ${changes.join(", ")}` }),
+    });
   }
 
   /** Projetos conjuntos: criar (uma parte por workspace), ler o estado por código e cancelar. */
@@ -651,7 +636,7 @@ export class CynoService {
 
   /** Estrutura: as do Maestro com `workspace`, as só do Cyno e as perigosas (que apenas registram o pedido de OK). */
   private structureToolList(): McpTool[] {
-    const host = { workspaces: this.deps.workspaces, simulated: this.deps.simulated === true };
+    const host = { workspaces: this.deps.workspaces, simulated: this.deps.simulated === true, openRequest: (workspaceId: string, input: { title: string; description: string }) => this.requests.openDirect(workspaceId, input) };
     const scoped = scopedStructureTools(host);
     return [...scoped.tools, scoped.roomOptions, scopedGetTeam(host), ...maestroToolBridge(host), ...cynoStructureTools(this.structure.toolDeps())];
   }

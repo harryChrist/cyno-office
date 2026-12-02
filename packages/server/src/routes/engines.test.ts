@@ -53,6 +53,20 @@ describe("API: tela Motores (/api/engines/status, teste e caminho)", () => {
     ]);
   });
 
+  it("avisa em cada motor quais agentes usam um modelo que ele não lista mais", async () => {
+    const staleModels = async () => [
+      { engine: "gemini", agent: "Bia", workspace: "Principal", model: "gemini-3.8-flash-medium", suggestion: "gemini-3.9-flash-medium" },
+      { engine: "gemini", agent: "Leo", workspace: "Vídeo", model: "gemini-3.8-pro-high" },
+    ];
+    const test = await setupApp({ engineTools: { probe, pathEnv: "/nao/existe", homeDir: "/nao/existe", staleModels } });
+    const { engines } = await call<EngineStatusResponse>(test.app, "GET", "/api/engines/status");
+    expect(engines.find((engine) => engine.id === "gemini")!.staleModels).toEqual([
+      { agent: "Bia", workspace: "Principal", model: "gemini-3.8-flash-medium", suggestion: "gemini-3.9-flash-medium" },
+      { agent: "Leo", workspace: "Vídeo", model: "gemini-3.8-pro-high" },
+    ]);
+    expect(engines.find((engine) => engine.id === "claude")!.staleModels).toBeUndefined();
+  });
+
   it("o caminho escolhido na tela é validado, salvo, vale na hora e sobrevive a reiniciar", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "cyno-bins-engines-"));
     const custom = await fakeBin(dir, "meu-claude");

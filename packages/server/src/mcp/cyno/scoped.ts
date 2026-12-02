@@ -21,7 +21,12 @@ export type ScopedHost = {
   workspaces: { list: () => Workspace[]; find: (id: string) => WorkspaceRuntime | undefined };
   /** Modo simulado (só testes): libera o motor "mock" nos schemas. */
   simulated: boolean;
+  /** `open_request` pela ponte: abre o pedido sem passar por um turno do Maestro e passa a acompanhá-lo. */
+  openRequest?: (workspaceId: string, input: { title: string; description: string }) => string;
 };
+
+/** Ferramentas que criam trabalho: pela ponte, o `request_id` é obrigatório (senão cairiam no pedido que o Maestro está tocando). */
+const NEEDS_REQUEST = new Set<string>(["delegate_task", "create_project"]);
 
 /** Ferramentas do Maestro que o Cyno usa sem pedir OK (o nome vira o mesmo no Cyno, com `workspace`). */
 const SCOPED = ["create_room", "create_team", "create_agent", "set_agent_model", "set_team_lead", "update_room", "update_team", "update_agent", "set_room_brain_sharing", "start_agent", "stop_agent"] as const;
@@ -214,6 +219,13 @@ export function maestroToolBridge(host: ScopedHost): McpTool[] {
         return { text: `Invalid arguments for ${tool}: ${problems}. See workspace_tools(tool: "${tool}") for the schema.`, isError: true };
       }
       try {
+        if (host.openRequest && tool === "open_request") {
+          const { title, description } = parsed.data as { title: string; description: string };
+          return { text: host.openRequest(bridge.workspace.id, { title, description }) };
+        }
+        if (host.openRequest && NEEDS_REQUEST.has(tool) && !(parsed.data as { request_id?: string }).request_id) {
+          return { text: `Pass request_id: open one first with use_workspace_tool(tool: "open_request") and use the id it returns.`, isError: true };
+        }
         const result = await real.call(parsed.data);
         return result.text.length > BRIDGE_RESULT_MAX_CHARS ? { ...result, text: `${result.text.slice(0, BRIDGE_RESULT_MAX_CHARS - 1)}…` } : result;
       } catch (error) {

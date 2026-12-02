@@ -44,6 +44,8 @@ export type EngineRoutesDeps = {
   freebuff?: FreebuffRuntime;
   /** Refaz a detecção de motores (o catálogo do GET /api/engines) depois de trocar um caminho. */
   redetect: () => Promise<unknown>;
+  /** Agentes que usam um modelo que o motor não lista mais (o aviso da tela Motores). Ausente = sem aviso. */
+  staleModels?: () => Promise<readonly { engine: string; agent: string; workspace: string; model: string; suggestion?: string }[]>;
   dataDir: string;
   now: () => Date;
   /** Só testes. */
@@ -125,8 +127,18 @@ export function registerEngineRoutes(app: FastifyInstance, deps: EngineRoutesDep
     deps.testMinGapMs ?? ENGINE_TEST_MIN_GAP_MS,
   );
 
-  const status = async (): Promise<EngineStatusResponse> => ({
-    engines: await detectEngineStatuses({
+  const status = async (): Promise<EngineStatusResponse> => {
+    const stale = (await deps.staleModels?.()) ?? [];
+    const engines = await detectStatuses();
+    return {
+      engines: engines.map((engine) => {
+        const mine = stale.filter((item) => item.engine === engine.id).map(({ agent, workspace, model, suggestion }) => ({ agent, workspace, model, ...(suggestion ? { suggestion } : {}) }));
+        return mine.length > 0 ? { ...engine, staleModels: mine } : engine;
+      }),
+    };
+  };
+  const detectStatuses = () =>
+    detectEngineStatuses({
       binaries: { claude: currentBin("claude"), gemini: currentBin("gemini") },
       defaultCommands: DEFAULT_COMMANDS,
       configured: deps.settings.paths(),
@@ -140,8 +152,7 @@ export function registerEngineRoutes(app: FastifyInstance, deps: EngineRoutesDep
       ...(deps.installable ? { installable: true } : {}),
       ...(deps.freebuff ? { freebuff: { service: deps.freebuff.service, manicodeDir: deps.freebuff.manicodeDir, command: deps.freebuff.command } } : {}),
       ...(deps.oneShot ? { oneShot: (id) => deps.oneShot!.engines.status(id) } : {}),
-    }),
-  });
+    });
   app.get(ENGINE_STATUS_PATH, status);
 
   app.post<{ Params: { id: string } }>("/api/engines/:id/test", async (request, reply): Promise<{ result: EngineTestResult } | ApiErrorBody> => {

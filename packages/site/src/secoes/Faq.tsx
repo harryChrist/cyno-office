@@ -15,8 +15,12 @@ const PERGUNTAS: Array<{ p: string; r: ReactNode }> = [
     r: "O Claude Code e o Antigravity, e há adaptadores para outros motores. Para ter agentes de verdade, instale e faça login em ao menos uma CLI.",
   },
   {
+    p: "Roda no Windows?",
+    r: "Sim, com o aplicativo Cyno Office para Windows 11: um instalador comum, sem terminal, com ícone na bandeja e atualização automática. Os agentes continuam rodando com a janela fechada; só Sair, no menu da bandeja, encerra tudo. O instalador ainda não tem certificado de assinatura pago, então o SmartScreen pode avisar na primeira vez.",
+  },
+  {
     p: "Como entro na primeira vez?",
-    r: "Rode npm run auth:code (no Docker, docker compose exec cyno npm run auth:code). O código também aparece no log do servidor. Você digita o código e cria a senha na tela.",
+    r: "No aplicativo para Windows, você cria a senha na primeira tela. No Linux e no macOS, rode npm run auth:code: o código também aparece no log do servidor. Você digita o código e cria a senha na tela.",
   },
   {
     p: "O mapa deste site é de verdade?",

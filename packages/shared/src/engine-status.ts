@@ -177,6 +177,9 @@ export type EngineInstallJob = {
   error?: string;
 };
 
+/** Um agente que usa um modelo que o motor não lista mais (`suggestion` = o parecido mais próximo da lista de agora). */
+export type EngineStaleModel = { agent: string; workspace: string; model: string; suggestion?: string };
+
 export type EngineStatus = {
   id: EngineCatalogId;
   label: string;
@@ -215,6 +218,8 @@ export type EngineStatus = {
   steps?: EngineStep[];
   /** O último "Verificar". */
   verify?: EngineVerifyResult;
+  /** Agentes (de todos os workspaces) que usam um modelo que este motor não lista mais: vão falhar na próxima tarefa. */
+  staleModels?: EngineStaleModel[];
   /** OpenClaw e Hermes: o que foi escolhido em Configurar e a lista de modelos lida do programa (sob demanda). */
   choices?: EngineChoices;
   models?: { id: string; label?: string }[];

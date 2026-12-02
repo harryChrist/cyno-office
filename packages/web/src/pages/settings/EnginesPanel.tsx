@@ -15,6 +15,7 @@ import {
   engineTestLine,
   engineVersionLine,
   loginInstruction,
+  staleModelLines,
   type DefaultTarget,
 } from "./enginesView";
 import { engineSummary, engineToOpenFirst, type EngineSummary } from "./enginesSummary";
@@ -53,6 +54,7 @@ export function EngineCard({ engine, defaults, now, testing, anyTesting, testErr
   const pathLine = enginePathLine(engine);
   const lastTest = engine.lastTest ? engineTestLine(engine.lastTest, now) : null;
   const login = loginInstruction(engine);
+  const staleLines = staleModelLines(engine);
   const asDefault = canUseAsDefault(engine);
   const oneShot = isOneShotEngineId(engine.id);
   const current = engine.supported && (isSupportedEngineId(engine.id) || engine.id === "freebuff" || oneShot) ? engineDefaultFor(defaults, engine.id as SupportedEngineId | "freebuff" | "openclaw" | "hermes") : [];
@@ -84,6 +86,16 @@ export function EngineCard({ engine, defaults, now, testing, anyTesting, testErr
         <p className="engine-card__warn" data-testid="engine-login-needed">
           Sem login. Rode <code>{login}</code> no seu terminal.
         </p>
+      )}
+      {staleLines.length > 0 && (
+        <div className="engine-card__warn" role="alert" data-testid="engine-stale-models">
+          <p>Este motor não lista mais o modelo de alguns agentes, e eles vão falhar na próxima tarefa. Troque o modelo deles (peça ao Cyno ou edite o agente):</p>
+          <ul>
+            {staleLines.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </div>
       )}
       {lastTest && (
         <p className={`engine-card__test engine-card__test--${lastTest.ok ? "ok" : "bad"}`} data-testid="engine-last-test">

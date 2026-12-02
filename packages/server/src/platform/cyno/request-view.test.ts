@@ -1,6 +1,6 @@
 import { buildProjectPlan, projectDefaults, type ForYouItem, type Project, type Task } from "@cyno/shared";
 import { describe, expect, it } from "vitest";
-import { requestDetail, requestLine, requestView, type RequestSnapshot } from "./request-view";
+import { repeatedFailure, requestDetail, requestLine, requestProblems, requestView, type RequestSnapshot } from "./request-view";
 
 const AT = "2026-11-12T12:00:00.000Z";
 const NOW = Date.parse(AT);
@@ -91,5 +91,33 @@ describe("progresso do pedido por unidade (módulos ou tarefas)", () => {
     const view = requestView(record, snap(plan), NOW);
     expect(view).toMatchObject({ tasksDone: 0, tasksTotal: 2, unit: "tarefas" });
     expect(requestLine(view)).toContain("0/2 tasks");
+  });
+});
+
+describe("o Cyno fica sabendo o que deu errado", () => {
+  it("tarefa que falhou vem com quem fez e o motivo, no começo do detalhe", () => {
+    const plan = project();
+    const leaf = plan.tasks.find((task) => task.ref === "T1")!;
+    Object.assign(leaf, { status: "falhou", failure: "O site pediu login" });
+    const found = requestProblems("req-1", snap(plan));
+    expect(found).toHaveLength(1);
+    expect(found[0]!.line).toBe("- T1 «Tela» failed (Eco): O site pediu login");
+    const detail = requestDetail(requestView(record, snap(plan), NOW), snap(plan));
+    expect(detail.indexOf("What went wrong:")).toBeLessThan(detail.indexOf("Tasks:"));
+  });
+
+  it("pedido que falhou sem virar tarefas traz o erro; cancelado não é problema", () => {
+    const failed = { ...snap(project()), project: undefined, tasks: [{ id: "req-1", status: "failed", failureKind: "motor", result: "modelo não existe" } as Task] };
+    expect(requestProblems("req-1", failed).map((problem) => problem.line)).toEqual(["- The request itself failed [engine error]: modelo não existe"]);
+    const cancelled = { ...failed, tasks: [{ id: "req-1", status: "failed", outcome: "cancelled" } as Task] };
+    expect(requestProblems("req-1", cancelled)).toEqual([]);
+  });
+
+  it("duas falhas do mesmo trabalho seguram o reenvio até o dono falar", () => {
+    const failed = (projectId: string, closedAt: string) => ({ projectId, state: "falhou" as const, sentAt: AT, closedAt });
+    const two = [failed("a", "2026-11-12T10:00:00.000Z"), failed("b", "2026-11-12T11:00:00.000Z")];
+    expect(repeatedFailure(two.slice(0, 1), 0)).toBeUndefined();
+    expect(repeatedFailure(two, 0)).toEqual({ times: 2, last: "b" });
+    expect(repeatedFailure(two, Date.parse("2026-11-12T11:30:00.000Z"))).toBeUndefined();
   });
 });

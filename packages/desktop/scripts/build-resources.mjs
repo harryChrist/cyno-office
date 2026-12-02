@@ -117,6 +117,16 @@ function copyWebDist() {
   cpSync(WEB_DIST_DIR, WEB_OUT_DIR, { recursive: true, force: true });
 }
 
+// Os guias que o Cyno consulta (`app_guide`): a mesma lista de `GUIDE_FILES` em mcp/cyno/guide-tools.ts.
+const GUIDE_FILES = ["usando-o-escritorio", "como-criar-agentes-e-workspaces", "conectar-o-gmail", "mcp-regras-e-permissoes", "decisoes-e-limitacoes", "como-rodar"];
+
+function copyGuides() {
+  const outDir = path.join(SERVER_OUT_DIR, "docs");
+  rmSync(outDir, { recursive: true, force: true });
+  mkdirSync(outDir, { recursive: true });
+  for (const guide of GUIDE_FILES) cpSync(path.join(REPO_ROOT, "docs", `${guide}.md`), path.join(outDir, `${guide}.md`));
+}
+
 function prepareNodePty(targetPlatform) {
   const ptySrc = path.join(ROOT_NODE_MODULES, "@lydell", "node-pty");
   if (!existsSync(ptySrc)) {
@@ -222,6 +232,7 @@ async function main() {
 
   const entryFile = await bundleServer(esbuild);
   copyWebDist();
+  copyGuides();
   const ptyInfo = prepareNodePty(targetPlatform);
 
   console.log(

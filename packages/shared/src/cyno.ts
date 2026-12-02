@@ -157,8 +157,6 @@ export type CynoModelBody = z.input<typeof cynoModelBodySchema>;
 /** Configurações da plataforma do Cyno (`data/platform/settings.json`). */
 export const cynoSettingsSchema = z.object({
   idleMinutes: z.number().int().min(1).max(24 * 60).default(CYNO_IDLE_MINUTES),
-  /** Teto de turnos do Cyno por dia (protege a cota); ao passar, o chat avisa. */
-  dailyTurnCap: z.number().int().min(1).max(1000).default(40),
   digest: z
     .object({
       enabled: z.boolean().default(false),
@@ -174,7 +172,6 @@ export type CynoSettings = z.output<typeof cynoSettingsSchema>;
 export const CYNO_SETTINGS_PATH = "/api/cyno/settings";
 export const updateCynoSettingsBodySchema = z.strictObject({
   idleMinutes: z.number().int().min(1).max(24 * 60).optional(),
-  dailyTurnCap: z.number().int().min(1).max(1000).optional(),
   digest: z
     .strictObject({
       enabled: z.boolean().optional(),
@@ -189,9 +186,6 @@ export type CynoSettingsResponse = {
   settings: CynoSettings;
   /** Os padrões da plataforma (o que vale sem o dono ter mexido). */
   defaults: CynoSettings;
-  /** Turnos do Cyno hoje (horário de Brasília) e o dia a que o número se refere (AAAA-MM-DD). */
-  turnsToday: number;
-  day: string;
   /** `CYNO_IDLE_MS` no ambiente manda sobre os minutos até dormir (só testes e implantações especiais). */
   idleFromEnv: boolean;
 };
@@ -367,6 +361,8 @@ export const sentRequestSchema = z.object({
   sentAt: z.iso.datetime(),
   /** Último estado que o servidor já avisou no chat (para avisar só quando muda). */
   notified: z.string().max(30).optional(),
+  /** O próximo passo que o Cyno combinou: só com isto ele é acordado quando o pedido conclui. */
+  whenDone: z.string().max(600).optional(),
   /** Este pedido é uma parte de um projeto conjunto: o aviso passivo fica por conta do conjunto, não de cada parte. */
   jointId: z.string().max(20).optional(),
 });
@@ -448,22 +444,13 @@ export function parseAskMarker(message: string): string | undefined {
   return ASK_MARK.exec(message)?.[1];
 }
 
-/** Limites do `ask_cyno` (no servidor): nada de conversa infinita entre o Maestro e o Cyno. */
+/** O `ask_cyno`: o prazo da resposta e o tamanho dos textos. */
 export const ASK_LIMITS = {
-  /** Perguntas abertas ao mesmo tempo, por workspace. */
-  openPerWorkspace: 2,
-  /** Perguntas que um workspace pode abrir por hora (abertas ou respondidas: continuar uma conversa conta como outra). */
-  perWorkspaceHour: 4,
-  /** O mesmo teto somando a plataforma toda. */
-  perHour: 12,
   /** Sem resposta depois disto, a pergunta vira `sem_resposta` e o Maestro decide sozinho. */
   expireMs: 60 * 60_000,
   question: 1500,
   context: 1500,
 } as const;
-
-/** Limites do `message_agent` e do `send_request` do Cyno (contra laço e gasto). */
-export const CYNO_SEND_LIMITS = { messagesPerHour: 10, requestsPerHour: 12 } as const;
 
 export const ASK_KINDS = ["help", "cross_workspace", "schedule", "resource"] as const;
 export type AskKind = (typeof ASK_KINDS)[number];

@@ -1,18 +1,11 @@
 import { useRef, useState } from "react";
-import { BotaoCopiar, Cabecalho, Revela } from "../components/pequenos";
+import { BotaoCopiar, Cabecalho, GITHUB, Revela } from "../components/pequenos";
+
+const INSTALADOR = `${GITHUB}/releases/latest/download/CynoOffice-x64-setup.exe`;
 
 const COMANDOS = {
-  docker: {
-    nome: "Docker",
-    codigo: `git clone https://github.com/harryChrist/cyno-office.git
-cd cyno-office
-docker compose up -d --build
-docker compose exec cyno claude`,
-    nota: "O último comando faz o login da sua assinatura do Claude Code, uma vez. Para ver o código de primeiro acesso:",
-    codigoNota: "docker compose exec cyno npm run auth:code",
-  },
   pm2: {
-    nome: "pm2",
+    nome: "Linux e macOS",
     codigo: `git clone https://github.com/harryChrist/cyno-office.git
 cd cyno-office
 npm install
@@ -23,23 +16,39 @@ npm run pm2:start`,
   },
 } as const;
 
-type Chave = keyof typeof COMANDOS;
+const ABAS = ["windows", "pm2"] as const;
+type Aba = (typeof ABAS)[number];
+
+const NOMES: Record<Aba, string> = { windows: "Windows", pm2: COMANDOS.pm2.nome };
+
+const PASSOS_WINDOWS = [
+  <>
+    Baixe o <code>CynoOffice-x64-setup.exe</code>.
+  </>,
+  <>Rode o instalador. Ele instala só para o seu usuário e não pede senha de administrador.</>,
+  <>
+    Se o Windows mostrar a tela azul do SmartScreen, clique em <b>Mais informações</b> e depois em <b>Executar assim mesmo</b>: o instalador ainda não tem
+    certificado de assinatura pago.
+  </>,
+  <>
+    Abra o <b>Cyno Office</b> pelo Menu Iniciar e crie a sua senha. Faça login, na CLI, de ao menos um agente, como o Claude Code.
+  </>,
+];
 
 export function Instalar() {
-  const [aba, setAba] = useState<Chave>("docker");
+  const [aba, setAba] = useState<Aba>("windows");
   const ref = useRef<HTMLElement>(null);
-  const atual = COMANDOS[aba];
   return (
     <section className="secao" id="instalar" aria-labelledby="t-instalar">
       <div className="wrap wrap-estreito">
-        <Cabecalho rotulo="Instalar" titulo={<span id="t-instalar">Quatro comandos e o escritório abre.</span>}>
-          Precisa de Node 22.12 ou mais novo (pm2) ou de Docker com Compose v2. Com a instalação feita, abra o endereço da porta 3067. Sem senha, o app fica
-          fechado e pede um código de primeiro acesso, que só o servidor mostra.
+        <Cabecalho rotulo="Instalar" titulo={<span id="t-instalar">Instale e o escritório abre.</span>}>
+          No Windows, é um instalador comum, sem terminal. No Linux e no macOS, rode pelo código com Node 22.12 ou mais novo e o pm2.
+          Sem senha, o app fica fechado até você criar uma.
         </Cabecalho>
         <Revela>
           <div className="instalar-caixa">
             <div className="abas" role="tablist" aria-label="Forma de instalar">
-              {(Object.keys(COMANDOS) as Chave[]).map((k) => (
+              {ABAS.map((k, i) => (
                 <button
                   key={k}
                   type="button"
@@ -50,32 +59,56 @@ export function Instalar() {
                   tabIndex={aba === k ? 0 : -1}
                   onClick={() => setAba(k)}
                   onKeyDown={(e) => {
-                    if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
-                      const prox: Chave = k === "docker" ? "pm2" : "docker";
-                      setAba(prox);
-                      document.getElementById(`aba-${prox}`)?.focus();
-                    }
+                    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+                    const prox = ABAS[(i + (e.key === "ArrowRight" ? 1 : ABAS.length - 1)) % ABAS.length]!;
+                    setAba(prox);
+                    document.getElementById(`aba-${prox}`)?.focus();
                   }}
                 >
-                  {COMANDOS[k].nome}
+                  {NOMES[k]}
                 </button>
               ))}
             </div>
             <div id="painel-instalar" role="tabpanel" aria-labelledby={`aba-${aba}`} className="painel">
-              <div className="painel-topo">
-                <span>Terminal</span>
-                <BotaoCopiar texto={atual.codigo} alvo={ref} />
-              </div>
-              <pre>
-                <code ref={ref}>{atual.codigo}</code>
-              </pre>
-              <p className="nota">
-                {atual.nota} <code>{atual.codigoNota}</code>
-              </p>
+              {aba === "windows" ? (
+                <>
+                  <ol className="passos-win">
+                    {PASSOS_WINDOWS.map((passo, i) => (
+                      <li key={i}>{passo}</li>
+                    ))}
+                  </ol>
+                  <div className="painel-acoes">
+                    <a className="btn btn-primario" href={INSTALADOR} target="_blank" rel="noopener noreferrer">
+                      Baixar para Windows
+                    </a>
+                    <span>Windows 11, 64 bits. Atualiza sozinho.</span>
+                  </div>
+                  <p className="nota">Seus dados ficam em uma pasta só, <code>%LOCALAPPDATA%\CynoOffice</code>, e a desinstalação não os apaga sem perguntar.</p>
+                </>
+              ) : (
+                <>
+                  <div className="painel-topo">
+                    <span>Terminal</span>
+                    <BotaoCopiar texto={COMANDOS[aba].codigo} alvo={ref} />
+                  </div>
+                  <pre>
+                    <code ref={ref}>{COMANDOS[aba].codigo}</code>
+                  </pre>
+                  <p className="nota">
+                    {COMANDOS[aba].nota} <code>{COMANDOS[aba].codigoNota}</code>
+                  </p>
+                </>
+              )}
             </div>
           </div>
         </Revela>
-        <p className="nota-fora">Mais detalhes, variáveis e o passo a passo do Docker estão em docs/como-rodar.md, no repositório.</p>
+        <p className="nota-fora">
+          Mais detalhes, variáveis e o passo a passo estão no{" "}
+          <a href={`${GITHUB}#installation`} target="_blank" rel="noopener noreferrer">
+            README
+          </a>{" "}
+          e em docs/como-rodar.md, no repositório.
+        </p>
       </div>
     </section>
   );

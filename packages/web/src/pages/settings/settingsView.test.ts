@@ -346,7 +346,7 @@ describe("seções novas: Cyno e Conectores locais", () => {
     expect(settingsSectionFromHash("#/configuracoes/cyno")).toBe("cyno-ajustes");
     expect(settingsSectionFromHash("#/configuracoes/conectores-locais")).toBe("conectores-locais");
     expect(settingsSectionFromHash("#/configuracoes/primeiro-uso")).toBe("primeiro-uso");
-    expect(searchSettings("teto de turnos").map((option) => option.section)).toContain("cyno-ajustes");
+    expect(searchSettings("cyno dormir").map((option) => option.section)).toContain("cyno-ajustes");
     expect(searchSettings("stdio").map((option) => option.section)).toContain("conectores-locais");
     expect(settingsSectionFromHash("#/configuracoes/remote-control")).toBe("remote-control");
     expect(searchSettings("remote control").map((option) => option.section)).toContain("remote-control");

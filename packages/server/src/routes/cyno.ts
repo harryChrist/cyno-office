@@ -13,7 +13,7 @@ import { hasPeriodFormat } from "../workspace/reports/period";
  * (o portão do `onRequest` vale também para o websocket):
  * - GET  /api/cyno                   -> CynoSnapshot (estado e as entradas recentes do chat/atividade)
  * - POST /api/cyno/messages          -> { id } (o dono fala; acorda o Cyno se ele dorme) · 409 sem motor de CLI
- * - GET/PATCH /api/cyno/settings     -> CynoSettingsResponse (minutos até dormir, teto de turnos por dia, resumo opcional; o teto vale de verdade)
+ * - GET/PATCH /api/cyno/settings     -> CynoSettingsResponse (minutos até dormir e resumo opcional)
  * - POST /api/cyno/new-conversation  -> CynoState (abre outra conversa vazia; a atual fica na lista)
  * - GET  /api/cyno/conversations      -> CynoConversationsResponse (as conversas, a aberta marcada)
  * - GET  /api/cyno/conversations/:id/preview -> CynoConversationPreview (as falas, sem abrir a conversa; `?before=<id>&limit=<n>` traz a página anterior a uma fala)
