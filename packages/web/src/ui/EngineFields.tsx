@@ -1,4 +1,4 @@
-import { AGENT_EFFORTS, EFFORT_LABELS, ENGINE_LABELS, engineRoleNote, FENCE_ACTIVE_SHORT, FILE_REACH_WARNING, type OneShotEngineId, type AgentEffort, type AgentEngine, type EngineInfo, type EngineRole, type EnginesResponse } from "@cyno/shared";
+import { AGENT_EFFORTS, EFFORT_LABELS, ENGINE_LABELS, engineRoleNote, modelAtLevel, modelFamilies, modelUsesEffort, splitModelLevel, FENCE_ACTIVE_SHORT, FILE_REACH_WARNING, type OneShotEngineId, type AgentEffort, type AgentEngine, type EngineInfo, type EngineRole, type EnginesResponse } from "@cyno/shared";
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import { AccountModelPicker } from "./AccountModelPicker";
@@ -101,10 +101,48 @@ export const effortOptionLabel = (effort: AgentEffort) => `${EFFORT_LABELS[effor
 
 /**
  * "Motor" (Simulado / Claude Code / Antigravity, só as CLIs instaladas no server), "Modelo"
- * (Antigravity: a lista de `agy models`; Claude Code: texto livre com sugestões; vazio = o padrão
- * da CLI) e "Esforço" (vazio = o padrão). Trocar o motor limpa o modelo (cada CLI tem os seus).
+ * (Antigravity: a lista de `agy models`, um item por modelo; Claude Code: texto livre com sugestões; vazio = o padrão
+ * da CLI) e "Esforço" (vazio = o padrão; no Antigravity são os níveis do modelo escolhido, que vão no nome dele). Trocar o motor limpa o modelo (cada CLI tem os seus).
  * `testIdPrefix`: prefixo dos data-testid (padrão "agent-edit"), para mais de um conjunto na tela.
  */
+const OTHER_MODEL = "__outro";
+
+/**
+ * Motor que aceita qualquer nome de modelo e tem sugestões (Claude Code): uma lista com elas e "Outro", que abre o campo
+ * para digitar um nome completo.
+ */
+function NamedModelField({ models, value, onChange, testId, inputProps }: { models: readonly { id: string; label?: string }[]; value: string; onChange: (model: string) => void; testId: string; inputProps: { id?: string; "aria-describedby"?: string } }) {
+  const [typing, setTyping] = useState(false);
+  const known = value === "" || models.some((model) => model.id === value);
+  const custom = typing || !known;
+  return (
+    <>
+      <select
+        {...inputProps}
+        className="ui-input"
+        value={custom ? OTHER_MODEL : value}
+        onChange={(e) => {
+          const next = e.currentTarget.value;
+          setTyping(next === OTHER_MODEL);
+          onChange(next === OTHER_MODEL ? "" : next);
+        }}
+        data-testid={testId}
+      >
+        <option value="">Padrão da CLI</option>
+        {models.map((model) => (
+          <option key={model.id} value={model.id}>
+            {model.label ?? model.id}
+          </option>
+        ))}
+        <option value={OTHER_MODEL}>Outro (digitar o nome)…</option>
+      </select>
+      {custom && (
+        <input className="ui-input engine-fields__custom" value={value} maxLength={100} spellCheck={false} autoFocus={typing} aria-label="Nome do modelo" placeholder="Nome completo do modelo" onChange={(e) => onChange(e.currentTarget.value.trim())} data-testid={`${testId}-custom`} />
+      )}
+    </>
+  );
+}
+
 /** OpenClaw e Hermes: o modelo do agente sai do mesmo seletor de Configurações › Motores (a lista do OpenRouter com a chave do painel; com a configuração do programa, a lista dele e a digitação livre provedor/modelo). Vazio = o padrão de lá. */
 function OneShotModelField({ engine, value, onChange, testId, inputProps }: { engine: "openclaw" | "hermes"; value: string; onChange: (model: string) => void; testId: string; inputProps: { id?: string; "aria-describedby"?: string } }) {
   const account = useEngineAccount(engine);
@@ -153,7 +191,16 @@ export function EngineFields({
   const reachWarning = fenced ? FENCE_ACTIVE_SHORT : FILE_REACH_WARNING[values.engine as OneShotEngineId];
   const models = info?.models ?? [];
   const freeModel = info ? info.freeModel || models.length === 0 : true;
-  const listId = `engine-models-${values.engine}`;
+  // Antigravity: o nível faz parte do nome do modelo. Na tela, o modelo aparece uma vez e o "Esforço" escolhe o nível.
+  const families = values.engine === "gemini" && !freeModel ? modelFamilies(models) : undefined;
+  const family = families?.find((candidate) => candidate.levels.some((level) => level.model === values.model) || candidate.model === values.model);
+  const level = values.model ? splitModelLevel(values.model).level : undefined;
+  const chooseFamily = (key: string) => {
+    const chosen = families?.find((candidate) => candidate.key === key);
+    onChange({ ...values, model: chosen ? modelAtLevel(chosen, level ?? (values.effort || undefined)) : "", effort: "" });
+  };
+  // Onde o esforço não vale (Antigravity com o nível no nome; Haiku) o campo não aparece.
+  const looseEffort = (values.engine !== "gemini" && values.engine !== "claude") || modelUsesEffort(values.engine, values.model || undefined);
 
   return (
     <>
@@ -212,6 +259,8 @@ export function EngineFields({
           {(props) =>
             oneShot ? (
               <OneShotModelField engine={values.engine as "openclaw" | "hermes"} value={values.model} onChange={(model) => onChange({ ...values, model })} testId={`${testIdPrefix}-model`} inputProps={props} />
+            ) : freeModel && models.length > 0 ? (
+              <NamedModelField key={values.engine} models={models} value={values.model} onChange={(model) => onChange({ ...values, model })} testId={`${testIdPrefix}-model`} inputProps={props} />
             ) : freeModel ? (
               <>
                 <input
@@ -220,20 +269,20 @@ export function EngineFields({
                   value={values.model}
                   placeholder={oneShot ? "Padrão de Motores" : "Padrão da CLI"}
                   maxLength={100}
-                  list={models.length > 0 ? listId : undefined}
                   onChange={(e) => onChange({ ...values, model: e.currentTarget.value.trim() })}
                   data-testid={`${testIdPrefix}-model`}
                 />
-                {models.length > 0 && (
-                  <datalist id={listId}>
-                    {models.map((model) => (
-                      <option key={model.id} value={model.id}>
-                        {model.label ?? model.id}
-                      </option>
-                    ))}
-                  </datalist>
-                )}
               </>
+            ) : families ? (
+              <select {...props} className="ui-input" value={family?.key ?? values.model} onChange={(e) => chooseFamily(e.currentTarget.value)} data-testid={`${testIdPrefix}-model`}>
+                <option value="">Padrão da CLI</option>
+                {values.model && !family && <option value={values.model}>{values.model}</option>}
+                {families.map((candidate) => (
+                  <option key={candidate.key} value={candidate.key}>
+                    {candidate.label}
+                  </option>
+                ))}
+              </select>
             ) : (
               <select {...props} className="ui-input" value={values.model} onChange={(e) => onChange({ ...values, model: e.currentTarget.value })} data-testid={`${testIdPrefix}-model`}>
                 <option value="">Padrão da CLI</option>
@@ -248,7 +297,20 @@ export function EngineFields({
           }
         </Field>
       )}
-      {isCli && showEffort && !platformModel && (
+      {showEffort && family && family.levels.length > 0 && (
+        <Field label="Esforço" hint="Os níveis deste modelo.">
+          {(props) => (
+            <select {...props} className="ui-input" value={values.model} onChange={(e) => onChange({ ...values, model: e.currentTarget.value, effort: "" })} data-testid={`${testIdPrefix}-effort`}>
+              {family.levels.map((item) => (
+                <option key={item.model} value={item.model}>
+                  {effortOptionLabel(item.effort)}
+                </option>
+              ))}
+            </select>
+          )}
+        </Field>
+      )}
+      {isCli && showEffort && !platformModel && looseEffort && !(family && family.levels.length > 0) && (
         <Field label="Esforço" hint="Vazio = o padrão.">
           {(props) => (
             <select {...props} className="ui-input" value={values.effort} onChange={(e) => onChange({ ...values, effort: e.currentTarget.value as AgentEffort | "" })} data-testid={`${testIdPrefix}-effort`}>

@@ -172,6 +172,8 @@ export class ClaudeCliAdapter implements CliAdapter, InteractiveCliAdapter {
   private readonly defaultEffort: string | undefined;
   private readonly autocompact: string | undefined;
   private readonly interactiveRestricted: boolean;
+  /** Esta CLI não conhece as opções do "ao vivo": não manda mais. */
+  private liveRefused = false;
 
   constructor(options: ClaudeAdapterOptions = {}) {
     this.command_ = options.command ?? "claude";
@@ -274,6 +276,8 @@ export class ClaudeCliAdapter implements CliAdapter, InteractiveCliAdapter {
     if (effort) args.push("--effort", effort);
     if (this.autocompact) args.push("--autocompact", this.autocompact);
     if (spec.tools.includes(CLAUDE_SUBAGENT_TOOL)) args.push("--forward-subagent-text");
+    // Os pedaços conforme saem; sem pedir o resumo, o raciocínio vem vazio.
+    if (spec.live && !this.liveRefused) args.push("--include-partial-messages", "--thinking-display", "summarized");
     return { command: this.command_, args };
   }
 
@@ -317,6 +321,12 @@ export class ClaudeCliAdapter implements CliAdapter, InteractiveCliAdapter {
 
   newSessionId(): string {
     return randomUUID();
+  }
+
+  dropRefusedOptions(stderr: string): boolean {
+    if (this.liveRefused || !/unknown option '--(thinking-display|include-partial-messages)/i.test(stderr)) return false;
+    this.liveRefused = true;
+    return true;
   }
 
   isMissingSession(stderr: string): boolean {
@@ -435,6 +445,7 @@ const rawLine = (text: string, stream: "stdout" | "stderr" = "stdout"): Terminal
  * - result -> turn_end (o ProcessTerminal põe a tag), com os tokens do turno (`usage`), se vierem;
  * - rate_limit_event -> usage (uso da assinatura; formato desconhecido é ignorado);
  * - system/thinking_tokens -> nada (contagem de tokens, ruído);
+ * - stream_event (só com `--include-partial-messages`) -> live: o pedaço de raciocínio, texto ou ferramenta;
  * - qualquer outra coisa (ou JSON quebrado) -> raw. Nunca lança.
  */
 /**
@@ -566,6 +577,7 @@ export class ClaudeStreamParser implements CliEventParser {
         return usage ? [{ type: "usage", ...usage }] : [];
       }
       case "stream_event":
+        return thread ? [] : this.piece(data);
       case "control_response":
       case "keep_alive":
         return [];
@@ -577,6 +589,8 @@ export class ClaudeStreamParser implements CliEventParser {
   private system(data: Json, line: string): TerminalEvent[] {
     // Contagem de tokens do raciocínio (vários por turno): telemetria, não passo de trabalho.
     if (QUIET_SYSTEM_SUBTYPES.has(String(data.subtype))) return [];
+    // "Chamando o modelo": vem a cada chamada quando se pede o ao vivo.
+    if (data.subtype === "status" && data.status === "requesting") return [];
     if (data.subtype !== "init") return [rawLine(line)];
     const sessionId = str(data.session_id);
     const tools = Array.isArray(data.tools) ? data.tools.filter((t): t is string => typeof t === "string") : undefined;
@@ -604,6 +618,23 @@ export class ClaudeStreamParser implements CliEventParser {
       ),
     );
     return events;
+  }
+
+  /** Um pedaço do que está saindo agora (só a conversa principal). */
+  private piece(data: Json): TerminalEvent[] {
+    const event = isObject(data.event) ? data.event : undefined;
+    if (event?.type === "content_block_start") {
+      const block = isObject(event.content_block) ? event.content_block : undefined;
+      if (block?.type === "thinking" || block?.type === "text") return [{ type: "live", kind: block.type, text: str(block.text) ?? "", start: true }];
+      if (block?.type === "tool_use") return [{ type: "live", kind: "tool", text: "", name: str(block.name) ?? "?", start: true }];
+      return [];
+    }
+    if (event?.type !== "content_block_delta") return [];
+    const delta = isObject(event.delta) ? event.delta : undefined;
+    const kind = delta?.type === "thinking_delta" ? "thinking" : delta?.type === "text_delta" ? "text" : delta?.type === "input_json_delta" ? "tool" : undefined;
+    if (!delta || !kind) return [];
+    const text = str(kind === "thinking" ? delta.thinking : kind === "text" ? delta.text : delta.partial_json);
+    return text ? [{ type: "live", kind, text }] : [];
   }
 
   private assistant(data: Json, thread: string | undefined): TerminalEvent[] {

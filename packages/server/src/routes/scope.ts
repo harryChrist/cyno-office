@@ -1,3 +1,4 @@
+import type { MediaService } from "../workspace/media/media-service";
 import { PLAN_APPROVAL_SETTINGS_PATH, updatePlanApprovalBodySchema, type PlanApprovalSettings } from "@cyno/shared";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { Services } from "../workspace/office";
@@ -45,7 +46,7 @@ export const WORKSPACE_PREFIX = "/api/w/:ws";
  * Todas as rotas de um workspace ficam em /api/w/:ws/... Um hook resolve o workspace antes de
  * qualquer validação: workspace inexistente -> 404 { error: 'Workspace "x" não encontrado' }.
  */
-export function registerWorkspaceScopedRoutes(app: FastifyInstance, manager: WorkspaceManager, now: () => Date = () => new Date()): void {
+export function registerWorkspaceScopedRoutes(app: FastifyInstance, manager: WorkspaceManager, now: () => Date = () => new Date(), cynoLibrary?: MediaService): void {
   registerPlatformRoutineRoutes(app, manager);
   // Medidor de espaço em disco: cache em memória, só mede quando a tela pede.
   const diskMeter = new DiskMeter();
@@ -89,7 +90,7 @@ export function registerWorkspaceScopedRoutes(app: FastifyInstance, manager: Wor
       registerWorkspaceReportRoutes(scope, runtimeOf);
       registerWorkspaceRetroRoutes(scope, runtimeOf);
       registerWorkspaceTimelineRoutes(scope, runtimeOf);
-      registerMediaRoutes(scope, runtimeOf, manager);
+      registerMediaRoutes(scope, runtimeOf, manager, cynoLibrary);
       registerBoardRoutes(scope, runtimeOf, () => app.boardShares);
       registerBoardShareRoutes(scope, runtimeOf, () => app.boardShares);
       registerStorageRoutes(scope, runtimeOf, manager, diskMeter);

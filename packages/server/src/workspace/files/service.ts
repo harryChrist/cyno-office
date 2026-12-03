@@ -4,7 +4,7 @@ import { chmod, link, lstat, mkdir, open, readdir, realpath, rename, rm, stat, u
 import path from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import {
+import { FILE_ROOT_DELIVERIES,
   compareFileEntries,
   FILE_IMAGE_MIME,
   FILE_LIMITS,
@@ -35,6 +35,7 @@ import {
   type FileWriteResponse,
   type WorkFolder,
 } from "@cyno/shared";
+import type { Delivery } from "./deliveries";
 import { HttpError } from "../../platform/http/errors";
 import { isInside } from "../../platform/workspaces/folders";
 
@@ -71,6 +72,8 @@ const ERR = {
 const SNIFF_BYTES = 8 * 1024;
 
 export type FilesServiceOptions = {
+  /** A biblioteca vista como pastas (a raiz "Entregas"); ausente = sem essa raiz. */
+  deliveries?: () => Delivery[];
   /** Pasta de dados do workspace (raiz "Dados do workspace"). */
   dataDir: string;
   /** Pastas de trabalho do workspace (lidas a cada pedido: podem mudar). */
@@ -134,6 +137,11 @@ export class FilesService {
   async roots(): Promise<FileRootsResponse> {
     const roots: FileRoot[] = [];
     for (const root of this.rootList()) {
+      // As entregas não são uma pasta do disco: não há o que conferir.
+      if (root.kind === "deliveries") {
+        roots.push(root);
+        continue;
+      }
       try {
         const info = await stat(root.path);
         roots.push(info.isDirectory() ? root : { ...root, error: "Isso não é uma pasta." });
@@ -148,7 +156,42 @@ export class FilesService {
   private rootList(): FileRoot[] {
     const list: FileRoot[] = [{ id: FILE_ROOT_DATA, kind: "data", name: "Dados do workspace", path: this.options.dataDir, writable: false }];
     for (const folder of this.options.folders()) list.push({ id: folder.id, kind: "folder", name: folder.name, path: folder.path, writable: folder.mode === "write" });
+    if (this.options.deliveries) list.unshift({ id: FILE_ROOT_DELIVERIES, kind: "deliveries", name: "Entregas", path: "", writable: false });
     return list;
+  }
+
+  // ------------------------------------------------------------ entregas (a biblioteca vista como pastas)
+
+  private delivery(rel: string): Delivery | undefined {
+    return this.options.deliveries?.().find((item) => item.path === rel);
+  }
+
+  /** O que há direto em `rel`: as subpastas e os arquivos. */
+  private deliveryEntries(rel: string): FileEntry[] {
+    const prefix = rel === "" ? "" : `${rel}/`;
+    const entries = new Map<string, FileEntry>();
+    for (const item of this.options.deliveries?.() ?? []) {
+      if (!item.path.startsWith(prefix)) continue;
+      const [name = "", ...deeper] = item.path.slice(prefix.length).split("/");
+      if (deeper.length > 0) entries.set(`d:${name}`, { name, kind: "dir" });
+      else entries.set(`f:${name}`, { name, kind: "file", size: item.size, mtime: item.mtime });
+    }
+    if (rel !== "" && entries.size === 0) throw new HttpError(404, ERR.missing);
+    return [...entries.values()].sort(compareFileEntries);
+  }
+
+  /** O arquivo por trás de um caminho, seja de uma raiz do disco ou das entregas. */
+  private async target(rootId: string, rel: string): Promise<Pick<Resolved, "real" | "rel" | "info" | "locked">> {
+    if (rootId !== FILE_ROOT_DELIVERIES) return this.resolve(rootId, rel);
+    const found = this.delivery(rel);
+    if (!found) {
+      this.deliveryEntries(rel);
+      throw new HttpError(400, ERR.notFile);
+    }
+    const info = await stat(found.file).catch((error: unknown) => {
+      throw fsError(error);
+    });
+    return { real: found.file, rel, info, locked: false };
   }
 
   // ------------------------------------------------------------ resolução e trancas
@@ -218,6 +261,12 @@ export class FilesService {
   // ------------------------------------------------------------ lista
 
   async list(rootId: string, rel: string, options: { offset: number; limit: number; filter?: string | undefined }): Promise<FileListResponse> {
+    if (rootId === FILE_ROOT_DELIVERIES) {
+      const filter = options.filter?.toLowerCase();
+      const found = this.deliveryEntries(rel).filter((entry) => !filter || entry.name.toLowerCase().includes(filter));
+      const entries = found.slice(options.offset, options.offset + options.limit);
+      return { root: rootId, path: rel, entries, total: found.length, offset: options.offset, more: options.offset + entries.length < found.length };
+    }
     const dir = await this.resolve(rootId, rel);
     if (dir.locked) throw new HttpError(403, ERR.locked);
     if (!dir.info.isDirectory()) throw new HttpError(400, ERR.notDir);
@@ -280,7 +329,7 @@ export class FilesService {
 
   async read(rootId: string, rel: string, known?: string, edit = false): Promise<FileReadResponse> {
     if (edit) return this.readForEdit(rootId, rel);
-    const file = await this.resolve(rootId, rel);
+    const file = await this.target(rootId, rel);
     if (file.info.isDirectory()) throw new HttpError(400, ERR.notFile);
     const { info } = file;
     const version = fileVersion(info.size, info.mtimeMs);
@@ -364,7 +413,7 @@ export class FilesService {
 
   /** Abre o arquivo para enviar em fluxo. `inline` = mostrar na tela (imagem pequena); senão vira anexo. */
   async raw(rootId: string, rel: string, download: boolean): Promise<{ stream: ReadStream; size: number; name: string; inlineMime?: string }> {
-    const file = await this.resolve(rootId, rel);
+    const file = await this.target(rootId, rel);
     if (file.info.isDirectory()) throw new HttpError(400, ERR.notFile);
     if (file.locked) throw new HttpError(403, ERR.locked);
     const name = path.basename(file.rel);
@@ -377,6 +426,12 @@ export class FilesService {
 
   /** Procura NOMES em largura. Não entra em pastas pesadas, trancadas nem links; para no teto de itens ou de resultados. */
   async search(rootId: string, query: string): Promise<FileSearchResponse> {
+    if (rootId === FILE_ROOT_DELIVERIES) {
+      const wanted = query.toLowerCase();
+      const found = (this.options.deliveries?.() ?? []).filter((item) => item.path.split("/").at(-1)!.toLowerCase().includes(wanted));
+      const matches: FileSearchMatch[] = found.slice(0, this.searchResults).map((item) => ({ path: item.path, name: item.path.split("/").at(-1)!, kind: "file" }));
+      return { root: rootId, query, matches, truncated: found.length > matches.length };
+    }
     const root = this.findRoot(rootId);
     const realRoot = await this.realRootOf(root);
     const needle = query.toLowerCase();
@@ -422,6 +477,7 @@ export class FilesService {
 
   /** Só pasta de trabalho com escrita muda por aqui. */
   private assertWritable(root: FileRoot): void {
+    if (root.kind === "deliveries") throw new HttpError(403, "As entregas não são alteradas por aqui. Apague pela Biblioteca ou pelo chat.");
     if (root.kind === "data") throw new HttpError(403, ERR.dataRoot);
     if (!root.writable) throw new HttpError(403, ERR.readOnly);
   }
@@ -604,6 +660,11 @@ export class FilesService {
 
   /** Quantos arquivos e pastas há dentro de uma pasta. Leitura: vale também em raiz só leitura. */
   async count(rootId: string, rel: string): Promise<FileCountResponse> {
+    if (rootId === FILE_ROOT_DELIVERIES) {
+      const inside = (this.options.deliveries?.() ?? []).filter((item) => rel === "" || item.path.startsWith(`${rel}/`));
+      const dirs = new Set(inside.flatMap((item) => item.path.slice(rel === "" ? 0 : rel.length + 1).split("/").slice(0, -1).map((_, index, all) => all.slice(0, index + 1).join("/"))));
+      return { root: rootId, path: rel, files: inside.length, dirs: dirs.size, truncated: false };
+    }
     const dir = await this.resolve(rootId, rel);
     if (dir.locked) throw new HttpError(403, ERR.locked);
     if (!dir.info.isDirectory()) throw new HttpError(400, ERR.notDir);

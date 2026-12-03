@@ -1,10 +1,12 @@
 import os from "node:os";
 import path from "node:path";
 import websocket from "@fastify/websocket";
-import { ENGINE_LABELS, ENGINE_RETRY_PATH, WS_HEARTBEAT_MS, agentEngine, engineRetryBodySchema, INITIAL_MODEL_DEFAULTS, isActiveTaskStatus, isOneShotEngineId, openFreebuffSessions, PUSH_OWNER_PRESENT_MS, type EngineInfo, type EngineInstallJob, type EnginesResponse, type InstallableEngineId, type ModelDefaults, type OneShotEngineId, type RunMode, type ServerEvent, type SupportedEngineId } from "@cyno/shared";
+import { BROWSER_COMPONENT_ID, ENGINE_LABELS, ENGINE_RETRY_PATH, WS_HEARTBEAT_MS, agentEngine, engineRetryBodySchema, INITIAL_MODEL_DEFAULTS, isActiveTaskStatus, isOneShotEngineId, openFreebuffSessions, PUSH_OWNER_PRESENT_MS, type EngineInfo, type EngineInstallJob, type EnginesResponse, type InstallableEngineId, type ModelDefaults, type OneShotEngineId, type RunMode, type ServerEvent, type SupportedEngineId } from "@cyno/shared";
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from "fastify";
 import { z } from "zod";
 import type { Revealer } from "./platform/system/reveal";
+import { componentsFor } from "./platform/components/catalog";
+import { ComponentsService, type ComponentsOptions } from "./platform/components/service";
 import { AgendaService } from "./platform/agenda/agenda-service";
 import { AttentionService } from "./platform/attention/service";
 import { registerAttentionRoutes } from "./routes/attention";
@@ -57,6 +59,8 @@ import { registerSettingsRoutes } from "./routes/settings";
 import { PlatformSettings } from "./platform/settings/platform-settings";
 import { registerSystemActivityRoutes } from "./routes/activity";
 import { registerEngineStorageRoutes } from "./routes/engine-storage";
+import { registerComponentRoutes } from "./routes/components";
+import { useManagedChromium } from "./workspace/browser/playwright";
 import { setActivityLog, type ActivityLog } from "./workspace/activity/log";
 import { registerSpendSettingsRoutes } from "./routes/usage-history";
 import { EngineStorage } from "./platform/engine-storage/engine-storage";
@@ -247,8 +251,12 @@ export type AppDeps = {
   activity?: ActivityLog;
   /** Ociosidade do Cyno em ms antes de dormir (testes e `CYNO_IDLE_MS`); ausente = 10 min. */
   cynoIdleMs?: number;
-  /** "Mostrar na pasta" dos anexos do Cyno (testes passam um falso); ausente = o gerenciador de arquivos do computador. */
+  /** Mostra a cópia salva de um arquivo do Cyno (testes passam um falso); ausente = o gerenciador de arquivos do computador. */
   reveal?: Revealer;
+  /** Onde o Cyno salva cópias (testes); ausente = a pasta Downloads do usuário. */
+  downloadsDir?: string;
+  /** Programas que o Cyno usa (o navegador dele, git, ffmpeg, uv): a pasta e, nos testes, o catálogo e o computador falsos. */
+  components?: Partial<Pick<ComponentsOptions, "root" | "defs" | "fetch" | "freeBytes" | "probe" | "env">>;
   /** As ações perigosas do Cyno pedem OK num cartão? Ausente = sim (os testes); o servidor em produção passa `CYNO_REQUIRE_APPROVAL`. */
   cynoRequireApproval?: boolean;
   /** Senha de acesso (DATA_DIR/auth.json): pausa após erro e relógio; os testes ajustam. */
@@ -569,6 +577,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     simulated,
     ...(deps.cynoIdleMs ? { idleMs: deps.cynoIdleMs } : {}),
     ...(deps.reveal ? { reveal: deps.reveal } : {}),
+    ...(deps.downloadsDir ? { downloadsDir: deps.downloadsDir } : {}),
     ...(deps.cynoRequireApproval !== undefined ? { requireApproval: deps.cynoRequireApproval } : {}),
     log: app.log,
     now,
@@ -754,7 +763,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   // Links públicos dos Quadros: a rota pública fica fora de /api/w/:ws e só ela é aberta no portão da senha.
   app.decorate("boardShares", await BoardShareStore.open(path.join(deps.dataDir, "board-shares.json"), now));
   registerPublicBoardRoute(app, manager, () => app.boardShares, { now: () => now().getTime() });
-  registerWorkspaceScopedRoutes(app, manager, now);
+  registerWorkspaceScopedRoutes(app, manager, now, cyno.library);
   registerLibraryRoutes(app, library);
   registerLibraryAppsRoutes(app, installer, appRunner);
   registerWsRoute(app, manager, { heartbeatMs: deps.wsHeartbeatMs ?? WS_HEARTBEAT_MS });
@@ -775,6 +784,21 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   );
   registerUsageGuardRoutes(app, usageGuard);
   const record = (action: string, summary: string, data?: Record<string, unknown>) => activity({ category: "sistema", action, actor: "usuario", summary, ...(data ? { data } : {}) });
+  // Programas que o Cyno usa: o que o app baixa a pedido do dono (no Windows) e o que ele só confere e mostra o comando.
+  const components = new ComponentsService({
+    root: path.join(deps.dataDir, "platform", "components"),
+    defs: componentsFor(),
+    ...deps.components,
+    record,
+    log: app.log,
+  });
+  // Onde o app baixa o navegador, só vale a cópia dele.
+  if (components.downloads(BROWSER_COMPONENT_ID)) useManagedChromium(() => components.executableOf(BROWSER_COMPONENT_ID));
+  app.addHook("onClose", async () => {
+    await components.close();
+    useManagedChromium(undefined);
+  });
+  registerComponentRoutes(app, components);
   // OpenClaw, Hermes, Claude Code e Antigravity: instalador compartilhado (uma instalação por vez em todo o servidor).
   // eslint-disable-next-line prefer-const -- atribuído logo abaixo (a instalação pede o serviço de volta ao terminar)
   let oneShotEngines: OneShotEngines;

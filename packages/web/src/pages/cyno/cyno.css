@@ -113,11 +113,6 @@
   outline-offset: -2px;
 }
 
-.cyno-tool .cyno-btn__label,
-.cyno-tool .cyno-convs__count {
-  display: none;
-}
-
 .cyno-tool__badge,
 .cyno-tool .cyno-convs__dot {
   position: absolute;
@@ -791,7 +786,7 @@
 }
 
 @media (max-width: 520px) {
-  /* Uma linha só: o nome sai da vista (a barra do app já diz "Cyno") e o Painel vira só o ícone. */
+  /* Uma linha só: o nome sai da vista (a barra do app já diz "Cyno") e a Visão geral vira só o ícone. */
   .cyno-head__title {
     position: absolute;
     width: 1px;

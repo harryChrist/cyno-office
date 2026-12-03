@@ -4,6 +4,7 @@
  *   - packages/desktop/src-tauri/resources/server/entry.mjs        (bundle ESM via esbuild)
  *   - packages/desktop/src-tauri/resources/server/package.json     ({"type":"module"})
  *   - packages/desktop/src-tauri/resources/server/node_modules/@lydell/node-pty (+ binário da plataforma)
+ *   - packages/desktop/src-tauri/resources/server/node_modules/playwright-core (controla o navegador do Cyno)
  *   - packages/desktop/src-tauri/resources/web/                    (cópia de packages/web/dist)
  *
  * Uso:
@@ -203,6 +204,16 @@ function prepareNodePty(targetPlatform) {
   }
 }
 
+/** O `playwright-core` fica fora do bundle (carrega arquivos próprios) e vai inteiro; o Chromium o app baixa depois. */
+function copyPlaywright() {
+  const source = path.join(ROOT_NODE_MODULES, "playwright-core");
+  if (!existsSync(source)) {
+    throw new Error(`Pacote playwright-core não encontrado em ${source}. Execute "npm ci" na raiz do repositório antes.`);
+  }
+  cpSync(source, path.join(SERVER_OUT_DIR, "node_modules", "playwright-core"), { recursive: true, dereference: true });
+  return JSON.parse(readFileSync(path.join(source, "package.json"), "utf8")).version;
+}
+
 async function bundleServer(esbuild) {
   mkdirSync(SERVER_OUT_DIR, { recursive: true });
   const outfile = path.join(SERVER_OUT_DIR, "entry.mjs");
@@ -234,6 +245,8 @@ async function main() {
   copyWebDist();
   copyGuides();
   const ptyInfo = prepareNodePty(targetPlatform);
+  // Depois do node-pty, que recria a pasta node_modules.
+  const playwrightVersion = copyPlaywright();
 
   console.log(
     [
@@ -241,6 +254,7 @@ async function main() {
       `  server: ${path.relative(REPO_ROOT, entryFile)}`,
       `  web:    ${path.relative(REPO_ROOT, WEB_OUT_DIR)}`,
       `  pty:    @lydell/node-pty@${ptyInfo.version} + ${ptyInfo.nativePackage} (${ptyInfo.source})`,
+      `  navegador: playwright-core@${playwrightVersion} (o Chromium é baixado pelo app)`,
     ].join("\n"),
   );
 }

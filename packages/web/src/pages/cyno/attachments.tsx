@@ -89,7 +89,7 @@ export function AttachButton({ attachments }: { attachments: Attachments }) {
         }}
         data-testid="cyno-file-input"
       />
-      <button type="button" className="cyno-attach" onClick={() => input.current?.click()} aria-label="Anexar arquivos" title="Anexar arquivos ou imagens (também dá para colar ou arrastar)" data-testid="cyno-attach">
+      <button type="button" className="cyno-attach" onClick={() => input.current?.click()} aria-label="Anexar arquivos" data-tip="Anexar arquivos (também dá para colar ou arrastar)" data-testid="cyno-attach">
         <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true">
           <path d="M20 11.5l-8.2 8.2a5 5 0 01-7.1-7.1l8.9-8.9a3.4 3.4 0 014.8 4.8l-8.9 8.9a1.7 1.7 0 01-2.4-2.4l8.2-8.2" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
         </svg>

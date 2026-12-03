@@ -3,6 +3,8 @@ import {
   agentFieldsFromChoice,
   cleanModelDefaults,
   modelUsesEffort,
+  modelFamilies,
+  modelAtLevel,
   withoutUnusedEffort,
   describeModelChoice,
   engineBlock,
@@ -41,6 +43,25 @@ describe("modelos padrão", () => {
     expect(subagentChoiceFor(INITIAL_MODEL_DEFAULTS.subagentes, "gemini")?.model).toMatch(/flash/);
     expect(subagentChoiceFor(INITIAL_MODEL_DEFAULTS.subagentes, "mock")).toBeUndefined();
     expect(subagentChoiceFor(undefined, "claude")).toBeUndefined();
+  });
+
+  it("os níveis do Antigravity viram um modelo só, com o esforço à parte", () => {
+    const families = modelFamilies([
+      { id: "gemini-4-neon-high", label: "Gemini 4 Neon (High)" },
+      { id: "gemini-4-neon-xhigh", label: "Gemini 4 Neon (XHigh)" },
+      { id: "gemini-4-neon-low", label: "Gemini 4 Neon (Low)" },
+      { id: "gemini-pro-orchestrator", label: "Orchestrator (Carbon)" },
+      { id: "claude-opus-5-5-medium", label: "Claude Opus 5.5 (Medium)" },
+    ]);
+    expect(families.map((family) => [family.label, family.levels.map((level) => level.effort)])).toEqual([
+      ["Gemini 4 Neon", ["low", "high", "xhigh"]],
+      ["Orchestrator (Carbon)", []],
+      ["Claude Opus 5.5", ["medium"]],
+    ]);
+    expect(modelAtLevel(families[0]!, "xhigh")).toBe("gemini-4-neon-xhigh");
+    expect(modelAtLevel(families[0]!, "medium")).toBe("gemini-4-neon-high");
+    expect(modelAtLevel(families[1]!, "low")).toBe("gemini-pro-orchestrator");
+    expect(describeModelChoice({ engine: "gemini", model: "gemini-4-neon-xhigh" })).toBe("Antigravity · gemini-4-neon · muito alto");
   });
 
   it("describeModelChoice", () => {
@@ -103,6 +124,7 @@ describe("esforço onde o motor e o modelo aceitam", () => {
     expect(modelUsesEffort("gemini", "gemini-3.8-flash-medium")).toBe(false);
     expect(modelUsesEffort("gemini", undefined)).toBe(false);
     expect(modelUsesEffort("gemini", "outro-modelo")).toBe(true);
+    expect(modelUsesEffort("gemini", "claude-opus-5-5-high")).toBe(false);
     expect(modelUsesEffort("claude", "sonnet")).toBe(true);
     expect(modelUsesEffort("claude", "haiku")).toBe(false);
     expect(modelUsesEffort("freebuff", undefined)).toBe(false);

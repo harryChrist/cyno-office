@@ -1,10 +1,10 @@
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import path from "node:path";
-import { bringMediaBodySchema, createMediaFolderBodySchema, deleteMediaFolderQuerySchema, listMediaQuerySchema, MEDIA_USER_CREATOR, mediaParamsSchema, moveMediaBodySchema, renameMediaFolderBodySchema, updateMediaBodySchema, uploadMediaQuerySchema, type MediaFoldersResponse, type MediaItem } from "@cyno/shared";
+import { CYNO_LIBRARY_ID, bringMediaBodySchema, createMediaFolderBodySchema, deleteMediaFolderQuerySchema, listMediaQuerySchema, MEDIA_USER_CREATOR, mediaParamsSchema, moveMediaBodySchema, renameMediaFolderBodySchema, updateMediaBodySchema, uploadMediaQuerySchema, type MediaFoldersResponse, type MediaItem } from "@cyno/shared";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { HttpError } from "../platform/http/errors";
-import { cleanMime } from "../workspace/media/media-service";
+import { cleanMime, type MediaService } from "../workspace/media/media-service";
 import type { WorkspaceManager } from "../platform/workspaces/manager";
 import type { WorkspaceRuntime } from "../workspace/runtime";
 
@@ -49,6 +49,36 @@ function disposition(kind: "inline" | "attachment", fileName: string): string {
   return `${kind}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(fileName)}`;
 }
 
+/** Envia o arquivo de um item de uma biblioteca (a de um workspace ou a do Cyno), com Range, nosniff e caixa isolada. */
+export async function sendMediaFile(media: MediaService, id: string, request: FastifyRequest, reply: FastifyReply) {
+  const item = media.get(id);
+  const file = media.fileOf(item);
+  const info = await stat(file).catch(() => undefined);
+  if (!info?.isFile()) throw new HttpError(404, `O arquivo de "${item.id}" não está mais no disco`);
+  // O que o app não sabe exibir vai sempre como download, mesmo sem ?download=1.
+  const download = (request.query as { download?: string } | undefined)?.download === "1" || !isInlineMime(item.mime);
+  const etag = `"${item.id}-${info.size}-${Math.round(info.mtimeMs)}"`;
+  reply
+    .header("X-Content-Type-Options", "nosniff")
+    .header("Content-Security-Policy", "sandbox")
+    .header("Cross-Origin-Resource-Policy", "same-site")
+    .header("Content-Type", AS_TEXT.has(item.mime) ? "text/plain; charset=utf-8" : item.mime)
+    .header("Content-Disposition", disposition(download ? "attachment" : "inline", item.fileName))
+    .header("Accept-Ranges", "bytes")
+    .header("Cache-Control", "private, no-cache")
+    .header("ETag", etag);
+  const rangeHeader = request.headers.range;
+  if (rangeHeader) {
+    const range = parseRange(rangeHeader, info.size);
+    if (!range) return reply.code(416).header("Content-Range", `bytes */${info.size}`).send();
+    reply.code(206).header("Content-Range", `bytes ${range.start}-${range.end}/${info.size}`).header("Content-Length", range.end - range.start + 1);
+    return reply.send(createReadStream(file, { start: range.start, end: range.end }));
+  }
+  if (request.headers["if-none-match"] === etag) return reply.code(304).send();
+  reply.header("Content-Length", info.size);
+  return reply.send(createReadStream(file));
+}
+
 /**
  * Biblioteca de mídia, dentro de /api/w/:ws:
  * - GET    /media?kind=&agentId=&taskId=&status=&q=&limit= -> MediaItem[] (mais novos primeiro)
@@ -64,7 +94,7 @@ function disposition(kind: "inline" | "attachment", fileName: string): string {
  * - PATCH  /media/:id                                      -> MediaItem (title, status, publishedUrl, where, note, tags)
  * - DELETE /media/:id                                      -> 204 (só você: apaga o arquivo e a entrada)
  */
-export function registerMediaRoutes(scope: FastifyInstance, runtimeOf: RuntimeOf, manager?: Pick<WorkspaceManager, "get" | "list">): void {
+export function registerMediaRoutes(scope: FastifyInstance, runtimeOf: RuntimeOf, manager?: Pick<WorkspaceManager, "get" | "list">, cynoLibrary?: MediaService): void {
   scope.get("/media", async (request): Promise<MediaItem[]> => runtimeOf(request).media.list(listMediaQuerySchema.parse(request.query ?? {})));
 
   const foldersOf = (request: FastifyRequest): string[] => runtimeOf(request).media.folders();
@@ -98,45 +128,18 @@ export function registerMediaRoutes(scope: FastifyInstance, runtimeOf: RuntimeOf
 
   scope.get("/media/:id", async (request): Promise<MediaItem> => runtimeOf(request).media.get(mediaParamsSchema.parse(request.params).id));
 
-  scope.get("/media/:id/file", async (request, reply) => {
-    const media = runtimeOf(request).media;
-    const item = media.get(mediaParamsSchema.parse(request.params).id);
-    const file = media.fileOf(item);
-    const info = await stat(file).catch(() => undefined);
-    if (!info?.isFile()) throw new HttpError(404, `O arquivo de "${item.id}" não está mais no disco`);
-    // O que o app não sabe exibir vai sempre como download, mesmo sem ?download=1.
-    const download = (request.query as { download?: string } | undefined)?.download === "1" || !isInlineMime(item.mime);
-    const etag = `"${item.id}-${info.size}-${Math.round(info.mtimeMs)}"`;
-    reply
-      .header("X-Content-Type-Options", "nosniff")
-      .header("Content-Security-Policy", "sandbox")
-      .header("Cross-Origin-Resource-Policy", "same-site")
-      .header("Content-Type", AS_TEXT.has(item.mime) ? "text/plain; charset=utf-8" : item.mime)
-      .header("Content-Disposition", disposition(download ? "attachment" : "inline", item.fileName))
-      .header("Accept-Ranges", "bytes")
-      .header("Cache-Control", "private, no-cache")
-      .header("ETag", etag);
-    const rangeHeader = request.headers.range;
-    if (rangeHeader) {
-      const range = parseRange(rangeHeader, info.size);
-      if (!range) return reply.code(416).header("Content-Range", `bytes */${info.size}`).send();
-      reply.code(206).header("Content-Range", `bytes ${range.start}-${range.end}/${info.size}`).header("Content-Length", range.end - range.start + 1);
-      return reply.send(createReadStream(file, { start: range.start, end: range.end }));
-    }
-    if (request.headers["if-none-match"] === etag) return reply.code(304).send();
-    reply.header("Content-Length", info.size);
-    return reply.send(createReadStream(file));
-  });
+  scope.get("/media/:id/file", async (request, reply) => sendMediaFile(runtimeOf(request).media, mediaParamsSchema.parse(request.params).id, request, reply));
 
   scope.post("/media/bring", async (request, reply): Promise<MediaItem> => {
     const body = bringMediaBodySchema.parse(request.body ?? {});
     const target = runtimeOf(request);
     if (!manager) throw new HttpError(503, "O gerenciador de workspaces não está pronto");
     if (target.id === body.workspace) throw new HttpError(409, "Esta mídia já é deste workspace");
-    const origin = manager.get(body.workspace);
-    const source = origin.media.get(body.mediaId);
-    const originName = manager.list().find((workspace) => workspace.id === body.workspace)?.name ?? body.workspace;
-    const copy = await target.media.copyFrom(origin.media.fileOf(source), source.mime, {
+    const fromCyno = body.workspace === CYNO_LIBRARY_ID && cynoLibrary !== undefined;
+    const origin = fromCyno ? cynoLibrary : manager.get(body.workspace).media;
+    const source = origin.get(body.mediaId);
+    const originName = fromCyno ? "Cyno" : (manager.list().find((workspace) => workspace.id === body.workspace)?.name ?? body.workspace);
+    const copy = await target.media.copyFrom(origin.fileOf(source), source.mime, {
       title: source.title,
       createdBy: MEDIA_USER_CREATOR,
       origin: "mural",

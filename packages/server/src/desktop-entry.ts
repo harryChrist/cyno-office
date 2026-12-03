@@ -9,12 +9,14 @@ export const DEFAULT_DESKTOP_WEB_PORT = 3067;
 /**
  * Define padrões exclusivos do pacote desktop autônomo antes de carregar a configuração:
  * - desliga verificação/aplicação de atualização via git (quem atualiza é o updater do Tauri);
- * - garante `HOST=127.0.0.1`.
+ * - garante `HOST=127.0.0.1`;
+ * - no Windows, os componentes baixados ficam em `%LOCALAPPDATA%\CynoOffice\componentes`, fora dos dados.
  */
 export function applyDesktopDefaults(env: NodeJS.ProcessEnv = process.env): void {
   if (!env.CYNO_UPDATE_APPLY) env.CYNO_UPDATE_APPLY = "off";
   if (!env.CYNO_UPDATE_CHECK) env.CYNO_UPDATE_CHECK = "off";
   if (!env.HOST) env.HOST = "127.0.0.1";
+  if (!env.CYNO_COMPONENTS_DIR && env.LOCALAPPDATA) env.CYNO_COMPONENTS_DIR = path.join(env.LOCALAPPDATA, "CynoOffice", "componentes");
 }
 
 /** Resolve a pasta estática da web (`CYNO_WEB_DIR` ou `../web` relativo ao `entry.mjs`). */

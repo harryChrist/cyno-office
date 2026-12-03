@@ -261,6 +261,10 @@ export const uploadMediaQuerySchema = z.object({
 export type UploadMediaQuery = z.output<typeof uploadMediaQuerySchema>;
 
 /** POST /media/bring: copia a mídia de outro workspace para este (o arquivo é copiado; nada é compartilhado). */
+/** O "workspace" que, na tela e no "trazer", quer dizer a biblioteca do Cyno (nenhum workspace tem "@" no id). */
+export const CYNO_LIBRARY_ID = "@cyno";
+export const CYNO_LIBRARY_PATH = "/api/cyno/library";
+
 export const bringMediaBodySchema = z.strictObject({ workspace: z.string().min(1).max(MAX_ID_LENGTH), mediaId: mediaIdSchema });
 export type BringMediaBody = z.input<typeof bringMediaBodySchema>;
 

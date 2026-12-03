@@ -1,3 +1,4 @@
+import { createdFiles, writtenPath } from "./created-files";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import type { AddressInfo } from "node:net";
@@ -384,6 +385,50 @@ describe("CynoService: sob demanda", () => {
     expect(refused.json<{ error: string }>().error).toContain("Outra conversa antiga");
   });
 
+  it("arquivos criados no turno: só o que está na pasta de trabalho vira anexo; apagar leva o original que não mudou", async () => {
+    const test = await setup();
+    const folder = path.join(test.dataDir, "platform", "cyno");
+    await mkdir(path.join(folder, "logs"), { recursive: true });
+    await writeFile(path.join(folder, "historia.md"), "# Era uma vez");
+    await writeFile(path.join(folder, "CLAUDE.md"), "instruções");
+    await writeFile(path.join(test.dataDir, "fora.txt"), "fora");
+    expect(writtenPath("write_file", { Path: "x.md" })).toBe("x.md");
+    expect(writtenPath("Read", { file_path: "x.md" })).toBeUndefined();
+    const found = await createdFiles(["historia.md", path.join(folder, "historia.md"), "CLAUDE.md", "../../fora.txt", "sumiu.txt", "logs"], folder);
+    expect(found.map((file) => path.basename(file))).toEqual(["historia.md"]);
+    const meta = await test.app.cyno.attachments.adopt(found[0]!, "text/markdown", "Histórias");
+    // A entrega mora na biblioteca do Cyno (não na pasta de trabalho), e a mesma não entra duas vezes.
+    expect(test.app.cyno.library.list()).toMatchObject([{ fileName: "historia.md", folder: "Histórias", createdBy: "cyno" }]);
+    expect((await test.app.cyno.attachments.adopt(found[0]!, "text/markdown")).id).toBe(meta.id);
+    expect((await test.app.cyno.attachments.find(meta.id))!.file).toContain(path.join("library", "files"));
+    await test.app.cyno.attachments.remove(meta.id);
+    expect(test.app.cyno.library.list()).toEqual([]);
+    expect(await test.app.cyno.attachments.isDeleted(meta.id)).toBe(true);
+    await expect(readFile(found[0]!, "utf8")).rejects.toThrow();
+  });
+
+  it("entregas: o que o Cyno criou aparece na raiz Entregas dos Arquivos, na Mídia do Cyno e pode ser trazido para um workspace", async () => {
+    const test = await setup();
+    const folder = path.join(test.dataDir, "platform", "cyno");
+    await mkdir(folder, { recursive: true });
+    await writeFile(path.join(folder, "plano.md"), "# Plano");
+    await test.app.cyno.attachments.adopt(path.join(folder, "plano.md"), "text/markdown", "Semana");
+    const get = async <T>(url: string) => (await test.app.inject({ method: "GET", url })).json<T>();
+    const { roots } = await get<{ roots: { id: string; writable: boolean }[] }>("/api/w/principal/files/roots");
+    expect(roots[0]).toMatchObject({ id: "entregas", writable: false });
+    const list = async (at: string) => (await get<{ entries: { name: string; kind: string }[] }>(`/api/w/principal/files/list?root=entregas&path=${encodeURIComponent(at)}`)).entries.map((entry) => `${entry.kind}:${entry.name}`);
+    expect(await list("")).toEqual(["dir:Cyno"]);
+    expect(await list("Cyno/Semana")).toEqual(["file:plano.md"]);
+    expect(await get<{ text: string; view: string }>(`/api/w/principal/files/read?root=entregas&path=${encodeURIComponent("Cyno/Semana/plano.md")}`)).toMatchObject({ view: "markdown", text: "# Plano" });
+    expect((await test.app.inject({ method: "POST", url: "/api/w/principal/files/delete", payload: { root: "entregas", path: "Cyno" } })).statusCode).toBeGreaterThanOrEqual(400);
+    const [item] = await get<{ id: string; fileName: string }[]>("/api/cyno/library");
+    expect(item).toMatchObject({ fileName: "plano.md" });
+    expect((await test.app.inject({ method: "GET", url: `/api/cyno/library/${item!.id}/file` })).body).toBe("# Plano");
+    const brought = await test.app.inject({ method: "POST", url: "/api/w/principal/media/bring", payload: { workspace: "@cyno", mediaId: item!.id } });
+    expect(brought.statusCode).toBe(201);
+    expect(brought.json<{ note: string }>().note).toContain("Veio de Cyno");
+  });
+
   it("anexos: o arquivo vai para a pasta da conversa, o Cyno recebe o caminho, o chat mostra e dá para entregar a um workspace", async () => {
     const shown: { path: string; kind: string }[] = [];
     const test = await setup({ reveal: async (target) => void shown.push(target) });
@@ -422,12 +467,13 @@ describe("CynoService: sob demanda", () => {
     const conversation = (await test.app.inject({ method: "GET", url: "/api/cyno/conversations" })).json<CynoConversationsResponse>().conversations.find((item) => item.active)!;
     const files = async () => (await test.app.inject({ method: "GET", url: `/api/cyno/conversations/${conversation.id}/files` })).json<{ files: { id: string; deleted?: boolean }[] }>().files;
     expect((await files()).map((item) => [item.id, item.deleted])).toEqual([[file.id, undefined]]);
-    // "Mostrar na pasta": a cópia na pasta da conversa, e a pasta inteira; de outro aparelho, não.
-    expect((await test.app.inject({ method: "POST", url: `/api/cyno/attachments/${file.id}/reveal`, headers: { host: "127.0.0.1" } })).statusCode).toBe(204);
-    expect((await test.app.inject({ method: "POST", url: `/api/cyno/conversations/${conversation.id}/reveal`, headers: { host: "127.0.0.1" } })).statusCode).toBe(204);
-    expect(shown.map((target) => [target.kind, path.basename(target.path)])).toEqual([["file", `${file.id}-notas_.txt`], ["folder", "anexos"]]);
-    expect((await test.app.inject({ method: "POST", url: `/api/cyno/attachments/${file.id}/reveal`, headers: { host: "192.168.0.10" } })).statusCode).toBe(403);
-    expect((await test.app.inject({ method: "POST", url: `/api/cyno/attachments/${file.id}/reveal`, headers: { host: "127.0.0.1" }, remoteAddress: "192.168.0.20" })).statusCode).toBe(403);
+    // Salvar uma cópia: vai para os Downloads com o nome de verdade, sem sobrescrever; de outro aparelho, não.
+    const copy = () => test.app.inject({ method: "POST", url: `/api/cyno/attachments/${file.id}/copy`, headers: { host: "127.0.0.1" } });
+    expect((await copy()).json()).toEqual({ name: "notas_.txt" });
+    expect((await copy()).json()).toEqual({ name: "notas_ (2).txt" });
+    expect(await readFile(path.join(test.dataDir, "downloads", "notas_.txt"), "utf8")).toBe("conteúdo do anexo");
+    expect(shown.map((target) => [target.kind, path.basename(target.path)])).toEqual([["file", "notas_.txt"], ["file", "notas_ (2).txt"]]);
+    expect((await test.app.inject({ method: "POST", url: `/api/cyno/attachments/${file.id}/copy`, headers: { host: "192.168.0.10" } })).statusCode).toBe(403);
     expect(shown).toHaveLength(2);
     expect((await test.app.inject({ method: "DELETE", url: `/api/cyno/attachments/${file.id}` })).statusCode).toBe(204);
     expect((await files())[0]!.deleted).toBe(true);

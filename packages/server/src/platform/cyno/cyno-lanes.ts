@@ -18,6 +18,10 @@ export type Lane = {
   /** Mensagens mandadas cujo turno ainda não acabou. */
   pending: Set<string>;
   bridge?: ReturnType<typeof terminalLogBridge> | undefined;
+  /** Os arquivos que as ferramentas escreveram no turno em curso. */
+  written?: Set<string> | undefined;
+  /** Os que o motor gerou no cache dele (imagens). */
+  produced?: Set<string> | undefined;
 };
 
 export type LanesDeps = {

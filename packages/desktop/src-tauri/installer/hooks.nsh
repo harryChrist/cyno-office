@@ -12,6 +12,9 @@
 ;    podem ser apagados), pergunta de forma explícita se apaga também essa pasta. O padrão do botão é "Não" (e no modo
 ;    silencioso nada é apagado).
 ;
+; 3) Componentes que o app baixou (o navegador do Cyno, em %LOCALAPPDATA%\CynoOffice\componentes): saem ao desinstalar,
+;    nunca numa atualização. Não são dados do usuário e o app baixa de novo se for reinstalado.
+;
 ; CYNO_DATA_ROOT e CYNO_ASK_DEFAULT só existem para o teste do gancho com uma pasta temporária.
 
 !ifndef CYNO_DATA_ROOT
@@ -34,6 +37,8 @@
     RMDir /r "$INSTDIR\resources\web"
     RMDir /r "$INSTDIR\resources\server"
     RMDir "$INSTDIR\resources"
+    RMDir /r "${CYNO_DATA_ROOT}\componentes"
+    RMDir "${CYNO_DATA_ROOT}"
     RMDir "$INSTDIR"
   ${EndIf}
 

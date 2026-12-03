@@ -33,5 +33,5 @@ export function cynoFileKind(file: Pick<CynoAttachment, "mime" | "name">): CynoF
 
 /** Um arquivo de uma conversa, na lista "Arquivos". */
 export type CynoConversationFile = CynoAttachment & { at: string; deleted?: boolean };
-/** `local`: o pedido veio do computador onde o Cyno roda, então dá para "mostrar na pasta". */
+/** `local`: o pedido veio do computador onde o Cyno roda, então dá para salvar uma cópia nos Downloads dele. */
 export type CynoConversationFilesResponse = { files: CynoConversationFile[]; local?: boolean };

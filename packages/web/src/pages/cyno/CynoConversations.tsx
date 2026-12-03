@@ -7,7 +7,7 @@ import { useCynoStore } from "../../store/cynoStore";
 import { groupConversations, providerLabel } from "./conversationsLogic";
 
 /** O botão "Conversas" do cabeçalho: abre o painel (que fica escondido até pedirem). */
-export function ConversationsButton({ className }: { className: string }) {
+export function ConversationsButton() {
   const conversations = useCynoStore((state) => state.conversations);
   const open = useCynoStore((state) => state.conversationsOpen);
   const setOpen = useCynoStore((state) => state.setConversationsOpen);
@@ -18,12 +18,10 @@ export function ConversationsButton({ className }: { className: string }) {
   const running = others.some((item) => item.working);
   const note = news ? "há novidade em outra conversa" : running ? "outra conversa está trabalhando" : "";
   return (
-    <button type="button" className={className} aria-expanded={open} aria-haspopup="dialog" aria-label={`${count > 1 ? `Conversas (${count})` : "Conversas"}${note ? `: ${note}` : ""}`} onClick={() => setOpen(!open)} title={note ? `Conversas do Cyno: ${note}` : "Conversas do Cyno"} data-testid="cyno-convs">
+    <button type="button" className="cyno-tool" aria-expanded={open} aria-haspopup="dialog" aria-label={`${count > 1 ? `Conversas (${count})` : "Conversas"}${note ? `: ${note}` : ""}`} onClick={() => setOpen(!open)} data-tip={note ? `Conversas: ${note}` : "Conversas"} data-testid="cyno-convs">
       <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
         <path d="M4 5h16v11H9l-5 4V5z" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
       </svg>
-      <span className="cyno-btn__label">Conversas</span>
-      {count > 1 && <span className="cyno-convs__count">{count}</span>}
       {note && <span className={`cyno-convs__dot${news ? " cyno-convs__dot--news" : ""}`} aria-hidden="true" data-testid="cyno-convs-note" />}
     </button>
   );
@@ -144,7 +142,7 @@ function Pane({ item, now, onContinue }: { item: CynoConversationView; now: Date
                 setDraft(item.title);
                 setEditing(true);
               }}
-              aria-label="Renomear conversa" title="Renomear" data-testid="cyno-conv-rename">
+              aria-label="Renomear conversa" data-tip="Renomear" data-testid="cyno-conv-rename">
               <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
                 <path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
@@ -200,7 +198,7 @@ function Pane({ item, now, onContinue }: { item: CynoConversationView; now: Date
               {item.active ? "Conversa aberta" : "Continuar esta conversa"}
             </button>
             {!item.active && !item.working && (
-              <button type="button" className="cyno-convs__icon cyno-convs__icon--danger" onClick={() => setConfirming(true)} aria-label="Tirar da lista" title="Tirar da lista" data-testid="cyno-conv-delete">
+              <button type="button" className="cyno-convs__icon cyno-convs__icon--danger" onClick={() => setConfirming(true)} aria-label="Tirar da lista" data-tip="Tirar da lista" data-testid="cyno-conv-delete">
                 <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
                   <path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
                 </svg>
@@ -257,7 +255,7 @@ function PanelBody({ now }: { now: Date }) {
         <aside className="cyno-convs__side">
           <div className="cyno-convs__top">
             <h2 className="cyno-convs__heading">Conversas</h2>
-            <button type="button" className="cyno-convs__icon" onClick={() => setOpen(false)} aria-label="Fechar" title="Fechar (Esc)" data-testid="cyno-convs-close">
+            <button type="button" className="cyno-convs__icon" onClick={() => setOpen(false)} aria-label="Fechar" data-tip="Fechar (Esc)" data-testid="cyno-convs-close">
               <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
                 <path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
               </svg>

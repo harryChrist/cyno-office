@@ -61,8 +61,15 @@ export type CynoState = {
   updatedAt: string;
 };
 
-/** O que `GET /api/cyno` e o primeiro evento do websocket entregam. */
-export type CynoSnapshot = { state: CynoState; entries: AgentLogEntry[] };
+/** Quantos blocos do "ao vivo" ficam na tela e quanto texto cada um guarda. */
+export const CYNO_LIVE_BLOCKS = 8;
+export const CYNO_LIVE_TEXT_MAX = 2000;
+
+/** Um pedaço do que está saindo no terminal do Cyno agora. É só para a tela: some quando o turno acaba e nunca vai para o log. */
+export type CynoLiveBlock = { id: number; kind: "thinking" | "text" | "tool" | "result"; title?: string; text: string };
+
+/** O que `GET /api/cyno` e o primeiro evento do websocket entregam (`live`: o que está saindo agora na conversa aberta). */
+export type CynoSnapshot = { state: CynoState; entries: AgentLogEntry[]; live?: CynoLiveBlock[] };
 
 /**
  * `GET /api/cyno/history?before=<id>&limit=<n>`: a página de entradas da conversa aberta que vem antes da entrada `before`
@@ -131,6 +138,8 @@ export type CynoServerEvent =
   /** A lista de conversas mudou (nova conversa, trocou, o título apareceu). */
   | { type: "cyno:conversations"; conversations: CynoConversationView[] }
   | { type: "cyno:log"; entry: AgentLogEntry }
+  /** O que está saindo no terminal agora (a lista inteira, pequena; vazia quando o turno acaba). */
+  | { type: "cyno:live"; blocks: CynoLiveBlock[] }
   | { type: "cyno:status"; state: CynoState }
   | { type: "cyno:cards"; workspaces: string[] }
   /** Os pedidos enviados aos Maestros mudaram (a lista inteira, pequena, com o estado de cada um). */
@@ -140,7 +149,7 @@ export type CynoServerEvent =
   /** As propostas de workspace mudaram (a lista recente inteira, pequena). */
   | { type: "cyno:proposals"; proposals: WorkspaceProposal[] };
 
-export const CYNO_EVENT_TYPES = ["cyno:snapshot", "cyno:conversations", "cyno:log", "cyno:status", "cyno:cards", "cyno:requests", "cyno:confirmations", "cyno:proposals", ...AGENDA_EVENT_TYPES, ...ATTENTION_EVENT_TYPES, ...MURAL_EVENT_TYPES, ...JOINT_EVENT_TYPES] as const;
+export const CYNO_EVENT_TYPES = ["cyno:snapshot", "cyno:conversations", "cyno:log", "cyno:live", "cyno:status", "cyno:cards", "cyno:requests", "cyno:confirmations", "cyno:proposals", ...AGENDA_EVENT_TYPES, ...ATTENTION_EVENT_TYPES, ...MURAL_EVENT_TYPES, ...JOINT_EVENT_TYPES] as const;
 
 /** Lê uma mensagem do websocket do Cyno; null se não for um evento conhecido. */
 export function parseCynoEvent(raw: unknown): CynoServerEvent | null {

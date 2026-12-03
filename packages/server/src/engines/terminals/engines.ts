@@ -76,6 +76,7 @@ export const CLAUDE_MODEL_ALIASES: EngineModel[] = [
   { id: "haiku", label: "Haiku" },
   { id: "sonnet", label: "Sonnet" },
   { id: "opus", label: "Opus" },
+  { id: "fable", label: "Fable" },
 ];
 
 const VERSION_TIMEOUT_MS = 5000;

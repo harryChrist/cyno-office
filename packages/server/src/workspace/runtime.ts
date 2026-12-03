@@ -68,6 +68,7 @@ import { AgentLogService } from "./agent-log/service";
 import { Brain } from "./brain/brain";
 import { BrowserService, type BrowserLauncher } from "./browser/service";
 import { UrlPolicy } from "./browser/url-policy";
+import { libraryDeliveries, type DeliveryLibrary } from "./files/deliveries";
 import { FilesService } from "./files/service";
 import { BrainAccess } from "./brain/access";
 import { AgentRules } from "./brain/agent-rules";
@@ -137,10 +138,13 @@ import type { TerminalEvent } from "../engines/terminals/types";
 import type { EngineAvailability } from "../engines/usage/availability";
 import type { SubscriptionUsageTracker } from "../engines/usage/subscription-usage";
 import { UsageHistory, usageDir } from "../engines/usage/usage-history";
+import { findOnPath } from "../platform/components/detect";
 
 /** O que todos os workspaces compartilham (o runner não guarda estado entre tarefas). */
 /** O que um workspace pede à plataforma (o Cyno): `ask_cyno`. Joga erro com o motivo quando um limite barra. */
 export type PlatformLink = {
+  /** A biblioteca do Cyno (a raiz "Entregas" de cada workspace a mostra ao lado). */
+  readonly library?: DeliveryLibrary;
   ask(workspaceId: string, input: { question: string; context?: string; requestId?: string }): string;
 };
 
@@ -484,7 +488,17 @@ export class WorkspaceRuntime {
             log,
             ...(options.browser?.launch ? { launch: options.browser.launch } : {}),
           });
-    this.files = new FilesService({ dataDir: store.paths.root, folders: () => options.workspaceFolders?.(id) ?? [] });
+    this.files = new FilesService({
+      dataDir: store.paths.root,
+      folders: () => options.workspaceFolders?.(id) ?? [],
+      // "Entregas": a biblioteca deste workspace (por pasta ou projeto) e, ao lado, o que o Cyno criou.
+      deliveries: () => {
+        const projects = new Map(this.plans.list().map((project) => [project.id, project.title]));
+        const own = libraryDeliveries(this.media, "", (item) => item.folder || projects.get(item.rootTaskId ?? "") || "");
+        const cyno = options.platformLink?.()?.library;
+        return cyno ? [...own, ...libraryDeliveries(cyno, "Cyno", (item) => item.folder ?? "")] : own;
+      },
+    });
     this.agentChat = new AgentChat({ state: this.state, terminals: this.terminals, runner: this.cliRunner, agentLog: this.agentLog, log, now: options.now, simulated: options.runner !== undefined, publish: (event) => this.hub.publish(event) });
     // Nota que chegou depois da entrega: vira conversa com o agente (não se perde nem entra na próxima tarefa).
     this.cliRunner.onLateNotes = (agentId, taskId, notes) => void this.agentChat.lateNotes(agentId, taskId, notes);
@@ -1383,10 +1397,10 @@ export class WorkspaceRuntime {
   }
 
   /** Tarefa que o agente de time está rodando agora (undefined = nenhuma, ou não é agente de time). */
-  /** ffmpeg que a plataforma baixou (data/platform/runtimes/ffmpeg), se já estiver instalado: serve aos quadros de vídeo da prévia. */
+  /** ffmpeg para os quadros de vídeo da prévia: o dos Apps (data/platform/runtimes/ffmpeg) ou o do PATH (do computador ou a cópia do Cyno). */
   private ffmpegPath(): string | undefined {
     const bin = path.join(this.store.paths.root, "..", "..", "platform", "runtimes", "ffmpeg", "bin", "ffmpeg");
-    return existsSync(bin) ? bin : undefined;
+    return existsSync(bin) ? bin : findOnPath("ffmpeg");
   }
 
   private runningTask(agentId: string): Task | undefined {

@@ -10,6 +10,7 @@ import { workspaceColor } from "../../ui/workspaceColor";
 import { AccessSettings, SecuritySettings } from "./AccessSettings";
 import { FoldersSettings } from "./FoldersSettings";
 import { AttentionSettings } from "./AttentionSettings";
+import { ComponentsSettings } from "./ComponentsSettings";
 import { ConnectorsSettings } from "./ConnectorsSettings";
 import { CynoSettings } from "./CynoSettings";
 import { LocalConnectorsSettings } from "./LocalConnectorsSettings";
@@ -463,6 +464,9 @@ export function SettingsPage() {
             </SectionBlock>
             <SectionBlock id="versao" mode={mode("versao")}>
               <VersionSettings />
+            </SectionBlock>
+            <SectionBlock id="componentes" mode={mode("componentes")}>
+              <ComponentsSettings />
             </SectionBlock>
             <SectionBlock id="historico" mode={mode("historico")}>
               <HistorySettings />

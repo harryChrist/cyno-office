@@ -117,6 +117,7 @@ export type TestAppOptions = {
   cynoIdleMs?: number;
   /** "Mostrar na pasta". Padrão nos testes: um falso que não faz nada (nunca abre janela no computador). */
   reveal?: AppDeps["reveal"];
+  components?: AppDeps["components"];
   /** Quem manda o Web Push. Padrão nos testes: um falso que não faz nada (nunca fala com um serviço de push de verdade). */
   pushSender?: AppDeps["pushSender"];
   pushBatchMs?: number;
@@ -193,6 +194,9 @@ export function useTestApp(): (options?: TestAppOptions) => Promise<TestApp> {
       auth: { failDelayMs: 0, open: true, blocksFile: null, ...options.auth },
       ...(options.cynoIdleMs ? { cynoIdleMs: options.cynoIdleMs } : {}),
       reveal: options.reveal ?? (async () => undefined),
+      downloadsDir: path.join(dataDir, "downloads"),
+      // Nenhum componente nos testes: o navegador (quando um teste o usa de verdade) é o da instalação do Playwright.
+      components: options.components ?? { defs: [] },
       ...(options.now ? { now: options.now } : {}),
       pushSender: options.pushSender ?? (async () => undefined),
       ...(options.pushBatchMs !== undefined ? { pushBatchMs: options.pushBatchMs } : {}),

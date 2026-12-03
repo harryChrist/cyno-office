@@ -421,7 +421,9 @@ export class ProcessTerminal implements TerminalAgent {
     }
     // Saiu sozinho: queda (ou a sessão a retomar não existe mais).
     const stderr = this.stderrTail.join("\n");
-    if (this.resumed && !this.sawEvent && (this.options.adapter.isMissingSession?.(stderr) || code !== 0)) {
+    // Uma opção que esta versão da CLI não conhece: a próxima subida vai sem ela, e a conversa continua a mesma.
+    const refused = this.options.adapter.dropRefusedOptions?.(stderr) === true;
+    if (!refused && this.resumed && !this.sawEvent && (this.options.adapter.isMissingSession?.(stderr) || code !== 0)) {
       this.session = undefined;
       this.sessionLoaded = true;
       this.emit({ type: "raw", stream: "stderr", text: "Sessão anterior não encontrada: começando uma conversa nova." });

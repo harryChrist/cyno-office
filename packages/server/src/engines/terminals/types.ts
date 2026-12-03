@@ -18,6 +18,13 @@ export type TerminalEvent =
    */
   | { type: "turn_start"; tag?: string; prompt?: string }
   | { type: "text"; text: string; thread?: string }
+  /**
+   * Um pedaço do que está saindo AGORA (raciocínio resumido, texto ou argumentos de ferramenta), só de quem sobe com
+   * `spec.live`. `start`: começou um bloco novo (`name`: a ferramenta). Nunca vira log.
+   */
+  | { type: "live"; kind: "thinking" | "text" | "tool"; text: string; name?: string; start?: boolean }
+  /** O motor gerou um arquivo FORA da pasta de trabalho, no próprio cache (já conferido pelo adaptador). Não vira log. */
+  | { type: "produced"; path: string }
   | { type: "tool_use"; id: string; name: string; input?: Record<string, unknown>; thread?: string }
   | { type: "tool_result"; id: string; ok: boolean; output?: string; thread?: string }
   /** `model`: o modelo com que o subagente roda (o que o agente pediu ou o padrão dos subagentes), se souber. */
@@ -108,6 +115,8 @@ export interface TerminalAgent {
 
 /** O que o adaptador precisa saber para subir o processo de um agente. */
 export type TerminalSpec = {
+  /** Pede à CLI o que vai saindo aos poucos (eventos `live`); hoje só o Claude Code sabe. */
+  live?: boolean;
   agentId: string;
   /** Pasta do agente (cwd do processo): data/workspaces/<ws>/agents/<agentId>/. */
   cwd: string;
@@ -193,4 +202,6 @@ export interface CliAdapter {
   newSessionId(): string;
   /** A saída de erro diz que a sessão a retomar não existe? */
   isMissingSession?(stderr: string): boolean;
+  /** A CLI recusou uma opção opcional (versão antiga)? O adaptador para de mandá-la e o terminal sobe de novo. */
+  dropRefusedOptions?(stderr: string): boolean;
 }

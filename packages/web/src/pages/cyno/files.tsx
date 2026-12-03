@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { create } from "zustand";
 import { api, describeError } from "../../api/client";
+import { Markdown } from "../../ui/markdown/Markdown";
 import { clockLabel } from "../../agentWork/timelineView";
 import { sizeLabel } from "./attachmentsLogic";
 import { FileActions, Icon, IconButton } from "./fileActions";
@@ -15,12 +16,11 @@ type FilesStore = {
   files: CynoConversationFile[];
   viewing: CynoAttachment | null;
   panelOpen: boolean;
-  /** Este navegador está no computador do Cyno: dá para mostrar os arquivos na pasta. */
+  /** Este navegador está no computador do Cyno: dá para salvar cópias nos Downloads dele. */
   local: boolean;
   error: string | null;
   load: (conversationId: string) => Promise<void>;
   remove: (ids: readonly string[]) => Promise<void>;
-  openFolder: () => Promise<void>;
   view: (file: CynoAttachment | null) => void;
   setPanel: (open: boolean) => void;
 };
@@ -54,24 +54,14 @@ export const useCynoFiles = create<FilesStore>()((set, get) => ({
       }
     }
   },
-  async openFolder() {
-    const { conversationId } = get();
-    if (!conversationId) return;
-    set({ error: null });
-    try {
-      await api.revealCynoConversationFiles(conversationId);
-    } catch (error) {
-      set({ error: describeError(error) });
-    }
-  },
   view: (viewing) => set({ viewing }),
   setPanel: (panelOpen) => set({ panelOpen, error: null }),
 }));
 
-/** As ações em ícones, com "mostrar na pasta" quando o Cyno está neste computador. */
+/** As ações em ícones, com "salvar nos Downloads" quando o Cyno está neste computador. */
 function Actions(props: { file: CynoAttachment; onView?: () => void; onDelete?: () => void }) {
   const local = useCynoFiles((state) => state.local);
-  return <FileActions {...props} {...(local ? { onReveal: () => api.revealCynoAttachment(props.file.id) } : {})} />;
+  return <FileActions {...props} {...(local ? { onSave: () => api.saveCynoAttachmentCopy(props.file.id) } : {})} />;
 }
 
 function Extension({ name }: { name: string }) {
@@ -121,10 +111,17 @@ function SentFile({ file }: { file: CynoAttachment }) {
       </li>
     );
   }
+  const opens = kind === "pdf" || kind === "text";
   return (
     <li className="cyno-file">
       <Extension name={file.name} />
-      <span className="cyno-file__name">{file.name}</span>
+      {opens ? (
+        <button type="button" className="cyno-file__name cyno-file__open" onClick={() => view(file)} data-testid="cyno-file-name">
+          {file.name}
+        </button>
+      ) : (
+        <span className="cyno-file__name">{file.name}</span>
+      )}
       <span className="cyno-file__size">{sizeLabel(file.size)}</span>
       <Actions file={file} {...(kind === "pdf" || kind === "text" ? { onView: () => view(file) } : {})} />
     </li>
@@ -141,7 +138,7 @@ export function MessageFiles({ files }: { files: CynoAttachment[] }) {
   );
 }
 
-function TextPreview({ id }: { id: string }) {
+function TextPreview({ id, name }: { id: string; name: string }) {
   const [text, setText] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -156,6 +153,14 @@ function TextPreview({ id }: { id: string }) {
       alive = false;
     };
   }, [id]);
+  // Markdown aparece formatado (sem link clicável: o conteúdo pode ter vindo de um agente).
+  if (text !== null && !failed && /\.(md|markdown)$/i.test(name)) {
+    return (
+      <div className="cyno-viewer__doc" data-testid="cyno-viewer-doc">
+        <Markdown source={text} resolveWiki={() => null} headingOffset={1} plainLinks />
+      </div>
+    );
+  }
   return <pre className="cyno-viewer__text">{failed ? "Não deu para abrir o arquivo." : (text ?? "Carregando…")}</pre>;
 }
 
@@ -194,7 +199,7 @@ function Viewer({ file }: { file: CynoAttachment }) {
           {kind === "video" && <video className="cyno-viewer__video" src={url} controls autoPlay />}
           {kind === "audio" && <audio src={url} controls autoPlay />}
           {kind === "pdf" && <iframe className="cyno-viewer__frame" src={url} title={file.name} />}
-          {kind === "text" && <TextPreview id={file.id} />}
+          {kind === "text" && <TextPreview id={file.id} name={file.name} />}
           {kind === "other" && <p>Este formato não abre aqui. Baixe o arquivo para abrir.</p>}
         </div>
       </div>
@@ -244,8 +249,6 @@ function Panel({ now }: { now: Date }) {
   const error = useCynoFiles((state) => state.error);
   const setPanel = useCynoFiles((state) => state.setPanel);
   const remove = useCynoFiles((state) => state.remove);
-  const local = useCynoFiles((state) => state.local);
-  const openFolder = useCynoFiles((state) => state.openFolder);
   const [confirming, setConfirming] = useState(false);
   const [close] = useState(() => () => setPanel(false));
   const alive = files.filter((file) => !file.deleted);
@@ -262,12 +265,6 @@ function Panel({ now }: { now: Date }) {
               {alive.length > 0 && ` · ${sizeLabel(total)}`}
             </span>
           </span>
-          {local && alive.length > 0 && (
-            <button type="button" className="ui-button ui-button--ghost cyno-library__folder" onClick={() => void openFolder()} title="Abrir a pasta onde estes arquivos estão" data-testid="cyno-library-folder">
-              <Icon name="folder" />
-              Abrir pasta
-            </button>
-          )}
           <button type="button" className="cyno-viewer__close" onClick={close} aria-label="Fechar" autoFocus>
             ×
           </button>
@@ -333,7 +330,7 @@ export function FilesButton() {
   const setPanel = useCynoFiles((state) => state.setPanel);
   if (count === 0) return null;
   return (
-    <button type="button" className="cyno-tool" onClick={() => setPanel(true)} aria-haspopup="dialog" aria-label={`Arquivos desta conversa (${count})`} title="Arquivos desta conversa" data-testid="cyno-files-open">
+    <button type="button" className="cyno-tool" onClick={() => setPanel(true)} aria-haspopup="dialog" aria-label={`Arquivos desta conversa (${count})`} data-tip="Arquivos desta conversa" data-testid="cyno-files-open">
       <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
         <path d="M20 11.5l-8.2 8.2a5 5 0 01-7.1-7.1l8.9-8.9a3.4 3.4 0 014.8 4.8l-8.9 8.9a1.7 1.7 0 01-2.4-2.4l8.2-8.2" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
       </svg>

@@ -1861,6 +1861,10 @@ textarea.ui-input {
 }
 
 /* Aviso de alcance dos arquivos no seletor de motor (Hermes); com a cerca ativa vira um aviso tranquilo. */
+.engine-fields__custom {
+  margin-top: 8px;
+}
+
 .engine-fields__warning {
   display: block;
   margin: 6px 0 0;

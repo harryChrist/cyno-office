@@ -110,6 +110,8 @@ const envSchema = z.object({
   CYNO_AUTH: z.preprocess(emptyToUndefined, z.enum(["on", "off"]).default("on")),
   /** "1" quando o servidor roda como sidecar do aplicativo desktop (a casca Tauri define). */
   CYNO_DESKTOP: z.preprocess(emptyToUndefined, z.string().optional()),
+  /** Onde ficam os componentes baixados (o navegador do Cyno). Ausente = `<DATA_DIR>/platform/components`. */
+  CYNO_COMPONENTS_DIR: z.preprocess(emptyToUndefined, z.string().optional()),
   /** Atividade do servidor (DATA_DIR/activity: boot, batimento, alertas): "0" desliga. */
   SYSTEM_LOG: z.preprocess(emptyToUndefined, z.enum(["0", "1"]).default("1")),
   /** Intervalo da amostra de memória e do batimento (ms); 0 desliga a amostra. */
@@ -121,6 +123,8 @@ export type AppConfig = {
   host: string;
   /** Pasta de dados de runtime (absoluta). */
   dataDir: string;
+  /** Pasta dos componentes baixados, quando escolhida (`CYNO_COMPONENTS_DIR`). */
+  componentsDir?: string;
   logLevel: (typeof LOG_LEVELS)[number];
   /** Ausente = modo simulado desligado (produção). */
   agentRunner: AgentRunnerKind | undefined;
@@ -235,6 +239,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, platform: NodeJ
     routineTickMs: parsed.ROUTINE_TICK_MS,
     authOff: parsed.CYNO_AUTH === "off",
     desktop: parsed.CYNO_DESKTOP === "1",
+    ...(parsed.CYNO_COMPONENTS_DIR ? { componentsDir: path.resolve(REPO_ROOT, parsed.CYNO_COMPONENTS_DIR) } : {}),
     systemLog: { enabled: parsed.SYSTEM_LOG === "1", sampleMs: parsed.SYSTEM_LOG_SAMPLE_MS },
   };
 }

@@ -1,5 +1,5 @@
 import { CYNO_MESSAGE_MAX, CYNO_STATUS_LABELS, engineBlockLabel, type CynoState } from "@cyno/shared";
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { api } from "../../../api/client";
 import { clockLabel } from "../../../agentWork/timelineView";
 import { useCynoStore } from "../../../store/cynoStore";
@@ -49,16 +49,20 @@ const SUGGESTION_ICONS = [
 type FirstUseScreenProps = {
   state: CynoState | null;
   now: Date;
+  /** Botões do alto que vêm da página (a "Visão geral", quando já há workspace). */
+  tools?: ReactNode;
 };
 
 function FirstUseHeader({
   state,
   now,
   showNewConversation,
+  tools,
 }: {
   state: CynoState | null;
   now: Date;
   showNewConversation: boolean;
+  tools: ReactNode;
 }) {
   const newConversation = useCynoStore((store) => store.newConversation);
   const status = state?.status ?? "sleeping";
@@ -85,27 +89,23 @@ function FirstUseHeader({
         )}
       </div>
       <div className="first-use__head-actions">
-        {showNewConversation && <ConversationsButton className="first-use__pill first-use__pill--action" />}
         {showNewConversation && (
           <button
             type="button"
-            className="first-use__pill first-use__pill--action"
+            className="cyno-tool"
             onClick={() => void newConversation()}
             disabled={!state || state.newConversation}
-            title={
-              state?.newConversation
-                ? "A próxima mensagem já abre uma conversa nova"
-                : "Abrir uma conversa nova (a atual fica em Conversas)"
-            }
+            data-tip={state?.newConversation ? "Você já está numa conversa nova" : "Nova conversa"}
             aria-label="Nova conversa"
             data-testid="cyno-new"
           >
-            <svg className="cyno-btn__icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
               <path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
             </svg>
-            <span className="cyno-btn__label">Nova conversa</span>
           </button>
         )}
+        {showNewConversation && <ConversationsButton />}
+        {tools}
       </div>
     </header>
   );
@@ -146,7 +146,7 @@ function RecentConversations({ now }: { now: Date }) {
  * - Visão A (padrão): o Cyno conduz (mascote, campo grande, 4 atalhos e link para criar do zero).
  * - Visão C: "Comece em 3 passos" (contas reais, criação rápida de workspace e passo 3 bloqueado).
  */
-export function FirstUseScreen({ state, now }: FirstUseScreenProps) {
+export function FirstUseScreen({ state, now, tools }: FirstUseScreenProps) {
   const [view, setView] = useState<FirstUseView>("a");
   const [draft, setDraft] = useState("");
   const attachments = useAttachments();
@@ -266,7 +266,7 @@ export function FirstUseScreen({ state, now }: FirstUseScreenProps) {
 
   return (
     <div className="first-use" data-view={view} data-testid="first-use-screen">
-      <FirstUseHeader state={state} now={now} showNewConversation={view === "a"} />
+      <FirstUseHeader state={state} now={now} showNewConversation={view === "a"} tools={tools} />
 
       {view === "a" ? (
         <section className="first-use__stage first-use__stage--a" aria-labelledby={titleId} data-testid="first-use-view-a">

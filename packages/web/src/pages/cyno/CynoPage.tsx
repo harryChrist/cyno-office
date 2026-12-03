@@ -1,4 +1,4 @@
-import { CYNO_STATUS_LABELS, engineBlockLabel, type CynoState, type WorkspaceProposal } from "@cyno/shared";
+import { CYNO_STATUS_LABELS, engineBlockLabel, type CynoLiveBlock, type CynoState, type WorkspaceProposal } from "@cyno/shared";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { cynoChatItems, cynoLivePhase, type CynoChatItem, type CynoLivePhase, type CynoWorkStep } from "../../agentWork/cynoChat";
 import { clockLabel } from "../../agentWork/timelineView";
@@ -13,6 +13,8 @@ import { ConversationsButton, ConversationsPanel } from "./CynoConversations";
 import { ConversationsOpener, ConversationsSidebar } from "./ConversationsSidebar";
 import { AttachButton, PendingList, useAttachments } from "./attachments";
 import { FilesButton, FilesLayer, MessageFiles } from "./files";
+import { MessageMeta } from "./messageActions";
+import { TooltipLayer } from "./tooltip";
 import { CynoModelPicker } from "./CynoModelPicker";
 import { ConfirmationCard, PendingDecisions, ProposalCard } from "./DecisionCards";
 import { RequestCard } from "./RequestsPanel";
@@ -160,36 +162,60 @@ function Item({ item, now, onAdjust }: { item: CynoChatItem; now: Date; onAdjust
   }
   return (
     <li className={`mchat__msg mchat__msg--${item.from}`} data-testid="cyno-message" data-from={item.from}>
-      {item.attachments && <MessageFiles files={item.attachments} />}
-      {(item.text || !item.attachments) && <div className="mchat__bubble">{item.from === "agent" ? <Markdown source={item.text} resolveWiki={noWiki} headingOffset={3} className="mchat__md" /> : <p className="mchat__text">{item.text}</p>}</div>}
-      <span className="mchat__meta">
-        {item.from === "user" ? "Você" : "Cyno"} · {time}
-      </span>
+      {item.from === "user" && item.attachments && <MessageFiles files={item.attachments} />}
+      {(item.text || !item.attachments) && <div className="mchat__bubble">{item.from === "agent" ? <Markdown source={item.text} resolveWiki={noWiki} headingOffset={3} className="mchat__md" spacedBreaks /> : <p className="mchat__text">{item.text}</p>}</div>}
+      {/* O que o Cyno criou vem depois do que ele disse; o que você anexou, antes. */}
+      {item.from === "agent" && item.attachments && <MessageFiles files={item.attachments} />}
+      <MessageMeta id={item.id} at={item.at} from={item.from} text={item.text}>
+        {time}
+      </MessageMeta>
     </li>
   );
 }
 
 const PHASE_LABELS: Record<CynoLivePhase["phase"], string> = { waking: "Acordando o Cyno", thinking: "Pensando", writing: "Escrevendo a resposta" };
 
-/** O indicador ao vivo no fim do chat: a fase em que o Cyno está e há quantos segundos o dono falou (a CLI não entrega o raciocínio em texto). */
-function LiveStatus({ live }: { live: CynoLivePhase }) {
+const BLOCK_LABELS: Record<CynoLiveBlock["kind"], string> = { thinking: "Pensando", tool: "Usando uma ferramenta", result: "Lendo o retorno", text: "Escrevendo a resposta" };
+
+/** O que está saindo no terminal agora (raciocínio resumido, ferramenta, retorno, resposta), sempre no fim. Some com o turno. */
+function LiveFeed({ blocks }: { blocks: CynoLiveBlock[] }) {
+  const body = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (body.current) body.current.scrollTop = body.current.scrollHeight;
+  });
+  return (
+    <div ref={body} className="cyno-term" aria-hidden="true" data-testid="cyno-live-feed">
+      {blocks.map((block) => (
+        <div key={block.id} className={`cyno-term__block cyno-term__block--${block.kind}`}>
+          {block.title && <span className="cyno-term__title">{block.title}</span>}
+          {block.text && <span className="cyno-term__text">{block.text}</span>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** O indicador ao vivo no fim do chat: o que o Cyno está fazendo, há quantos segundos o dono falou e a saída do terminal. */
+function LiveStatus({ live, blocks }: { live: CynoLivePhase; blocks: CynoLiveBlock[] }) {
   const [tick, setTick] = useState(() => Date.now());
   useEffect(() => {
     const timer = window.setInterval(() => setTick(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, []);
   const seconds = live.since ? Math.max(0, Math.floor((tick - Date.parse(live.since)) / 1000)) : 0;
+  const last = blocks.at(-1);
   return (
-    <li className="mchat__msg mchat__msg--agent" aria-live="polite" data-testid="cyno-thinking" data-phase={live.phase}>
-      <div className="mchat__bubble mchat__bubble--thinking cyno-live">
+    <li className={`mchat__msg mchat__msg--agent${last ? " cyno-live-item" : ""}`} data-testid="cyno-thinking" data-phase={live.phase}>
+      <div className="mchat__bubble mchat__bubble--thinking cyno-live" aria-live="polite">
         <span className="cyno-live__dots" aria-hidden="true">
           <i />
           <i />
           <i />
         </span>
-        <span>{PHASE_LABELS[live.phase]}…</span>
+        <span>{last ? BLOCK_LABELS[last.kind] : PHASE_LABELS[live.phase]}…</span>
         {live.since && seconds >= 3 && <span className="cyno-live__time">{seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}min ${String(seconds % 60).padStart(2, "0")}s`}</span>}
       </div>
+      {last && <LiveFeed blocks={blocks} />}
     </li>
   );
 }
@@ -259,7 +285,7 @@ function Composer({ text, setText, inputRef, blocked, waking, away, onJump, onSe
         Mensagem para o Cyno
       </label>
       {away && (
-        <button type="button" className="cyno-jump" onClick={onJump} aria-label="Ir para o fim da conversa" data-testid="cyno-jump">
+        <button type="button" className="cyno-jump" onClick={onJump} aria-label="Ir para o fim da conversa" data-tip="Ir para o fim" data-testid="cyno-jump">
           <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
             <path d="M12 5v14M6 13l6 6 6-6" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
@@ -289,8 +315,8 @@ function Composer({ text, setText, inputRef, blocked, waking, away, onJump, onSe
         <AttachButton attachments={attachments} />
         {choice && <CynoModelPicker choice={choice} />}
         <span className="cyno-bar__gap" />
-        <MicButton dictation={dictation} testId="cyno-mic" />
-        <button type="submit" className="cyno-compose__send" disabled={!canSend} aria-label="Enviar" data-testid="cyno-send">
+        <MicButton dictation={dictation} testId="cyno-mic" tooltip />
+        <button type="submit" className="cyno-compose__send" disabled={!canSend} aria-label="Enviar" data-tip="Enviar" data-testid="cyno-send">
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
             <path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
@@ -330,7 +356,7 @@ function useNow(everyMs = 60_000): Date {
 
 /**
  * Página inicial (`#/cyno`, fora dos workspaces). A conversa com o agente da plataforma ocupa a tela; Resumo,
- * Workspaces, Agenda, Mural e a Cidade ficam numa gaveta aberta pelo botão "Painel" do cabeçalho. Dentro de um
+ * Workspaces, Agenda, Mural e a Cidade ficam numa gaveta aberta pelo botão "Visão geral" do cabeçalho. Dentro de um
  * workspace nada muda: o chat do meio continua sendo do Maestro.
  */
 export function CynoPage() {
@@ -379,7 +405,8 @@ export function CynoPage() {
   const waking = state?.status === "waking";
   // Sem teto na tela: quanto aparece é o que o store carregou (as recentes e as páginas anteriores que a pessoa buscou rolando para cima).
   const items = useMemo(() => cynoChatItems(entries, working || waking, Number.POSITIVE_INFINITY), [entries, working, waking]);
-  const live = cynoLivePhase(items, working, waking);
+  const liveBlocks = useCynoStore((store) => store.liveBlocks);
+  const live = cynoLivePhase(items, working, waking, liveBlocks.length > 0);
   const conversationEmpty = items.length === 0 || Boolean(state?.newConversation);
   const activeConversation = useCynoStore((store) => store.conversations.find((item) => item.active)?.id);
   const sentFiles = useMemo(() => items.reduce((sum, item) => sum + (item.kind === "message" ? (item.attachments?.length ?? 0) : 0), 0), [items]);
@@ -478,15 +505,27 @@ export function CynoPage() {
     withViewTransition(() => closeChat());
   };
 
+  // O botão "Visão geral" e o que ele abre valem no chat e na tela de conversa nova.
+  const overviewButton = <PanelButton counts={counts} open={panelOpen} onOpen={() => setPanelOpen(true)} buttonRef={panelButton} />;
+  const overview = (
+    <>
+      {panelOpen && <CynoSide now={now} tab={tab} onTab={chooseTab} counts={counts} onClose={closePanel} onCity={openCity} />}
+      {cityOpen && <CityDialog onClose={closeCity} />}
+      <TooltipLayer />
+    </>
+  );
+
   if (screenMode === "first-use") {
     return (
       <section className="page page--fill cyno cyno--first-use" aria-label="Cyno" data-testid="cyno-page">
         <div className="cyno-shell cyno-shell--first">
           <ConversationsSidebar now={now} onNew={() => void startNew()} />
           <div className="cyno-shell__main">
-            <FirstUseScreen state={state} now={now} />
+            {/* Sem nenhum workspace não há o que ver: a primeira tela de quem instalou fica só com a conversa. */}
+            <FirstUseScreen state={state} now={now} tools={workspaceCount > 0 ? overviewButton : null} />
           </div>
         </div>
+        {overview}
         <ConversationsPanel now={now} />
       </section>
     );
@@ -518,14 +557,14 @@ export function CynoPage() {
               <StatusPill state={state} now={now} />
             </div>
             <div className="cyno-head__tools">
-              <button type="button" className="cyno-tool" onClick={() => void startNew()} disabled={!state || state.newConversation} title={state?.newConversation ? "Você já está numa conversa nova: ela abre na próxima mensagem" : "Nova conversa (a atual fica em Conversas)"} aria-label="Nova conversa" data-testid="cyno-new">
+              <button type="button" className="cyno-tool" onClick={() => void startNew()} disabled={!state || state.newConversation} data-tip={state?.newConversation ? "Você já está numa conversa nova" : "Nova conversa"} aria-label="Nova conversa" data-testid="cyno-new">
                 <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
                   <path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
                 </svg>
               </button>
-              <ConversationsButton className="cyno-tool" />
+              <ConversationsButton />
               <FilesButton />
-              <PanelButton counts={counts} open={panelOpen} onOpen={() => setPanelOpen(true)} buttonRef={panelButton} />
+              {overviewButton}
             </div>
           </header>
 
@@ -544,7 +583,7 @@ export function CynoPage() {
                   {items.map((item) => (
                     <Item key={item.id} item={item} now={now} onAdjust={adjust} />
                   ))}
-                  {live && <LiveStatus live={live} />}
+                  {live && <LiveStatus live={live} blocks={liveBlocks} />}
                 </ol>
               )}
             </div>
@@ -553,8 +592,7 @@ export function CynoPage() {
         </div>
 
       </div>
-      {panelOpen && <CynoSide now={now} tab={tab} onTab={chooseTab} counts={counts} onClose={closePanel} onCity={openCity} />}
-      {cityOpen && <CityDialog onClose={closeCity} />}
+      {overview}
       </div>
       <FilesLayer conversationId={activeConversation} sent={sentFiles} now={now} />
       <ConversationsPanel now={now} />

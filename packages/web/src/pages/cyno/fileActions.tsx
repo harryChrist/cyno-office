@@ -9,7 +9,9 @@ const PATHS = {
   download: "M12 4v11M7 11l5 5 5-5M5 20h14",
   trash: "M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12",
   cancel: "M6 6l12 12M18 6L6 18",
-  folder: "M3 7a1 1 0 011-1h5l2 2h8a1 1 0 011 1v9a1 1 0 01-1 1H4a1 1 0 01-1-1z",
+  copy: "M9 9h10v11H9zM15 9V4H5v11h4",
+  speak: "M4 9h4l5-4v14l-5-4H4zM16 9a4 4 0 010 6M18.5 6.5a8 8 0 010 11",
+  stop: "M7 7h10v10H7z",
 } as const;
 
 export function Icon({ name }: { name: keyof typeof PATHS }) {
@@ -22,9 +24,10 @@ export function Icon({ name }: { name: keyof typeof PATHS }) {
 
 export const downloadUrl = (id: string) => `${cynoAttachmentUrl(id)}?download=1`;
 
-export function IconButton({ label, onClick, children, danger, testId }: { label: string; onClick: () => void; children: ReactNode; danger?: boolean; testId?: string }) {
+/** `label` é o nome para leitor de tela; `tip`, a dica curta em cima (sem ela, o próprio nome). */
+export function IconButton({ label, tip = label, onClick, children, danger, testId }: { label: string; tip?: string; onClick: () => void; children: ReactNode; danger?: boolean; testId?: string }) {
   return (
-    <button type="button" className={`cyno-act${danger ? " cyno-act--danger" : ""}`} onClick={onClick} aria-label={label} title={label} data-testid={testId}>
+    <button type="button" className={`cyno-act${danger ? " cyno-act--danger" : ""}`} onClick={onClick} aria-label={label} data-tip={tip} data-testid={testId}>
       {children}
     </button>
   );
@@ -49,48 +52,63 @@ function CopyLink({ file }: { file: CynoAttachment }) {
   };
   const label = state === "copied" ? "Link copiado" : state === "failed" ? "Não deu para copiar o link" : `Copiar o link de ${file.name}`;
   return (
-    <IconButton label={label} onClick={copy} testId="cyno-act-link">
+    <IconButton label={label} tip={state === "idle" ? "Copiar o link" : label} onClick={copy} testId="cyno-act-link">
       <Icon name={state === "copied" ? "copied" : "link"} />
     </IconButton>
   );
 }
 
-/** Abre o gerenciador de arquivos deste computador com o arquivo selecionado. */
-function RevealButton({ file, onReveal }: { file: CynoAttachment; onReveal: () => Promise<void> }) {
-  const [failed, setFailed] = useState(false);
-  const reveal = () => {
-    setFailed(false);
-    onReveal().catch(() => setFailed(true));
+/** Salva uma cópia, com o nome de verdade, nos Downloads deste computador (e a mostra lá). */
+function SaveCopyButton({ file, onSave }: { file: CynoAttachment; onSave: () => Promise<{ name: string }> }) {
+  const [state, setState] = useState<{ saved?: string; failed?: boolean }>({});
+  useEffect(() => {
+    if (!state.saved && !state.failed) return;
+    const timer = window.setTimeout(() => setState({}), 4000);
+    return () => window.clearTimeout(timer);
+  }, [state]);
+  const run = () => {
+    setState({});
+    onSave().then(
+      ({ name }) => setState({ saved: name }),
+      () => setState({ failed: true }),
+    );
   };
+  const tip = state.saved ? `Salvo nos Downloads: ${state.saved}` : state.failed ? "Não deu para salvar" : "Salvar nos Downloads";
   return (
-    <IconButton label={failed ? "Não deu para abrir a pasta" : `Mostrar ${file.name} na pasta`} onClick={reveal} danger={failed} testId="cyno-act-reveal">
-      <Icon name="folder" />
+    <IconButton label={state.saved || state.failed ? tip : `Salvar ${file.name} nos Downloads`} tip={tip} onClick={run} danger={state.failed === true} testId="cyno-act-save">
+      <Icon name={state.saved ? "copied" : "download"} />
     </IconButton>
   );
 }
 
-/** As ações de um arquivo, em ícones: ver aqui, abrir em outra aba, mostrar na pasta, copiar o link, baixar e apagar. */
-export function FileActions({ file, onView, onReveal, onDelete }: { file: CynoAttachment; onView?: () => void; onReveal?: () => Promise<void>; onDelete?: () => void }) {
+/**
+ * As ações de um arquivo, em ícones: ver aqui, abrir em outra aba, copiar o link, baixar (no computador do Cyno, salvar
+ * nos Downloads dele) e apagar.
+ */
+export function FileActions({ file, onView, onSave, onDelete }: { file: CynoAttachment; onView?: () => void; onSave?: () => Promise<{ name: string }>; onDelete?: () => void }) {
   const opens = cynoFileKind(file) !== "other";
   return (
     <span className="cyno-acts">
       {onView && opens && (
-        <IconButton label={`Ver ${file.name} aqui`} onClick={onView} testId="cyno-file-view">
+        <IconButton label={`Ver ${file.name} aqui`} tip="Ver aqui" onClick={onView} testId="cyno-file-view">
           <Icon name="view" />
         </IconButton>
       )}
       {opens && (
-        <a className="cyno-act" href={cynoAttachmentUrl(file.id)} target="_blank" rel="noopener noreferrer" aria-label={`Abrir ${file.name} em outra aba`} title="Abrir em outra aba" data-testid="cyno-act-open">
+        <a className="cyno-act" href={cynoAttachmentUrl(file.id)} target="_blank" rel="noopener noreferrer" aria-label={`Abrir ${file.name} em outra aba`} data-tip="Abrir em outra aba" data-testid="cyno-act-open">
           <Icon name="open" />
         </a>
       )}
-      {onReveal && <RevealButton file={file} onReveal={onReveal} />}
       <CopyLink file={file} />
-      <a className="cyno-act" href={downloadUrl(file.id)} download={file.name} aria-label={`Baixar ${file.name}`} title="Baixar" data-testid="cyno-act-download">
-        <Icon name="download" />
-      </a>
+      {onSave ? (
+        <SaveCopyButton file={file} onSave={onSave} />
+      ) : (
+        <a className="cyno-act" href={downloadUrl(file.id)} download={file.name} aria-label={`Baixar ${file.name}`} data-tip="Baixar" data-testid="cyno-act-download">
+          <Icon name="download" />
+        </a>
+      )}
       {onDelete && (
-        <IconButton label={`Apagar ${file.name}`} onClick={onDelete} testId="cyno-library-delete">
+        <IconButton label={`Apagar ${file.name}`} tip="Apagar" onClick={onDelete} testId="cyno-library-delete">
           <Icon name="trash" />
         </IconButton>
       )}

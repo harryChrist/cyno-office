@@ -1,4 +1,4 @@
-import { CYNO_HISTORY_PAGE, type AgentLogEntry, type Card, type Confirmation, type CynoConversationView, type CynoServerEvent, type JointView, type CynoState, type ModelChoice, type SentRequestView, type WaitingItem, type WorkspaceProposal } from "@cyno/shared";
+import { CYNO_HISTORY_PAGE, type AgentLogEntry, type Card, type Confirmation, type CynoConversationView, type CynoLiveBlock, type CynoServerEvent, type JointView, type CynoState, type ModelChoice, type SentRequestView, type WaitingItem, type WorkspaceProposal } from "@cyno/shared";
 import { create } from "zustand";
 import { api, describeError } from "../api/client";
 import { connectCynoSocket, type CynoSocketStatus } from "../ws/cynoSocket";
@@ -11,6 +11,8 @@ type CynoStore = {
   state: CynoState | null;
   /** Entradas do log da conversa (falas, ferramentas, respostas), as mais novas por último. */
   entries: AgentLogEntry[];
+  /** O que está saindo agora no terminal (temporário: some quando o turno acaba). */
+  liveBlocks: CynoLiveBlock[];
   socket: CynoSocketStatus;
   /** Pode haver entradas mais antigas no disco que ainda não vieram (o chat abre só com as recentes)? */
   hasOlder: boolean;
@@ -91,6 +93,7 @@ export const useCynoStore = create<CynoStore>()((set, get) => ({
   conversationsOpen: false,
   cardsLoaded: false,
   entries: [],
+  liveBlocks: [],
   hasOlder: false,
   loadingOlder: false,
   entryCap: AGENT_LOG_CAP,
@@ -105,8 +108,8 @@ export const useCynoStore = create<CynoStore>()((set, get) => ({
       // `replace`: trocou de conversa, então o chat inteiro é o da conversa nova.
       set((current) =>
         event.replace || !current.loaded
-          ? { state: event.state, entries: event.replace ? event.entries : mergeHistory(current.entries, event.entries, AGENT_LOG_CAP), hasOlder: event.entries.length > 0, entryCap: AGENT_LOG_CAP, loadingOlder: false, loaded: true }
-          : { state: event.state, entries: mergeHistory(current.entries, event.entries, current.entryCap), loaded: true },
+          ? { state: event.state, entries: event.replace ? event.entries : mergeHistory(current.entries, event.entries, AGENT_LOG_CAP), hasOlder: event.entries.length > 0, entryCap: AGENT_LOG_CAP, loadingOlder: false, loaded: true, liveBlocks: event.live ?? [] }
+          : { state: event.state, entries: mergeHistory(current.entries, event.entries, current.entryCap), loaded: true, liveBlocks: event.live ?? [] },
       );
       // Conexão nova (ou reconexão): as fichas podem ter mudado enquanto estava fora.
       void get().loadCards();
@@ -115,6 +118,8 @@ export const useCynoStore = create<CynoStore>()((set, get) => ({
       void useMuralStore.getState().load();
       void get().loadJoints();
       void get().loadConversations();
+    } else if (event.type === "cyno:live") {
+      set({ liveBlocks: event.blocks });
     } else if (event.type === "cyno:conversations") {
       set({ conversations: event.conversations });
     } else if (event.type === "cyno:joints") {

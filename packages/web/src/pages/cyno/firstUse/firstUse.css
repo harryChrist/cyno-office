@@ -107,33 +107,6 @@
   background: transparent;
 }
 
-.first-use__pill--action {
-  padding: 7px 14px;
-  color: var(--fu-text-chip);
-  background: transparent;
-  cursor: pointer;
-  transition:
-    border-color var(--ui-fast),
-    color var(--ui-fast),
-    background-color var(--ui-fast);
-}
-
-.first-use__pill--action:hover:not(:disabled) {
-  color: var(--fu-text);
-  background: var(--fu-pill-bg-hover);
-  border-color: var(--fu-border-prompt);
-}
-
-.first-use__pill--action:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
-
-.first-use__pill--action:focus-visible {
-  outline: 2px solid var(--fu-focus);
-  outline-offset: 2px;
-}
-
 .first-use .cyno-solid.ui-button {
   color: var(--fu-on-accent);
   background: var(--fu-accent);
@@ -947,7 +920,7 @@
   }
 }
 
-/* Telas estreitas: o "Cyno" repete a barra de cima, então some; modelo e atalhos (só ícones) ficam numa linha. */
+/* Telas estreitas: o "Cyno" repete a barra de cima, então some; os botões ficam numa linha. */
 @media (max-width: 640px) {
   .first-use__head {
     padding: 14px 20px 6px;
@@ -965,14 +938,5 @@
     flex: 1;
     flex-wrap: nowrap;
     gap: 8px;
-  }
-
-  .first-use__head-actions > :first-child {
-    margin-right: auto;
-  }
-
-  .first-use .first-use__pill--action {
-    gap: 0;
-    padding: 7px 11px;
   }
 }

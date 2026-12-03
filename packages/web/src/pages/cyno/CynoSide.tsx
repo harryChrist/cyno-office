@@ -188,7 +188,7 @@ function Count({ value, tone }: { value: number; tone?: "alert" }) {
 }
 
 /**
- * O botão "Painel" do cabeçalho: abre a gaveta e avisa o que há lá dentro (número vermelho = coisas esperando você;
+ * O botão "Visão geral" do cabeçalho: abre a gaveta e avisa o que há lá dentro (número vermelho = coisas esperando você;
  * ponto = pedidos, compromissos ou novidades).
  */
 export function PanelButton({ counts, open, onOpen, buttonRef }: { counts: SideCounts; open: boolean; onOpen: () => void; buttonRef?: Ref<HTMLButtonElement> }) {
@@ -198,13 +198,13 @@ export function PanelButton({ counts, open, onOpen, buttonRef }: { counts: SideC
     counts.agenda > 0 ? `${counts.agenda} na agenda hoje` : "",
     counts.mural > 0 ? `${counts.mural} no mural` : "",
   ].filter(Boolean);
-  const label = notes.length > 0 ? `Painel: ${notes.join(", ")}` : "Painel";
+  const label = notes.length > 0 ? `Visão geral: ${notes.join(", ")}` : "Visão geral";
   return (
-    <button ref={buttonRef} type="button" className="cyno-tool cyno-tool--panel" onClick={onOpen} aria-haspopup="dialog" aria-expanded={open} aria-label={label} title={notes.length > 0 ? label : "Resumo, workspaces, agenda e mural"} data-testid="cyno-panel-open">
+    <button ref={buttonRef} type="button" className="cyno-tool cyno-tool--panel" onClick={onOpen} aria-haspopup="dialog" aria-expanded={open} aria-label={label} data-tip={notes.length > 0 ? label : "Resumo, workspaces, agenda e mural"} data-testid="cyno-panel-open">
       <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
         <path d="M5 5h14a1 1 0 011 1v12a1 1 0 01-1 1H5a1 1 0 01-1-1V6a1 1 0 011-1zM14.5 5v14" />
       </svg>
-      <span className="cyno-tool__text">Painel</span>
+      <span className="cyno-tool__text">Visão geral</span>
       {counts.resumo > 0 ? <span className="cyno-tool__badge cyno-tool__badge--alert">{counts.resumo > 99 ? "99+" : counts.resumo}</span> : notes.length > 0 && <span className="cyno-tool__dot" aria-hidden="true" />}
     </button>
   );
@@ -225,23 +225,23 @@ export function CynoSide({ now, tab, onTab, counts, onClose, onCity }: { now: Da
   return (
     <>
       <div className="cyno-sheet-backdrop" onClick={onClose} data-testid="cyno-sheet-backdrop" />
-      <aside className="cyno-side" role="dialog" aria-label="Painel do Cyno" data-testid="cyno-side">
+      <aside className="cyno-side" role="dialog" aria-label="Visão geral" data-testid="cyno-side">
         <div className="cyno-side__grab" aria-hidden="true" />
         <header className="cyno-side__head">
-          <h3 className="cyno-side__heading">Painel</h3>
+          <h3 className="cyno-side__heading">Visão geral</h3>
           <button type="button" className="cyno-side__city" onClick={onCity} aria-haspopup="dialog" data-testid="cyno-city-open">
             <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
               <path d="M4 21V9l6-4v16M10 21V3l10 5v13M3 21h18M14 11h2M14 15h2" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
             Cidade
           </button>
-          <button type="button" className="cyno-side__close" onClick={onClose} aria-label="Fechar o painel" autoFocus data-testid="cyno-side-close">
+          <button type="button" className="cyno-side__close" onClick={onClose} aria-label="Fechar a visão geral" autoFocus data-testid="cyno-side-close">
             <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
               <path d="M6 6l12 12M18 6L6 18" />
             </svg>
           </button>
         </header>
-        <div className="cyno-side__tabs" role="tablist" aria-label="Painel do Cyno" data-testid="cyno-tabs">
+        <div className="cyno-side__tabs" role="tablist" aria-label="Seções da visão geral" data-testid="cyno-tabs">
           {SIDE_TABS.map((item) => (
             <button key={item.id} type="button" role="tab" id={`cyno-tab-${item.id}`} aria-selected={tab === item.id} aria-controls="cyno-side-panel" className="cyno-side__tab" onClick={() => onTab(item.id)} data-testid={`cyno-tab-${item.id}`}>
               {item.label}

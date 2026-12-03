@@ -1,11 +1,11 @@
-import { CYNO_CONVERSATIONS_PATH, CYNO_HISTORY_PATH, cynoHistoryQuerySchema, cynoPreviewQuerySchema, type CynoHistoryResponse, renameCynoConversationBodySchema, type CynoConversationPreview, type CynoConversationsResponse, CYNO_SETTINGS_PATH, updateCynoSettingsBodySchema, type CynoSettingsResponse, JOINT_PATH, jointCancelBodySchema, type JointsResponse, type JointView, CONFIRMATIONS_PATH, PROPOSALS_PATH, type ConfirmationsResponse, type ProposalsResponse, SENT_REQUESTS_PATH, type SentRequestsResponse, CARDS_PATH, PLATFORM_REPORTS_PATH, type PlatformReport, CYNO_ATTACHMENTS_PATH, CYNO_PATH, type CynoAttachment, cynoFileKind, type CynoConversationFilesResponse, WAITING_PATH, updateCardSummaryBodySchema, type Card, type CardsResponse, type WaitingResponse, CYNO_WS_PATH, WS_HEARTBEAT_WIRE, cynoMessageBodySchema, cynoModelBodySchema, type CynoMessageResponse, type CynoServerEvent, type CynoSnapshot, type CynoState } from "@cyno/shared";
+import { CYNO_CONVERSATIONS_PATH, CYNO_HISTORY_PATH, cynoHistoryQuerySchema, cynoPreviewQuerySchema, type CynoHistoryResponse, renameCynoConversationBodySchema, type CynoConversationPreview, type CynoConversationsResponse, CYNO_SETTINGS_PATH, updateCynoSettingsBodySchema, type CynoSettingsResponse, JOINT_PATH, jointCancelBodySchema, type JointsResponse, type JointView, CONFIRMATIONS_PATH, PROPOSALS_PATH, type ConfirmationsResponse, type ProposalsResponse, SENT_REQUESTS_PATH, type SentRequestsResponse, CARDS_PATH, PLATFORM_REPORTS_PATH, type PlatformReport, CYNO_ATTACHMENTS_PATH, CYNO_LIBRARY_PATH, type MediaItem, CYNO_PATH, type CynoAttachment, cynoFileKind, type CynoConversationFilesResponse, WAITING_PATH, updateCardSummaryBodySchema, type Card, type CardsResponse, type WaitingResponse, CYNO_WS_PATH, WS_HEARTBEAT_WIRE, cynoMessageBodySchema, cynoModelBodySchema, type CynoMessageResponse, type CynoServerEvent, type CynoSnapshot, type CynoState } from "@cyno/shared";
 import type { WebSocket } from "@fastify/websocket";
 import { createReadStream } from "node:fs";
 import { fromThisMachine } from "../platform/auth/routes";
 import { attachment } from "../platform/http/attachment";
 import { cleanMime } from "../workspace/media/media-service";
-import { parseRange } from "./media";
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import { parseRange, sendMediaFile } from "./media";
+import type { FastifyInstance } from "fastify";
 import { HttpError } from "../platform/http/errors";
 import { renderPlatformReportHtml } from "../platform/reports/render-html";
 import { renderPlatformReportMarkdown, renderPlatformReportText } from "../platform/reports/platform-reports";
@@ -18,7 +18,8 @@ import { hasPeriodFormat } from "../workspace/reports/period";
  * (o portão do `onRequest` vale também para o websocket):
  * - GET  /api/cyno                   -> CynoSnapshot (estado e as entradas recentes do chat/atividade)
  * - POST /api/cyno/messages          -> { id } (o dono fala; acorda o Cyno se ele dorme) · 409 sem motor de CLI
- * - POST /api/cyno/attachments/:id/reveal e /api/cyno/conversations/:id/reveal -> 204 (mostra o arquivo, ou a pasta da conversa, no gerenciador de arquivos) · 403 de outro aparelho
+ * - POST /api/cyno/attachments/:id/copy -> { name } (salva uma cópia nos Downloads deste computador e a mostra) · 403 de outro aparelho
+ * - GET  /api/cyno/library            -> MediaItem[] (as entregas do Cyno) · GET /api/cyno/library/:id/file (os bytes, como na Mídia)
  * - GET/PATCH /api/cyno/settings     -> CynoSettingsResponse (minutos até dormir e resumo opcional)
  * - POST /api/cyno/new-conversation  -> CynoState (abre outra conversa vazia; a atual fica na lista)
  * - GET  /api/cyno/conversations      -> CynoConversationsResponse (as conversas, a aberta marcada)
@@ -67,20 +68,14 @@ export function registerCynoRoutes(app: FastifyInstance, cyno: CynoService, opti
 
   app.get(`${CYNO_CONVERSATIONS_PATH}/:id/files`, async (request): Promise<CynoConversationFilesResponse> => ({ files: await cyno.conversationFiles(idOf(request.params)), local: fromThisMachine(request) }));
 
-  // "Mostrar na pasta" abre uma janela NESTE computador: só faz sentido (e só é aceito) quando o pedido vem dele.
-  const onlyHere = (request: FastifyRequest) => {
-    if (!fromThisMachine(request)) throw new HttpError(403, "Só dá para abrir a pasta no computador onde o Cyno está rodando");
-  };
-  app.post(`${CYNO_ATTACHMENTS_PATH}/:id/reveal`, async (request, reply) => {
-    onlyHere(request);
-    await cyno.revealAttachment(idOf(request.params));
-    return reply.code(204).send();
+  // Salvar nos Downloads grava e abre uma janela NESTE computador: só é aceito quando o pedido vem dele.
+  app.post(`${CYNO_ATTACHMENTS_PATH}/:id/copy`, async (request) => {
+    if (!fromThisMachine(request)) throw new HttpError(403, "Só dá para salvar nos Downloads no computador onde o Cyno está rodando");
+    return { name: await cyno.saveAttachmentCopy(idOf(request.params)) };
   });
-  app.post(`${CYNO_CONVERSATIONS_PATH}/:id/reveal`, async (request, reply) => {
-    onlyHere(request);
-    await cyno.revealConversationFiles(idOf(request.params));
-    return reply.code(204).send();
-  });
+
+  app.get(CYNO_LIBRARY_PATH, async (): Promise<MediaItem[]> => cyno.library.list());
+  app.get(`${CYNO_LIBRARY_PATH}/:id/file`, async (request, reply) => sendMediaFile(cyno.library, idOf(request.params), request, reply));
 
   app.delete(`${CYNO_ATTACHMENTS_PATH}/:id`, async (request, reply) => {
     if (!(await cyno.attachments.remove(idOf(request.params)))) throw new HttpError(404, "Anexo não encontrado");

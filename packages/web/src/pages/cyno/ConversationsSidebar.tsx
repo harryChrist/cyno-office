@@ -30,8 +30,8 @@ const useCollapsed = create<{ collapsed: boolean; toggle: () => void }>()((set, 
 function ToggleButton({ collapsed, onClick, testId }: { collapsed: boolean; onClick: () => void; testId: string }) {
   const label = collapsed ? "Mostrar as conversas" : "Recolher as conversas";
   return (
-    <button type="button" className="cyno-convs__icon cyno-hist__toggle" onClick={onClick} aria-expanded={!collapsed} aria-label={label} title={label} data-testid={testId}>
-      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+    <button type="button" className="cyno-convs__icon cyno-hist__toggle" onClick={onClick} aria-expanded={!collapsed} aria-label={label} data-tip={label} data-testid={testId}>
+      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
         <path d="M4 5h16v14H4zM9 5v14" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
       </svg>
     </button>

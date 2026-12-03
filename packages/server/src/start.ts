@@ -53,6 +53,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Run
     }
     const app = await buildApp({
       dataDir: config.dataDir,
+      ...(config.componentsDir ? { components: { root: config.componentsDir } } : {}),
       logger: { level: config.logLevel },
       runner: createRunner(config),
       doneLingerMs: config.doneLingerMs,

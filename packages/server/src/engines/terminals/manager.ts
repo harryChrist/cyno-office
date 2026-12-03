@@ -161,6 +161,8 @@ export type TerminalManagerDeps = {
    * passa `false`: sem subagente embutido.
    */
   subagents?: boolean;
+  /** Pede às CLIs o que vai saindo aos poucos (o "ao vivo" do chat do Cyno). */
+  live?: boolean;
   /** `"platform"`: os tokens MCP deste gerenciador valem para as ferramentas da plataforma (Cyno), não as de um workspace. */
   scope?: "platform";
   /** Cada evento dos terminais (o histórico de gastos grava os turnos daqui; veja usage/usage-history.ts). */
@@ -712,6 +714,7 @@ export class TerminalManager {
       ...(folders.length > 0 ? { folders } : {}),
       ...(subagent ? { subagent } : {}),
       mcp: { url: this.deps.config.mcpUrl, token },
+      ...(this.deps.live ? { live: true } : {}),
     };
     await mkdir(base.cwd, { recursive: true });
     if (this.deps.skillsFor) await materializeAgentSkills(base.cwd, skills);

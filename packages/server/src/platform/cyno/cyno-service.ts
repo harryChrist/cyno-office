@@ -1,8 +1,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
-import { readFile, rm, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { copyFile, mkdir, readFile, rm } from "node:fs/promises";
+import { homedir } from "node:os";
 import path from "node:path";
-import {
+import { cleanFolderName, type MediaItem,
   CYNO_PREVIEW_PAGE,
   type AgentLogEntry,
   conversationLogId,
@@ -29,7 +31,7 @@ import {
   type Workspace,
   type AgentUsageResponse,
   type AgentUsageTally,
-  type CynoConversationFile,
+  type CynoAttachment, type CynoConversationFile,
   type CynoConversationPreview,
   type CynoHistoryResponse,
   type CynoConversationView,
@@ -93,9 +95,14 @@ import { cynoStructureTools } from "../../mcp/cyno/structure-tools";
 import { maestroToolBridge, scopedGetTeam, scopedStructureTools } from "../../mcp/cyno/scoped";
 import { showInFileManager, type Revealer } from "../system/reveal";
 import { attachmentNote, CynoAttachments } from "./attachments";
+import { mimeOfFileName } from "../../workspace/media/sniff";
+import { MediaService } from "../../workspace/media/media-service";
+import { readMediaFile } from "../../store/files";
 import { CynoStructure } from "./cyno-structure";
 import { CynoConversations, type StoredConversation } from "./cyno-conversations";
 import { CynoLanes, laneAgentId, type Lane } from "./cyno-lanes";
+import { CynoLive } from "./cyno-live";
+import { createdFiles, writtenPath } from "./created-files";
 import { CYNO_ACCESS, cynoPrompt } from "./cyno-prompt";
 import { CynoRequests } from "./cyno-requests";
 import { JointCoordinator } from "./joint-coordinator";
@@ -148,8 +155,10 @@ export type CynoServiceDeps = {
   idleMs?: number;
   /** Debounce do recálculo das fichas em ms (testes); ausente = 2 s. */
   cardDebounceMs?: number;
-  /** "Mostrar na pasta" dos anexos (testes passam um falso); ausente = o gerenciador de arquivos do computador. */
+  /** Mostra a cópia salva (testes passam um falso); ausente = o gerenciador de arquivos do computador. */
   reveal?: Revealer;
+  /** Onde "salvar uma cópia" grava (testes); ausente = a pasta Downloads do usuário. */
+  downloadsDir?: string;
   log: FastifyBaseLogger;
   now: () => Date;
 };
@@ -175,6 +184,12 @@ export class CynoService {
   private readonly queue = new WriteQueue();
   private readonly agentLog: AgentLogService;
   private readonly terminals: TerminalManager;
+  /** O que está saindo agora no terminal de cada conversa (só tela). */
+  private readonly live = new CynoLive((conversationId, blocks) => {
+    if (conversationId === this.conversations.active().id) this.emit({ type: "cyno:live", blocks });
+  });
+  /** A biblioteca do Cyno: onde moram as entregas dele (a pasta de trabalho é só rascunho). */
+  readonly library: MediaService;
   /** Os arquivos anexados no chat. */
   readonly attachments: CynoAttachments;
   /** Um processo por conversa. */
@@ -210,11 +225,13 @@ export class CynoService {
 
   private constructor(
     private readonly deps: CynoServiceDeps,
-    private settings: CynoSettings,
-  ) {
+    private settings: CynoSettings, libraryItems: MediaItem[]) {
     this.log = deps.log.child({ cyno: true });
     this.paths = platformPaths(deps.dataDir);
-    this.attachments = new CynoAttachments(path.join(this.paths.cynoDir, "uploads"), async () => [this.paths.cynoDir, ...(this.conversations?.all() ?? []).filter((item) => item.own).map((item) => this.folderOf(item.logAgentId))]);
+    const libraryDir = path.join(this.paths.cynoDir, "library");
+    // A tela dessa biblioteca ainda não existe: quem mostra os arquivos dela é o chat, por isso nada é publicado.
+    this.library = new MediaService(libraryItems, { dir: libraryDir, file: path.join(libraryDir, "media.json"), filesDir: path.join(libraryDir, "files"), queue: this.queue, publish: () => undefined, log: this.log, now: deps.now });
+    this.attachments = new CynoAttachments(path.join(this.paths.cynoDir, "uploads"), async () => [this.paths.cynoDir, ...(this.conversations?.all() ?? []).filter((item) => item.own).map((item) => this.folderOf(item.logAgentId))], this.library);
     this.terminalConfig = { ...deps.terminals, idleMs: deps.idleMs ?? settings.idleMinutes * 60_000, maestroPty: undefined };
     this.agentLog = new AgentLogService({
       paths: { logsDir: this.paths.logsDir, taskLogFile: (logId) => this.paths.logFile(logId) },
@@ -243,6 +260,7 @@ export class CynoService {
       access: () => CYNO_ACCESS,
       promptFor: (agent) => cynoPrompt(agent),
       subagents: false,
+      live: true,
       scope: "platform",
       onTerminalEvent: (agentId, provider, event) => this.usageHistory.observe(agentId, provider, event),
       // Ocioso por tanto tempo = o processo para; a próxima mensagem retoma a conversa.
@@ -273,7 +291,8 @@ export class CynoService {
     } catch {
       // Sem arquivo (ou quebrado): os padrões.
     }
-    const service = new CynoService(deps, settings);
+    const library = await readMediaFile(path.join(paths.cynoDir, "library", "media.json"));
+    const service = new CynoService(deps, settings, library);
     service.conversations = await CynoConversations.open({ file: path.join(paths.cynoDir, CONVERSATIONS_FILE), queue: service.queue, now: deps.now, legacy: await legacySession(paths.cynoDir) });
     service.lanes = new CynoLanes({
       terminals: service.terminals,
@@ -375,7 +394,10 @@ export class CynoService {
   }
 
   async snapshot(): Promise<CynoSnapshot> {
-    return { state: this.state(), entries: await this.agentLog.recentForAgent(this.conversations.active().logAgentId, SNAPSHOT_ENTRIES) };
+    const active = this.conversations.active();
+    const entries = await this.agentLog.recentForAgent(active.logAgentId, SNAPSHOT_ENTRIES);
+    const live = this.live.blocks(active.id);
+    return { state: this.state(), entries, ...(live.length > 0 ? { live } : {}) };
   }
 
   /** Uma página do que veio antes da entrada `before` na conversa aberta (o chat rolou para cima). */
@@ -414,31 +436,28 @@ export class CynoService {
     const page = await this.agentLog.olderForAgent(target.logAgentId, "~", FILES_ENTRIES_MAX, (entry) => entry.kind === "chat" && (entry.attachments?.length ?? 0) > 0);
     const files = page.entries.flatMap((entry) => (entry.kind === "chat" ? (entry.attachments ?? []).map((file) => ({ ...file, at: entry.at })) : []));
     const marked = await Promise.all(files.map(async (file) => ((await this.attachments.isDeleted(file.id)) ? { ...file, deleted: true } : file)));
-    return marked.reverse();
+    // O mesmo arquivo pode ter voltado em mais de uma resposta: na lista aparece uma vez, a mais recente.
+    return marked.reverse().filter((file, index, all) => all.findIndex((other) => other.id === file.id) === index);
   }
 
-  /** Mostra um anexo, selecionado, no gerenciador de arquivos deste computador. */
-  async revealAttachment(id: string): Promise<void> {
-    const file = await this.attachments.locate(id);
-    if (!file) throw new HttpError(404, "Anexo não encontrado");
-    await this.reveal({ path: file, kind: "file" });
-  }
-
-  /** Abre a pasta onde ficam as cópias dos arquivos de uma conversa. */
-  async revealConversationFiles(id: string): Promise<void> {
-    const target = this.conversations.get(id);
-    if (!target) throw new HttpError(404, "Conversa não encontrada");
-    const folder = path.join(target.own ? this.folderOf(target.logAgentId) : this.paths.cynoDir, "anexos");
-    if (!(await stat(folder).catch(() => undefined))) throw new HttpError(404, "Esta conversa não tem pasta de arquivos");
-    await this.reveal({ path: folder, kind: "folder" });
-  }
-
-  private async reveal(target: Parameters<Revealer>[0]): Promise<void> {
-    try {
-      await (this.deps.reveal ?? showInFileManager)(target);
-    } catch (error) {
-      this.log.warn({ err: error }, "não foi possível abrir o gerenciador de arquivos");
-      throw new HttpError(500, "Não deu para abrir a pasta neste computador");
+  /** Salva uma cópia, com o nome de verdade, nos Downloads deste computador e a mostra selecionada. */
+  async saveAttachmentCopy(id: string): Promise<string> {
+    const found = await this.attachments.find(id);
+    if (!found) throw new HttpError(404, "Anexo não encontrado");
+    const folder = this.deps.downloadsDir ?? path.join(homedir(), "Downloads");
+    await mkdir(folder, { recursive: true });
+    const { name: stem, ext } = path.parse(found.meta.name);
+    for (let attempt = 1; ; attempt += 1) {
+      const target = path.join(folder, attempt === 1 ? found.meta.name : `${stem} (${attempt})${ext}`);
+      try {
+        await copyFile(found.file, target, constants.COPYFILE_EXCL);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "EEXIST" && attempt < 1000) continue;
+        throw new HttpError(500, "Não deu para salvar a cópia nos Downloads");
+      }
+      // A cópia já está salva: se o gerenciador de arquivos não abrir, o nome ainda volta para a tela.
+      await (this.deps.reveal ?? showInFileManager)({ path: target, kind: "file" }).catch((error: unknown) => this.log.warn({ err: error }, "não foi possível mostrar a cópia salva"));
+      return path.basename(target);
     }
   }
 
@@ -963,6 +982,7 @@ export class CynoService {
     this.offMural?.();
     clearInterval(this.digestTimer);
     clearInterval(this.sweepTimer);
+    this.live.close();
     this.cards.close();
     this.requests.close();
     this.joints.close();
@@ -1045,9 +1065,12 @@ export class CynoService {
   private onTerminalEvent(lane: Lane, terminal: TerminalAgent, event: TerminalEvent): void {
     if (this.closed) return;
     const conversation = this.currentConversation(lane.conversationId);
+    this.live.apply(conversation.id, event);
     switch (event.type) {
       case "turn_start": {
         lane.bridge?.close("Turno encerrado");
+        lane.written = new Set();
+        lane.produced = new Set();
         const logId = conversationLogId(conversation.logAgentId, this.deps.now());
         lane.bridge = terminalLogBridge(runnerLogHooks(this.agentLog, { taskId: logId, agentId: conversation.logAgentId, provider: terminal.provider }, () => !this.closed));
         this.emitStatus();
@@ -1065,6 +1088,7 @@ export class CynoService {
         // Turno de uma pergunta de Maestro (`ask_cyno`): a resposta vai ao Maestro e ao chat como linha discreta, sem balão.
         const tag = event.tag;
         if (tag?.startsWith(ASK_TAG_PREFIX)) this.origin.run(conversation.id, () => this.requests.settleAskTurn(tag.slice(ASK_TAG_PREFIX.length), event.ok, text));
+        else if (event.ok && (lane.written?.size || lane.produced?.size)) void this.replyWithFiles(conversation.id, lane.agentId, text, lane.written ?? new Set(), lane.produced ?? new Set());
         else if (event.ok && text) this.chat({ kind: "chat", from: "agent", text }, conversation.id);
         else if (!event.ok) {
           const block = lane.session.blocked();
@@ -1082,9 +1106,31 @@ export class CynoService {
         this.chat({ kind: "status", status: "failed", message: `A mensagem não chegou ao Cyno: ${event.reason}` }, conversation.id);
         this.emitStatus();
         return;
-      default:
+      case "produced":
+        lane.produced?.add(event.path);
+        return;
+      default: {
+        const file = event.type === "tool_use" && !event.thread ? writtenPath(event.name, event.input) : undefined;
+        if (file) lane.written?.add(file);
         lane.bridge?.handle(event);
+      }
     }
+  }
+
+  /** A resposta de um turno que escreveu arquivos: o que ficou na pasta de trabalho vai junto, para abrir no chat. */
+  private async replyWithFiles(conversationId: string, agentId: string, text: string, written: ReadonlySet<string>, produced: ReadonlySet<string>): Promise<void> {
+    const attachments: CynoAttachment[] = [];
+    try {
+      const title = this.conversations.get(conversationId)?.title ?? "";
+      const folder = cleanFolderName(title) ?? undefined;
+      for (const file of await createdFiles(written, this.folderOf(agentId))) attachments.push(await this.attachments.adopt(file, mimeOfFileName(file) ?? "", folder));
+      // Imagens do gerador do motor: o nome sai sem o carimbo de tempo que ele põe.
+      for (const file of produced) attachments.push(await this.attachments.adopt(file, mimeOfFileName(file) ?? "", folder, { external: true, name: path.basename(file).replace(/_\d{10,}(?=\.\w+$)/, "") }));
+    } catch (error) {
+      this.log.warn({ err: error }, "não foi possível anexar os arquivos criados pelo Cyno");
+    }
+    if (this.closed || (!text && attachments.length === 0)) return;
+    this.chat({ kind: "chat", from: "agent", text, ...(attachments.length > 0 ? { attachments } : {}) }, conversationId);
   }
 
   private blockOf(agentId: string): EngineBlock | undefined {

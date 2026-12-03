@@ -117,7 +117,7 @@ import type {
 } from "@cyno/shared";
 import type { AvulsasCleanupBody, AvulsasCleanupPreview, AvulsasCleanupResult, ProjectDeleteResult } from "@cyno/shared";
 import type { ForYouArchiveSummary, ForYouBatchResponse, ModelSaving, SprintCreateBody, SprintPatchBody, TaskCreateBody, TaskMoveBody, TaskPatchBody, TaskReassignBody } from "@cyno/shared";
-import { TODAY_PATH, type PlatformToday, type TodayView } from "@cyno/shared";
+import { componentsPath, componentInstallPath, type ComponentResponse, type ComponentsResponse, CYNO_LIBRARY_ID, CYNO_LIBRARY_PATH, CYNO_AGENT_ID, TODAY_PATH, type PlatformToday, type TodayView } from "@cyno/shared";
 import { ATTENTION_PATH, ATTENTION_PREFS_PATH, type AttentionPrefs, type AttentionPrefsBody, type AttentionResponse } from "@cyno/shared";
 import { AGENDA_AVAILABILITY_PATH, AGENDA_CHECK_PATH, AGENDA_PATH, type AgendaEvent, type AgendaResponse, type Availability, type CheckAgendaBody, type CreateAgendaEventBody, type SlotCheck, type UpdateAgendaEventBody } from "@cyno/shared";
 import { CONFIRMATIONS_PATH, PROPOSALS_PATH, type Confirmation, type ConfirmationsResponse, type ProposalsResponse, type WorkspaceProposal, CARDS_PATH, CYNO_PATH, CYNO_CONVERSATIONS_PATH, CYNO_HISTORY_PATH, type CynoHistoryResponse, type CynoConversationPreview, type CynoConversationsResponse, SENT_REQUESTS_PATH, WAITING_PATH, type SentRequestsResponse, type Card, type CardsResponse, type CynoMessageResponse, type CynoSnapshot, type CynoState, type WaitingResponse } from "@cyno/shared";
@@ -272,8 +272,7 @@ export const api = {
   getCyno: () => requestJson<CynoSnapshot>(CYNO_PATH),
   sendToCyno: (text: string, attachments: readonly string[] = []) => requestJson<CynoMessageResponse>(`${CYNO_PATH}/messages`, { method: "POST", body: { text, ...(attachments.length > 0 ? { attachments } : {}) } }),
   cynoConversationFiles: (id: string) => requestJson<CynoConversationFilesResponse>(`${CYNO_CONVERSATIONS_PATH}/${segment(id)}/files`),
-  revealCynoAttachment: (id: string) => requestJson<void>(`${CYNO_ATTACHMENTS_PATH}/${segment(id)}/reveal`, { method: "POST" }),
-  revealCynoConversationFiles: (id: string) => requestJson<void>(`${CYNO_CONVERSATIONS_PATH}/${segment(id)}/reveal`, { method: "POST" }),
+  saveCynoAttachmentCopy: (id: string) => requestJson<{ name: string }>(`${CYNO_ATTACHMENTS_PATH}/${segment(id)}/copy`, { method: "POST" }),
   deleteCynoAttachment: (id: string) => requestJson<void>(`${CYNO_ATTACHMENTS_PATH}/${segment(id)}`, { method: "DELETE" }),
   cynoNewConversation: () => requestJson<CynoState>(`${CYNO_PATH}/new-conversation`, { method: "POST" }),
   /** A página de entradas da conversa aberta que vem antes da entrada `before` (o chat rolou para cima). */
@@ -359,6 +358,9 @@ export const api = {
   /** "Tentar agora" com um motor sem cota (as tarefas paradas andam; se ainda faltar cota, voltam a esperar). */
   /** Tela Motores: o estado detectado dos cinco motores conhecidos. */
   getEngineStatus: () => requestJson<EngineStatusResponse>(ENGINE_STATUS_PATH),
+  /** Programas que o Cyno usa: o estado (`fresh` confere o computador de novo) e o pedido de download, já confirmado na tela. */
+  getComponents: (fresh = false) => requestJson<ComponentsResponse>(componentsPath(fresh)),
+  installComponent: (id: string) => requestJson<ComponentResponse>(componentInstallPath(id), { method: "POST", body: { confirm: true } }),
   /** Contas dos motores (Claude Code e Antigravity): lista (padrão + extras com `loggedIn`), criar, renomear e apagar. */
   listEngineAccounts: () => requestJson<EngineAccountsResponse>(ENGINE_ACCOUNTS_PATH),
   createEngineAccount: (body: CreateEngineAccountBody) => requestJson<EngineAccountResponse>(ENGINE_ACCOUNTS_PATH, { method: "POST", body }),
@@ -683,7 +685,7 @@ export const api = {
   updateMedia: (id: string, body: UpdateMediaBody) => requestJson<MediaItem>(`${ws()}/media/${segment(id)}`, { method: "PATCH", body }),
   deleteMedia: (id: string) => requestJson<void>(`${ws()}/media/${segment(id)}`, { method: "DELETE" }),
   /** Só leitura: a biblioteca de OUTRO workspace (a tela de Mídia no escopo "Outro workspace" e "Todos"). */
-  listMediaOf: (workspaceId: string) => requestJson<MediaItem[]>(`/api/w/${segment(workspaceId)}/media`),
+  listMediaOf: (workspaceId: string) => requestJson<MediaItem[]>(workspaceId === CYNO_LIBRARY_ID ? CYNO_LIBRARY_PATH : `/api/w/${segment(workspaceId)}/media`),
   /** Quadros do workspace (o mexido por último primeiro): quem cria e atualiza são os agentes. */
   listBoards: () => requestJson<Board[]>(`${ws()}${boardsPath}`),
   updateBoard: (id: string, body: UpdateBoardBody) => requestJson<Board>(`${ws()}${boardPath(id)}`, { method: "PATCH", body }),
@@ -702,7 +704,8 @@ export const api = {
   storageOf: (workspaceId: string) => requestJson<StorageResponse>(`/api/w/${segment(workspaceId)}/storage`),
   refreshStorageOf: (workspaceId: string) => requestJson<StorageResponse>(`/api/w/${segment(workspaceId)}/storage/refresh`, { method: "POST" }),
   /** Os agentes de outro workspace (id e nome), para dizer quem fez cada mídia dele. */
-  agentNamesOf: async (workspaceId: string) => (await requestJson<{ agents: Pick<Agent, "id" | "name" | "avatar">[] }>(`/api/w/${segment(workspaceId)}/office`)).agents,
+  agentNamesOf: async (workspaceId: string): Promise<Pick<Agent, "id" | "name" | "avatar">[]> =>
+    workspaceId === CYNO_LIBRARY_ID ? ([{ id: CYNO_AGENT_ID, name: "Cyno" }] as Pick<Agent, "id" | "name" | "avatar">[]) : (await requestJson<{ agents: Pick<Agent, "id" | "name" | "avatar">[] }>(`/api/w/${segment(workspaceId)}/office`)).agents,
   /** Pastas da biblioteca (caminhos como "Livros/Matemática"; uma pasta vazia também existe). */
   listMediaFolders: async () => (await requestJson<MediaFoldersResponse>(`${ws()}/media/folders`)).folders,
   createMediaFolder: (body: CreateMediaFolderBody) => requestJson<{ folders: string[]; folder: string }>(`${ws()}/media/folders`, { method: "POST", body }),
@@ -716,7 +719,8 @@ export const api = {
 
 /** Endereço do arquivo de uma mídia (aceita Range: o <video> consegue pular); `download` força o download. */
 export function mediaFileUrl(workspaceId: string, mediaId: string, download = false): string {
-  return `/api/w/${segment(workspaceId)}/media/${segment(mediaId)}/file${download ? "?download=1" : ""}`;
+  const base = workspaceId === CYNO_LIBRARY_ID ? CYNO_LIBRARY_PATH : `/api/w/${segment(workspaceId)}/media`;
+  return `${base}/${segment(mediaId)}/file${download ? "?download=1" : ""}`;
 }
 
 /**
