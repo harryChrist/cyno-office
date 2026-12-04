@@ -22,6 +22,8 @@ export type Lane = {
   written?: Set<string> | undefined;
   /** Os que o motor gerou no cache dele (imagens). */
   produced?: Set<string> | undefined;
+  /** Os que uma ferramenta de workspace criou a pedido do Cyno (caminho -> nome). */
+  delivered?: Map<string, string> | undefined;
 };
 
 export type LanesDeps = {

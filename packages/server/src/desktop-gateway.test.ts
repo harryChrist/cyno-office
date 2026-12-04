@@ -6,7 +6,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
-import { applyDesktopDefaults, DEFAULT_DESKTOP_WEB_PORT, resolveDesktopWebDir, resolveDesktopWebPort, sameFilePath, stripWindowsVerbatimPrefix } from "./desktop-entry";
+import { applyDesktopDefaults, DEFAULT_DESKTOP_WEB_PORT, isParentPipe, resolveDesktopWebDir, resolveDesktopWebPort, sameFilePath, stripWindowsVerbatimPrefix } from "./desktop-entry";
 import { DESKTOP_GATEWAY_HOST, isProxyPath, startDesktopGateway, type DesktopGateway } from "./desktop-gateway";
 
 type Cleanup = () => Promise<void>;
@@ -321,5 +321,17 @@ describe("desktop-entry helpers", () => {
     expect(resolveDesktopWebPort({ WEB_PORT: "4000" })).toBe(4000);
     expect(() => resolveDesktopWebPort({ WEB_PORT: "0" })).toThrow(/WEB_PORT inválido/);
     expect(() => resolveDesktopWebPort({ WEB_PORT: "abc" })).toThrow(/WEB_PORT inválido/);
+  });
+});
+
+describe("cano do processo pai", () => {
+  const kind = (...yes: string[]) => ({ isFIFO: () => yes.includes("fifo"), isSocket: () => yes.includes("socket"), isFile: () => yes.includes("file"), isCharacterDevice: () => yes.includes("char") });
+
+  it("reconhece o cano no Linux e no Windows (onde o fstat não diz o tipo), sem confundir com arquivo ou NUL", () => {
+    expect(isParentPipe(kind("fifo"), "linux")).toBe(true);
+    expect(isParentPipe(kind(), "linux")).toBe(false);
+    expect(isParentPipe(kind(), "win32")).toBe(true);
+    expect(isParentPipe(kind("file"), "win32")).toBe(false);
+    expect(isParentPipe(kind("char"), "win32")).toBe(false);
   });
 });

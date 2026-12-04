@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { ToolFiles } from "../protocol";
 import { useTestApp } from "../../dev/test-app";
 import { maestroToolBridge, type ScopedHost } from "./scoped";
 
@@ -82,6 +83,25 @@ describe("ponte do Cyno para ferramentas do Maestro (maestroToolBridge)", () => 
     });
     expect(bad.isError).toBe(true);
     expect(bad.text).toMatch(/^Invalid arguments for save_note:/);
+  });
+
+  it("mídia do workspace: buscar o arquivo leva a cópia para quem pediu, e show_workspace_media entrega no chat", async () => {
+    const test = await setupApp();
+    const taken: ToolFiles[] = [];
+    const tools = maestroToolBridge({ workspaces: test.workspaces, simulated: true, takeFiles: async (files) => void taken.push(files) });
+    const call = async (name: string, args: object) => {
+      const tool = tools.find((candidate) => candidate.name === name)!;
+      return tool.call(tool.input.parse(args));
+    };
+    const runtime = test.workspaces.find("principal")!;
+    const item = await runtime.media.addBuffer(Buffer.from("# Plano"), "text/markdown", { title: "Plano", createdBy: "maestro", origin: "arquivo", fileName: "plano.md" });
+    const copied = await call("use_workspace_tool", { workspace: "principal", tool: "media_get_file", args: { id: item.id } });
+    expect(copied.isError).toBeFalsy();
+    expect(taken[0]!.previews![0]!.relative).toMatch(/^midia\//);
+    expect(taken[0]!.delivered).toBeUndefined();
+    expect((await call("show_workspace_media", { workspace: "principal", id: item.id })).isError).toBeFalsy();
+    expect(taken[1]!.delivered).toEqual([{ file: runtime.media.fileOf(item), name: "plano.md" }]);
+    expect((await call("show_workspace_media", { workspace: "principal", id: "M-9999" })).isError).toBe(true);
   });
 
   it("ferramenta excluída ou inexistente devolve isError com 'No tool' tanto em workspace_tools quanto em use_workspace_tool", async () => {

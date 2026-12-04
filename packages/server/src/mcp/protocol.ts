@@ -10,7 +10,13 @@ import { errorMessage } from "../util/text";
  */
 
 /** `content`: blocos MCP prontos (ferramentas de conector repassam os do servidor externo); senão vira um bloco de texto. */
-export type McpToolResult = { text: string; isError?: boolean; content?: unknown[] };
+export type McpToolResult = { text: string; isError?: boolean; content?: unknown[]; files?: ToolFiles };
+
+/**
+ * Arquivos que a ferramenta criou para quem a chamou (não vão ao modelo): `delivered` é o que o dono deve receber;
+ * `previews`, cópias para o agente olhar, no caminho relativo que o texto cita. Quem usa é a ponte do Cyno.
+ */
+export type ToolFiles = { delivered?: { file: string; name: string }[]; previews?: { file: string; relative: string }[] };
 
 export type McpTool = {
   name: string;

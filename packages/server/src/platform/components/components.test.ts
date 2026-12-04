@@ -11,7 +11,7 @@ import { RUNTIMES } from "../../library/apps/runtimes";
 import { BROWSER_MISSING_MESSAGE, chromiumTarget } from "../../workspace/browser/playwright";
 import { componentsFor, type ComponentDef, type ComponentDownload } from "./catalog";
 import { packageManagerOf, type ComponentProbe } from "./detect";
-import { ComponentsService, versionAtLeast, type ComponentsOptions } from "./service";
+import { ComponentsService, downloadFailure, versionAtLeast, type ComponentsOptions } from "./service";
 
 const dirs: string[] = [];
 afterEach(async () => {
@@ -138,6 +138,12 @@ describe("baixar um componente", () => {
     await target.install("navegador");
     await target.idle();
     expect((await first(target)).state).toBe("ready");
+  });
+
+  it("diz o motivo de verdade quando o fetch falha, e explica o de certificado", () => {
+    const failed = (code: string) => new TypeError("fetch failed", { cause: Object.assign(new Error("tls"), { code }) });
+    expect(downloadFailure(failed("UNABLE_TO_VERIFY_LEAF_SIGNATURE"))).toContain("NODE_USE_SYSTEM_CA=1");
+    expect(downloadFailure(failed("ENOTFOUND"))).toBe("o download não terminou (ENOTFOUND); confira a internet e tente de novo");
   });
 
   it("falha com explicação sem espaço em disco e com o servidor fora", async () => {

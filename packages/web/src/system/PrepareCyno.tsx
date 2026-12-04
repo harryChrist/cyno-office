@@ -77,32 +77,35 @@ function PrepareDialog() {
         <p className="prepare__lead">
           {step === "done" ? "O Cyno tem o que precisa para trabalhar." : "Veja o que o Cyno usa. O que ele baixa fica na pasta dele e não mexe nos programas do seu computador."}
         </p>
-        <section className="prepare__list" aria-label="Necessário">
-          <h3 className="prepare__group">Necessário</h3>
-          {required.map((component) => (
-            <ComponentRow key={component.id} component={component} />
-          ))}
-          {engine && (
-            <div className="prepare__item" data-testid="prepare-engines">
-              <strong className="prepare__name">Motor de IA</strong>
-              <span className="prepare__text">{engine.line}</span>
-              {!engine.found && (
-                <button type="button" className="ui-button ui-button--secondary ui-button--small prepare__engines" onClick={openEngines}>
-                  Instalar em Motores
-                </button>
-              )}
-            </div>
-          )}
-        </section>
-        {recommended.length > 0 && (
-          <section className="prepare__list" aria-label="Recomendados">
-            <h3 className="prepare__group">Recomendados</h3>
-            {recommended.map((component) => {
-              const selectable = component.method === "download" && (component.state === "missing" || component.state === "error");
-              return <ComponentRow key={component.id} component={component} {...(selectable ? { choose: { checked: !unchecked.has(component.id), onToggle: () => toggle(component.id) } } : {})} />;
-            })}
+        {/* Só a lista rola: o título e os botões ficam sempre à vista. */}
+        <div className="prepare__body">
+          <section className="prepare__list" aria-label="Necessário">
+            <h3 className="prepare__group">Necessário</h3>
+            {required.map((component) => (
+              <ComponentRow key={component.id} component={component} />
+            ))}
+            {engine && (
+              <div className="prepare__item" data-testid="prepare-engines">
+                <strong className="prepare__name">Motor de IA</strong>
+                <span className="prepare__text">{engine.line}</span>
+                {!engine.found && (
+                  <button type="button" className="ui-button ui-button--secondary ui-button--small prepare__engines" onClick={openEngines}>
+                    Instalar em Motores
+                  </button>
+                )}
+              </div>
+            )}
           </section>
-        )}
+          {recommended.length > 0 && (
+            <section className="prepare__list" aria-label="Recomendados">
+              <h3 className="prepare__group">Recomendados</h3>
+              {recommended.map((component) => {
+                const selectable = component.method === "download" && (component.state === "missing" || component.state === "error");
+                return <ComponentRow key={component.id} component={component} {...(selectable ? { choose: { checked: !unchecked.has(component.id), onToggle: () => toggle(component.id) } } : {})} />;
+              })}
+            </section>
+          )}
+        </div>
         {error && (
           <p className="prepare__status prepare__status--error" role="alert">
             {error}

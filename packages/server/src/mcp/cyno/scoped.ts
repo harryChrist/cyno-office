@@ -1,7 +1,7 @@
 import { findMaestroAgent, type OfficeState, type Workspace } from "@cyno/shared";
 import { z } from "zod";
 import type { WorkspaceRuntime } from "../../workspace/runtime";
-import { defineTool, toolInputSchema, type McpTool, type McpToolResult } from "../protocol";
+import { defineTool, toolInputSchema, type McpTool, type McpToolResult, type ToolFiles } from "../protocol";
 import { agentTools } from "../agent-tools";
 import { manageTools } from "../manage-tools";
 import { findByRef, structureTools } from "../structure-tools";
@@ -23,6 +23,8 @@ export type ScopedHost = {
   simulated: boolean;
   /** `open_request` pela ponte: abre o pedido sem passar por um turno do Maestro e passa a acompanhá-lo. */
   openRequest?: (workspaceId: string, input: { title: string; description: string }) => string;
+  /** O que uma ferramenta usada pela ponte criou (imagem, prévia): o Cyno leva para a conversa e para a pasta dele. */
+  takeFiles?: (files: ToolFiles) => Promise<void>;
 };
 
 /** Ferramentas que criam trabalho: pela ponte, o `request_id` é obrigatório (senão cairiam no pedido que o Maestro está tocando). */
@@ -227,6 +229,7 @@ export function maestroToolBridge(host: ScopedHost): McpTool[] {
           return { text: `Pass request_id: open one first with use_workspace_tool(tool: "open_request") and use the id it returns.`, isError: true };
         }
         const result = await real.call(parsed.data);
+        if (result.files && !result.isError) await host.takeFiles?.(result.files);
         return result.text.length > BRIDGE_RESULT_MAX_CHARS ? { ...result, text: `${result.text.slice(0, BRIDGE_RESULT_MAX_CHARS - 1)}…` } : result;
       } catch (error) {
         return { text: error instanceof Error ? error.message : String(error), isError: true };
@@ -234,5 +237,21 @@ export function maestroToolBridge(host: ScopedHost): McpTool[] {
     },
   });
 
-  return [help, use];
+  const show = defineTool({
+    name: "show_workspace_media",
+    description:
+      "Shows the owner, in this chat, one item of a workspace media library (image, video, audio, document...): it goes attached to your reply. Use it when they ask to see or receive something that is already in a library. An image you create now with media_render_html (through use_workspace_tool) already goes by itself.",
+    input: z.object({ workspace: workspaceField, id: z.string().trim().regex(/^M-\d{4,}$/, 'Use the media id, e.g. "M-0001"') }),
+    call: async ({ workspace, id }): Promise<McpToolResult> => {
+      const found = findByRef(host.workspaces.list(), workspace);
+      const runtime = found ? host.workspaces.find(found.id) : undefined;
+      if (!found || !runtime) return { text: `No workspace "${workspace}". Use list_workspaces.`, isError: true };
+      const item = runtime.media.find(id);
+      if (!item) return { text: `Media ${id} does not exist in workspace "${found.name}" (see use_workspace_tool media_list).`, isError: true };
+      await host.takeFiles?.({ delivered: [{ file: runtime.media.fileOf(item), name: item.fileName }] });
+      return { text: `“${item.title}” goes attached to your reply. Do not repeat its path.` };
+    },
+  });
+
+  return [help, use, show];
 }

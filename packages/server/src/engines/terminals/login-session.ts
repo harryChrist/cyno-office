@@ -5,6 +5,7 @@ import { HttpError } from "../../platform/http/errors";
 import { sanitizeChildEnv } from "./env";
 import type { EngineBinary } from "./engines";
 import { loadNodePty, type PtyProcess, type PtySpawnFn } from "./pty-terminal";
+import { killPty } from "../../platform/os";
 
 /** Buffer de replay da sessão de login (~64 KiB, sempre respeitando fronteiras UTF-8). */
 export const LOGIN_REPLAY_BYTES = 64 * 1024;
@@ -272,7 +273,7 @@ export class LoginSession {
     this.killing = true;
     this.clearTimers();
     try {
-      this.pty.kill("SIGTERM");
+      killPty(this.pty, "SIGTERM");
     } catch {
       // processo já saiu
       this.finish(null);

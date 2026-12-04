@@ -38,6 +38,9 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
 ### Corrigido
 
+- **O Cyno mostra no chat o que já está na Mídia de um workspace** (`show_workspace_media`) e consegue ler a cópia de um arquivo que busca lá.\n- **Imagens criadas pelo Cyno num workspace** (a partir de HTML) agora aparecem no chat dele, e a prévia fica na pasta onde ele consegue conferir.
+- **Windows: o terminal do Maestro não ligava** ("File not found:"): o programa (`claude`, `agy`, `freebuff`) agora é achado no PATH com a extensão.\n- **Windows: encerrar os terminais.** O Maestro, o Freebuff e o login dos motores mandavam um sinal que o Windows recusa: o processo ficava aberto e, se ainda estivesse subindo, o erro podia derrubar o servidor.
+- **Windows: servidor sozinho depois de o app cair.** O servidor do app agora percebe quando o programa que o abriu morre e encerra, liberando as portas.
 - **A gaveta do Cyno ficava cortada pela barra lateral em janelas estreitas:** agora ela começa depois da barra, e a coluna de conversas continua visível, mais fina.
 - **O Maestro gravava qualquer nome de modelo ao trocar o de um agente:** `set_agent_model` agora confere o modelo na lista que o motor informou (Claude Code, Antigravity) antes de gravar em qualquer agente do time e, se não existir, responde com as opções em vez de deixar o erro só aparecer na próxima tarefa. Sem lista (vazia ou de texto livre), não bloqueia.
 

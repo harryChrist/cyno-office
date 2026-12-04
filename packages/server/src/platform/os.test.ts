@@ -1,6 +1,6 @@
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import {
+import { ptyExecutable, killPty,
   defaultShell,
   detachedSpawnOptions,
   dirSymlinkType,
@@ -146,5 +146,31 @@ describe("platform/os (portabilidade Linux e Windows)", () => {
     expect(isPathInside("C:\\Users\\Ana\\Projeto2", "C:\\Users\\Ana\\Projeto", { platform: "win32" })).toBe(false);
     expect(isPathInside("D:\\Users\\Ana\\Projeto\\src", "C:\\Users\\Ana\\Projeto", { platform: "win32" })).toBe(false);
     expect(samePath("C:\\Users\\Ana\\Dados", "c:\\users\\ana\\dados", "win32")).toBe(true);
+  });
+});
+
+describe("killPty", () => {
+  it("manda o sinal no Linux; no Windows encerra sem sinal (a biblioteca recusa)", () => {
+    const calls: unknown[][] = [];
+    const pty = { kill: (...args: unknown[]) => void calls.push(args) };
+    killPty(pty, "SIGHUP", "linux");
+    killPty(pty, "SIGKILL", "win32");
+    expect(calls).toEqual([["SIGHUP"], []]);
+  });
+});
+
+describe("ptyExecutable", () => {
+  const exists = (...files: string[]) => (candidate: string) => files.includes(candidate.toLowerCase());
+  const env = { Path: "C:\\nada;C:\\bin", PATHEXT: ".EXE;.CMD" };
+
+  it("no Windows completa o caminho e a extensão (o pty não procura `claude` -> `claude.exe`)", () => {
+    expect(ptyExecutable("claude", env, "C:\\w", "win32", exists("c:\\bin\\claude.exe")).toLowerCase()).toBe("c:\\bin\\claude.exe");
+    expect(ptyExecutable("freebuff", env, "C:\\w", "win32", exists("c:\\bin\\freebuff.cmd")).toLowerCase()).toBe("c:\\bin\\freebuff.cmd");
+    expect(ptyExecutable("C:\\x\\agy", env, "C:\\w", "win32", exists("c:\\x\\agy.exe")).toLowerCase()).toBe("c:\\x\\agy.exe");
+  });
+
+  it("sem achar, ou fora do Windows, devolve o que veio", () => {
+    expect(ptyExecutable("claude", env, "C:\\w", "win32", () => false)).toBe("claude");
+    expect(ptyExecutable("claude", { PATH: "/usr/bin" }, "/w", "linux", () => true)).toBe("claude");
   });
 });

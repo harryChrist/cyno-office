@@ -456,7 +456,7 @@ Os **modelos padrão** só preenchem o que nasce: o global vale para workspaces 
 
 O Cyno confere os programas que usa: o **navegador dele** (necessário) e, como recomendados, **git**, **ffmpeg** e **uv**. Faltando o necessário, ao abrir aparece a tela **Preparando o Cyno**; o mesmo fica em **Configurações › Sistema › Componentes**. O que já está no computador vale (menos o navegador no Windows: lá só vale o do Cyno, nunca o Chrome ou o Edge, nem os logins deles).
 
-- **Windows:** o app baixa o que faltar (os recomendados têm caixinha) para a própria pasta; o arquivo só é usado se bater com o sha256 fixado. As cópias entram no fim do `PATH` do Cyno, então os agentes também as enxergam.
+- **Windows:** o app baixa o que faltar (os recomendados têm caixinha) para a própria pasta; o arquivo só é usado se bater com o sha256 fixado. Em rede que inspeciona o HTTPS (firewall ou antivírus de empresa), o app instalado funciona porque usa os certificados do Windows; rodando pelo código-fonte, inicie com `NODE_USE_SYSTEM_CA=1`. As cópias entram no fim do `PATH` do Cyno, então os agentes também as enxergam.
 - **Linux e Mac** (rodando pelo código-fonte): a tela mostra o comando da sua distribuição, ou do Homebrew, para copiar. O Cyno nunca roda esses comandos. **Conferir de novo** relê o computador. No Linux o `uv` é baixado.
 - **Continuar sem** abre o app assim mesmo (a tela volta na próxima abertura, se o necessário ainda faltar).
 

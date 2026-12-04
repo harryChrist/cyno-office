@@ -407,6 +407,16 @@ describe("CynoService: sob demanda", () => {
     await expect(readFile(found[0]!, "utf8")).rejects.toThrow();
   });
 
+  it("imagem criada por ferramenta de workspace: a prévia vai para a pasta do Cyno e a imagem chega ao chat", async () => {
+    const test = await setup();
+    await say(test, "[capa] faz uma capa");
+    const attached = async () => (await snapshot(test)).entries.flatMap((entry) => (entry.kind === "chat" ? (entry.attachments ?? []) : [])).map((item) => item.name);
+    await expect.poll(attached, { timeout: 30_000 }).toEqual(["Capa.png"]);
+    const reply = (await snapshot(test)).entries.find((entry) => entry.kind === "chat" && (entry.attachments?.length ?? 0) > 0);
+    const relative = /"(previa\/[^"]+)"/.exec(reply?.kind === "chat" ? reply.text : "")![1]!;
+    expect((await readFile(path.join(test.dataDir, "platform", "cyno", relative))).length).toBeGreaterThan(0);
+  });
+
   it("entregas: o que o Cyno criou aparece na raiz Entregas dos Arquivos, na Mídia do Cyno e pode ser trazido para um workspace", async () => {
     const test = await setup();
     const folder = path.join(test.dataDir, "platform", "cyno");

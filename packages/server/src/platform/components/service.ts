@@ -298,7 +298,7 @@ export class ComponentsService {
     } catch (error) {
       await rm(partial, { force: true });
       if (stalled.signal.aborted) throw new Error("o download parou de responder; confira a internet e tente de novo", { cause: error });
-      throw new Error(`o download não terminou (${errorMessage(error)}); confira a internet e tente de novo`, { cause: error });
+      throw new Error(downloadFailure(error), { cause: error });
     } finally {
       clearTimeout(timer);
     }
@@ -320,6 +320,20 @@ export class ComponentsService {
       await rm(path.join(this.options.root, name), { recursive: true, force: true }).catch(() => undefined);
     }
   }
+}
+
+/** O certificado que chegou não bate com as raízes que o Node conhece. */
+const CERTIFICATE_CODES = new Set(["UNABLE_TO_VERIFY_LEAF_SIGNATURE", "UNABLE_TO_GET_ISSUER_CERT_LOCALLY", "UNABLE_TO_GET_ISSUER_CERT", "SELF_SIGNED_CERT_IN_CHAIN", "DEPTH_ZERO_SELF_SIGNED_CERT"]);
+
+/** O `fetch` só diz "fetch failed": o motivo de verdade vem em `cause`. */
+export function downloadFailure(error: unknown): string {
+  let deepest: unknown = error;
+  while (deepest instanceof Error && deepest.cause) deepest = deepest.cause;
+  const code = (deepest as NodeJS.ErrnoException | undefined)?.code;
+  if (code && CERTIFICATE_CODES.has(code)) {
+    return "o certificado do site não foi reconhecido. Isso costuma ser a rede ou um antivírus inspecionando o HTTPS: o app instalado usa os certificados do sistema; rodando pelo código-fonte, inicie com NODE_USE_SYSTEM_CA=1";
+  }
+  return `o download não terminou (${code ?? errorMessage(deepest)}); confira a internet e tente de novo`;
 }
 
 async function sha256Of(file: string): Promise<string> {

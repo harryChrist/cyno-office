@@ -22,8 +22,11 @@
 
 .prepare__card {
   width: min(480px, 100%);
-  display: grid;
-  justify-items: center;
+  /* Cabe na janela: quem passa da altura rola dentro de .prepare__body. */
+  max-height: calc(100dvh - 48px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   gap: 10px;
   padding: 28px 24px 24px;
   background: var(--ui-surface-solid);
@@ -47,8 +50,23 @@
   color: var(--ui-text-2);
 }
 
+.prepare__card > :not(.prepare__body) {
+  flex-shrink: 0;
+}
+
+.prepare__body {
+  align-self: stretch;
+  flex: 0 1 auto;
+  min-height: 120px;
+  overflow-y: auto;
+  display: grid;
+  gap: 10px;
+  /* Folga para a barra de rolagem e o anel de foco não cortarem os itens. */
+  margin: 0 -8px;
+  padding: 0 8px 2px;
+}
+
 .prepare__list {
-  justify-self: stretch;
   display: grid;
   gap: 10px;
   margin-top: 8px;
@@ -164,7 +182,7 @@
 }
 
 .prepare__actions {
-  justify-self: stretch;
+  align-self: stretch;
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;

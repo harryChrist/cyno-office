@@ -1,5 +1,5 @@
 import { execFile as nodeExecFile } from "node:child_process";
-import { existsSync } from "node:fs";
+import { statSync, existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -176,6 +176,42 @@ export function executableCandidates(command: string, env: NodeJS.ProcessEnv = p
   const lower = command.toLowerCase();
   if (exts.some((ext) => lower.endsWith(ext))) return [command];
   return [...exts.map((ext) => `${command}${ext}`), command];
+}
+
+const isRegularFile = (file: string): boolean => {
+  try {
+    return statSync(file).isFile();
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * O programa como o terminal (pty) do Windows precisa: caminho completo e com a extensão. Ele não completa `claude` para
+ * `claude.exe` ao procurar no PATH (falha com "File not found:"), coisa que o `spawn` do Node faz. Fora do Windows, ou
+ * quando não acha, devolve o que veio.
+ */
+export function ptyExecutable(file: string, env: NodeJS.ProcessEnv, cwd: string, platform: NodeJS.Platform = process.platform, isFile: (candidate: string) => boolean = isRegularFile): string {
+  if (!isWindows(platform)) return file;
+  const names = executableCandidates(file, env, platform);
+  const folders = /[\\/]/.test(file) ? [cwd] : readPathEnv(env, platform).split(pathDelimiter(platform)).filter(Boolean);
+  for (const folder of folders) {
+    for (const name of names) {
+      const candidate = path.win32.resolve(folder, name);
+      if (isFile(candidate)) return candidate;
+    }
+  }
+  return file;
+}
+
+/**
+ * Encerra o processo de um terminal (pty). No Windows a biblioteca recusa sinal (`Signals not supported on windows`):
+ * com o terminal já de pé o erro vem na hora (e o processo ficava aberto); com ele ainda subindo, o erro estoura depois,
+ * fora de qualquer `try`, e derruba o servidor. Lá o encerramento é sem sinal.
+ */
+export function killPty(pty: { kill(signal?: string): void }, signal: "SIGHUP" | "SIGTERM" | "SIGKILL", platform: NodeJS.Platform = process.platform): void {
+  if (isWindows(platform)) pty.kill();
+  else pty.kill(signal);
 }
 
 /** Tipo do symlink de diretório: no Windows usa `"junction"` (não exige privilégio de administrador). */

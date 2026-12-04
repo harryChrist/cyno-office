@@ -93,6 +93,8 @@ import { renderPlatformToday, renderToday } from "../../workspace/today/today-te
 import { activity } from "../../workspace/activity/log";
 import { cynoStructureTools } from "../../mcp/cyno/structure-tools";
 import { maestroToolBridge, scopedGetTeam, scopedStructureTools } from "../../mcp/cyno/scoped";
+import type { ToolFiles } from "../../mcp/protocol";
+import { isPathInside } from "../os";
 import { showInFileManager, type Revealer } from "../system/reveal";
 import { attachmentNote, CynoAttachments } from "./attachments";
 import { mimeOfFileName } from "../../workspace/media/sniff";
@@ -762,9 +764,36 @@ export class CynoService {
 
   /** Estrutura: as do Maestro com `workspace`, as só do Cyno e as perigosas (que apenas registram o pedido de OK). */
   private structureToolList(): McpTool[] {
-    const host = { workspaces: this.deps.workspaces, simulated: this.deps.simulated === true, openRequest: (workspaceId: string, input: { title: string; description: string }) => this.requests.openDirect(workspaceId, input) };
+    const host = {
+      workspaces: this.deps.workspaces,
+      simulated: this.deps.simulated === true,
+      openRequest: (workspaceId: string, input: { title: string; description: string }) => this.requests.openDirect(workspaceId, input),
+      takeFiles: (files: ToolFiles) => this.takeToolFiles(files),
+    };
     const scoped = scopedStructureTools(host);
     return [...scoped.tools, scoped.roomOptions, scopedGetTeam(host), ...maestroToolBridge(host), ...cynoStructureTools(this.structure.toolDeps())];
+  }
+
+  /**
+   * O que uma ferramenta de workspace criou durante um turno do Cyno: a prévia é copiada para a pasta dele (o texto da
+   * ferramenta cita o caminho relativo à pasta de quem olha) e a entrega vai junto da resposta, no chat.
+   */
+  private async takeToolFiles(files: ToolFiles): Promise<void> {
+    const conversation = this.currentConversation();
+    const lane = this.lanes.all().find((candidate) => candidate.conversationId === conversation.id);
+    if (!lane) return;
+    for (const entry of files.delivered ?? []) lane.delivered?.set(entry.file, entry.name);
+    const folder = this.folderOf(lane.agentId);
+    for (const preview of files.previews ?? []) {
+      const target = path.resolve(folder, preview.relative);
+      if (!isPathInside(target, folder, { strict: true })) continue;
+      try {
+        await mkdir(path.dirname(target), { recursive: true });
+        await copyFile(preview.file, target);
+      } catch (error) {
+        this.log.warn({ err: error }, "não foi possível copiar a prévia para a pasta do Cyno");
+      }
+    }
   }
 
   // ---------- Confirmações e propostas (rotas do dono) ----------
@@ -1071,6 +1100,7 @@ export class CynoService {
         lane.bridge?.close("Turno encerrado");
         lane.written = new Set();
         lane.produced = new Set();
+        lane.delivered = new Map();
         const logId = conversationLogId(conversation.logAgentId, this.deps.now());
         lane.bridge = terminalLogBridge(runnerLogHooks(this.agentLog, { taskId: logId, agentId: conversation.logAgentId, provider: terminal.provider }, () => !this.closed));
         this.emitStatus();
@@ -1088,7 +1118,7 @@ export class CynoService {
         // Turno de uma pergunta de Maestro (`ask_cyno`): a resposta vai ao Maestro e ao chat como linha discreta, sem balão.
         const tag = event.tag;
         if (tag?.startsWith(ASK_TAG_PREFIX)) this.origin.run(conversation.id, () => this.requests.settleAskTurn(tag.slice(ASK_TAG_PREFIX.length), event.ok, text));
-        else if (event.ok && (lane.written?.size || lane.produced?.size)) void this.replyWithFiles(conversation.id, lane.agentId, text, lane.written ?? new Set(), lane.produced ?? new Set());
+        else if (event.ok && (lane.written?.size || lane.produced?.size || lane.delivered?.size)) void this.replyWithFiles(conversation.id, lane.agentId, text, lane.written ?? new Set(), lane.produced ?? new Set(), lane.delivered ?? new Map());
         else if (event.ok && text) this.chat({ kind: "chat", from: "agent", text }, conversation.id);
         else if (!event.ok) {
           const block = lane.session.blocked();
@@ -1118,13 +1148,14 @@ export class CynoService {
   }
 
   /** A resposta de um turno que escreveu arquivos: o que ficou na pasta de trabalho vai junto, para abrir no chat. */
-  private async replyWithFiles(conversationId: string, agentId: string, text: string, written: ReadonlySet<string>, produced: ReadonlySet<string>): Promise<void> {
+  private async replyWithFiles(conversationId: string, agentId: string, text: string, written: ReadonlySet<string>, produced: ReadonlySet<string>, delivered: ReadonlyMap<string, string>): Promise<void> {
     const attachments: CynoAttachment[] = [];
     try {
       const title = this.conversations.get(conversationId)?.title ?? "";
       const folder = cleanFolderName(title) ?? undefined;
       for (const file of await createdFiles(written, this.folderOf(agentId))) attachments.push(await this.attachments.adopt(file, mimeOfFileName(file) ?? "", folder));
       // Imagens do gerador do motor: o nome sai sem o carimbo de tempo que ele põe.
+      for (const [file, name] of delivered) attachments.push(await this.attachments.adopt(file, mimeOfFileName(file) ?? "", folder, { external: true, name }));
       for (const file of produced) attachments.push(await this.attachments.adopt(file, mimeOfFileName(file) ?? "", folder, { external: true, name: path.basename(file).replace(/_\d{10,}(?=\.\w+$)/, "") }));
     } catch (error) {
       this.log.warn({ err: error }, "não foi possível anexar os arquivos criados pelo Cyno");

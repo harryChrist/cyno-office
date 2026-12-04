@@ -1,4 +1,4 @@
-import { fstatSync, realpathSync } from "node:fs";
+import { fstatSync, realpathSync, type Stats } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { startDesktopGateway, type DesktopGateway } from "./desktop-gateway";
@@ -38,11 +38,21 @@ export function resolveDesktopWebPort(env: NodeJS.ProcessEnv = process.env): num
   return parsed;
 }
 
+type StdinKind = Pick<Stats, "isFIFO" | "isSocket" | "isFile" | "isCharacterDevice">;
+
+/**
+ * A entrada padrão é um cano do processo pai? No Windows o `fstat` de um cano responde "não" para todos os tipos, então
+ * lá vale o que não for arquivo nem dispositivo (o `NUL`).
+ */
+export function isParentPipe(info: StdinKind, platform: NodeJS.Platform = process.platform): boolean {
+  if (info.isFIFO() || info.isSocket()) return true;
+  return platform === "win32" && !info.isFile() && !info.isCharacterDevice();
+}
+
 function hasPipedStdin(): boolean {
   if (process.stdin.isTTY) return false;
   try {
-    const info = fstatSync(0);
-    return info.isFIFO() || info.isSocket();
+    return isParentPipe(fstatSync(0));
   } catch {
     return false;
   }
