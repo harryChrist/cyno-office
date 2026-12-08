@@ -1,6 +1,6 @@
 # Andamento do trabalho
 
-Onde o trabalho parou, o que falta e o que já foi decidido. Atualizado em 04/12/2026, branch `windows-app`.
+Onde o trabalho parou, o que falta e o que já foi decidido. Atualizado em 08/12/2026, branch `windows-app`.
 O que mudou em cada entrega fica no [CHANGELOG](../CHANGELOG.md); como usar, em [usando-o-escritorio](usando-o-escritorio.md).
 
 ## Testado no app instalado no Windows
@@ -10,6 +10,7 @@ O que mudou em cada entrega fica no [CHANGELOG](../CHANGELOG.md); como usar, em 
 - **Maestro**: o terminal liga e responde.
 - **Chat do Cyno**: mostra uma imagem que já estava na Mídia de um workspace (`show_workspace_media`).
 - O servidor do app encerra sozinho se o programa que o abriu cair.
+- **Copiar o link** de um arquivo do Cyno: colado no navegador do computador, abriu sem pedir senha (08/12/2026).
 
 ## Testado só fora do app instalado
 
@@ -21,7 +22,7 @@ O que mudou em cada entrega fica no [CHANGELOG](../CHANGELOG.md); como usar, em 
 
 ### App no Windows
 
-- **Abrir em outra aba** um arquivo do chat: não testado. Pelo código, provavelmente não faz nada: falta a permissão `shell:allow-open` na casca Tauri.
+- **Links, seletor de pastas e notificações** no app: corrigidos (os comandos nativos eram recusados). Testado no app gerado, com dados descartáveis: link e `window.open` abrem janela do app. No app instalado, abrir uma imagem em outra aba abriu uma janela do app, já logada (08/12/2026). Falta ver: um endereço de fora abrir no navegador, o seletor de pastas e uma notificação.
 - **Apps da Biblioteca**: ainda não instalam no Windows (receitas e runtimes só têm alvos de Linux). O `uv` usa a própria lista de certificados: numa rede que inspeciona o HTTPS, instalar o Python pode falhar (não testado; a saída provável é mandar o `uv` usar os certificados do sistema).
 - **Desinstalação** apagando a pasta `componentes`: o gancho do instalador foi escrito, mas não testado.
 
@@ -33,16 +34,19 @@ O que mudou em cada entrega fica no [CHANGELOG](../CHANGELOG.md); como usar, em 
 
 ### Testes no Windows
 
-Suíte completa rodada em 04/12/2026, antes das correções de terminal: 420 falhas em 6150. Tipos de falha:
+Investigados em 08/12/2026. A última suíte completa, **antes** das correções, teve 5968 passando e 97 falhando. As causas eram: testes presos ao Linux (script de shell, caminho com `/`, `/dev/null`, quebra de linha), navegador de teste ausente, lentidão com a máquina cheia e quatro defeitos do app (corrigidos, ver CHANGELOG). Os arquivos corrigidos passam rodados à parte; **a suíte completa não foi rodada de novo** e nada disso passou no CI (Linux).
 
-- tempo esgotado (o limite local é de 5 s; no CI é de 20 s);
-- links simbólicos (o Windows só cria com o modo de desenvolvedor);
-- testes que esperam caminhos e permissões de arquivo do Linux;
-- navegador ausente na máquina de teste;
-- testes desatualizados: `config.test.ts` ainda espera o Remote Control ligado por padrão (desde 30/11 vem desligado); `maestro-pty-flow.test.ts` espera que o terminal do workspace ligue o do Maestro, que hoje é uma opção separada;
-- sem diagnóstico: o login de motor em `engine-login.test.ts`, o multiplicador de modelo em `freebuff/terminal.test.ts` e boa parte das comparações de valor.
+- Com a máquina cheia, testes de git (atualizador, versão), navegador e terminais ainda podem estourar o prazo: rodar de novo com `--no-file-parallelism`.
+- Os testes de navegador precisam do Chromium: `PLAYWRIGHT_BROWSERS_PATH` apontando para a pasta `componentes` do app resolve.
+- Pulados no Windows: o que depende de link simbólico, permissão de arquivo, `/proc` (Hermes), script de shell das receitas do Linux e ferramenta de App com `#!`.
 
-Os testes do terminal do Maestro passam no Windows depois das correções. A suíte completa no Windows deixa o snapshot de `reports.test.ts` alterado e arquivos `.pid` soltos na raiz do repositório: conferir `git status` depois.
+### Possíveis defeitos no Windows, ainda não confirmados
+
+- Motor instalado como `.cmd` (por exemplo pelo `npm install -g`, como OpenClaw): a checagem de versão e o turno usam `spawn`/`execFile` sem o `cmd.exe`, que o Node recusa (`EINVAL`).
+
+### Terminais no Windows
+
+Fechar um terminal derrubava o processo inteiro (0xC0000374) quando outro abria ou fechava junto. A saída está em `engines/terminals/node-pty.ts`: conpty.dll do pacote, encerrar pela árvore de processos e só soltar o console depois. Ao atualizar o `@lydell/node-pty`, conferir se isso ainda é preciso. No app instalado com essa mudança, o Maestro ligou e respondeu (08/12/2026); falta ver a troca de modelo e o desligar e ligar.
 
 ### Planejado e não começado
 
@@ -56,6 +60,8 @@ Os testes do terminal do Maestro passam no Windows depois das correções. A su�
 - **Docker fica fora** do plano de dependências (o `Dockerfile` continua no repositório).
 - Os programas que o Cyno usa ficam em `packages/server/src/platform/components/catalog.json`: no Windows o app baixa (sha256 fixado), no Linux e no Mac mostra o comando para copiar. O app nunca roda esses comandos.
 - Arquivos: o que é entrega vai para uma biblioteca dentro do app; a pasta de trabalho é interna.
+- **Link copiado de um anexo abre sem senha** (decisão de 08/12/2026), mas só neste computador, por 24 horas e até o app reiniciar. Qualquer programa ou pessoa neste computador com o link vê o arquivo.
+- **Workspace excluído é excluído**: ao atualizar de uma versão antiga (que guardava `excluidos/` para sempre), o que está lá há mais de 7 dias é apagado na primeira abertura. É o esperado (decisão de 08/12/2026). O resto dos dados da `main` é preservado (testado com dados de exemplo).
 
 ## Como retomar
 

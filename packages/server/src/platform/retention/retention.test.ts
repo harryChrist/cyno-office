@@ -3,7 +3,7 @@ import path from "node:path";
 import { DEFAULT_RETENTION, RETENTION_CLEANUP_PATH, RETENTION_PATH, type RetentionResponse } from "@cyno/shared";
 import { describe, expect, it } from "vitest";
 import { useTestApp } from "../../dev/test-app";
-import { useTempDirs } from "../../dev/test-utils";
+import { canSymlink, useTempDirs } from "../../dev/test-utils";
 import { claudeProjectDirName, deletedWorkspaceDate, RetentionService } from "./retention";
 
 const tempDir = useTempDirs();
@@ -64,7 +64,7 @@ async function setup() {
   const outsideFile = await file(path.join(outside, `${OLD}.jsonl`), "fora", 400);
   const linkedAgent = path.join(dataDir, "workspaces", "lab", "agents", "ligado");
   await mkdir(linkedAgent, { recursive: true });
-  await symlink(outside, path.join(projects, claudeProjectDirName(linkedAgent)!));
+  if (canSymlink) await symlink(outside, path.join(projects, claudeProjectDirName(linkedAgent)!));
   const forgotten: string[] = [];
   // A pasta da conversa velha (subagentes) também é velha (o mtime da pasta conta).
   for (const dir of [path.join(ours, OLD_DIR, "subagents"), path.join(ours, OLD_DIR)]) {
@@ -85,9 +85,10 @@ async function setup() {
 
 describe("retenção do histórico", () => {
   it("nome da pasta do Claude Code: o caminho com tudo que não é letra/dígito trocado por '-'", () => {
-    expect(claudeProjectDirName("/home/usuario/cyno/data/workspaces/laboratorio/agents/maestro")).toBe("-home-usuario-cyno-data-workspaces-laboratorio-agents-maestro");
-    expect(claudeProjectDirName("/a/b.c_d e")).toBe("-a-b-c-d-e");
-    expect(claudeProjectDirName(`/${"x".repeat(300)}`)).toBeUndefined();
+    const rootPrefix = path.resolve("/").replace(/[^a-zA-Z0-9]/g, "-");
+    expect(claudeProjectDirName(path.resolve("/home/usuario/cyno/data/workspaces/laboratorio/agents/maestro"))).toBe(`${rootPrefix}home-usuario-cyno-data-workspaces-laboratorio-agents-maestro`);
+    expect(claudeProjectDirName(path.resolve("/a/b.c_d e"))).toBe(`${rootPrefix}a-b-c-d-e`);
+    expect(claudeProjectDirName(path.resolve(`/${"x".repeat(300)}`))).toBeUndefined();
   });
 
   it("apaga só conversas velhas das pastas dos nossos agentes (nunca a sessão atual) e logs velhos de tarefas inativas", async () => {

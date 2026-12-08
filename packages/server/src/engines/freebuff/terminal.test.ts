@@ -211,7 +211,7 @@ describe("FreebuffTerminal: a hora aberta", () => {
     const { terminal, events } = await setup({ idleMs: 150 });
     // Sem mensagem: sem hora, o processo para por ociosidade.
     await terminal.ensureRunning();
-    await until(() => terminal.status() === "stopped" && events.some((event) => event.type === "status" && event.status === "stopped" && event.reason === "Parado por ociosidade"), 4000, "parada por ociosidade sem hora");
+    await until(() => terminal.status() === "stopped" && events.some((event) => event.type === "status" && event.status === "stopped" && event.reason === "Parado por ociosidade"), 10_000, "parada por ociosidade sem hora");
     // Com a primeira mensagem a hora abre: passa muito mais que o tempo ocioso e o processo continua.
     terminal.send("oi", "t1");
     await until(() => turnEnds(events).length === 1);

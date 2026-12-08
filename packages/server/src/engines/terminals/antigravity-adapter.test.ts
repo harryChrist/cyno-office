@@ -1,3 +1,4 @@
+import path from "node:path";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { ANTIGRAVITY_DENY, ANTIGRAVITY_MCP_CONFIG, AntigravityCliAdapter, AntigravityStreamParser, antigravitySessionSettings, readAgyTranscript } from "./antigravity-adapter";
@@ -287,8 +288,8 @@ describe("AntigravityCliAdapter", () => {
   it("grava GEMINI.md e o .agents/mcp_config.json do workspace (com o token, secreto)", () => {
     const files = new AntigravityCliAdapter().agentFiles({ spec, mcpUrl: "http://127.0.0.1:3068/mcp", token: "tok-1" });
     expect(files).toEqual([
-      { path: `${CWD}/GEMINI.md`, content: "Você é o Pesquisador.\n" },
-      { path: `${CWD}/${ANTIGRAVITY_MCP_CONFIG}`, content: expect.any(String), secret: true },
+      { path: path.join(CWD, "GEMINI.md"), content: "Você é o Pesquisador.\n" },
+      { path: path.join(CWD, ANTIGRAVITY_MCP_CONFIG), content: expect.any(String), secret: true },
     ]);
     expect(JSON.parse(files[1]!.content)).toEqual({ mcpServers: { office: { url: "http://127.0.0.1:3068/mcp", headers: { Authorization: "Bearer tok-1" } } } });
   });
@@ -411,7 +412,7 @@ describe("AntigravityStreamParser: subagente traz ferramentas e resposta do tran
 
       expect(readAgyTranscript(pathToFileURL(inside).href, { homeDir: profileHome })).toBe('{"ok":true}\n');
       expect(readAgyTranscript(pathToFileURL(outside).href, { homeDir: profileHome })).toBeUndefined();
-      expect(readAgyTranscript(pathToFileURL(inside).href, { env: { HOME: profileHome }, platform: "linux" })).toBe('{"ok":true}\n');
+      expect(readAgyTranscript(pathToFileURL(inside).href, { env: { HOME: profileHome } })).toBe('{"ok":true}\n');
     } finally {
       await rm(profileHome, { recursive: true, force: true });
     }

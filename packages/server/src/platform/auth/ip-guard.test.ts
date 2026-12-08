@@ -113,7 +113,7 @@ describe("bloqueio temporário por IP", () => {
     const first = new IpGuard(file, () => now);
     failTimes(first, "1.1.1.1", 5);
     await first.flush();
-    expect((await stat(file)).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect((await stat(file)).mode & 0o777).toBe(0o600);
     expect(await readFile(file, "utf8")).not.toContain("senha-");
 
     const second = new IpGuard(file, () => now);

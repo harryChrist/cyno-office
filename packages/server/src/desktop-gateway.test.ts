@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
 import { applyDesktopDefaults, DEFAULT_DESKTOP_WEB_PORT, isParentPipe, resolveDesktopWebDir, resolveDesktopWebPort, sameFilePath, stripWindowsVerbatimPrefix } from "./desktop-entry";
 import { DESKTOP_GATEWAY_HOST, isProxyPath, startDesktopGateway, type DesktopGateway } from "./desktop-gateway";
+import { canSymlink } from "./dev/test-utils";
 
 type Cleanup = () => Promise<void>;
 
@@ -181,12 +182,14 @@ describe("desktop-gateway", () => {
       expect(res.body).not.toContain("segredo-fora-da-web");
     }
 
-    // Symlink dentro da pasta web apontando para fora também deve ser recusado.
-    const linkPath = path.join(webDir, "escape.txt");
-    await symlink(path.join(parentDir, "secret.txt"), linkPath);
-    const linkRes = await rawHttpGet(gw.port, "/escape.txt");
-    expect(linkRes.statusCode).toBe(403);
-    expect(linkRes.body).not.toContain("segredo-fora-da-web");
+    if (canSymlink) {
+      // Symlink dentro da pasta web apontando para fora também deve ser recusado.
+      const linkPath = path.join(webDir, "escape.txt");
+      await symlink(path.join(parentDir, "secret.txt"), linkPath);
+      const linkRes = await rawHttpGet(gw.port, "/escape.txt");
+      expect(linkRes.statusCode).toBe(403);
+      expect(linkRes.body).not.toContain("segredo-fora-da-web");
+    }
   });
 
   it("faz proxy HTTP para /api repassando x-forwarded-* e responde /__backend-health", async () => {

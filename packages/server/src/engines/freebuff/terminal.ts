@@ -12,7 +12,8 @@ import { chooseModel, type TuiDriver } from "./model-select";
 import { ScreenBuffer } from "./screen";
 import { isReadyScreen, isSettledScreen, parseHours } from "./screen-reader";
 import type { FreebuffService } from "./service";
-import { killPty, ptyExecutable } from "../../platform/os";
+import { killPty } from "../../platform/os";
+import { loadNodePty } from "../terminals/node-pty";
 
 /**
  * Terminal do Freebuff: o `freebuff` de verdade (só existe a tela) num pseudoterminal, na pasta do agente.
@@ -742,10 +743,4 @@ export class FreebuffTerminal implements TerminalAgent {
       return undefined;
     }
   }
-}
-
-/** node-pty só é carregado quando um terminal sobe (binário nativo pré-compilado). */
-async function loadNodePty(): Promise<PtySpawnFn> {
-  const pty = await import("@lydell/node-pty");
-  return (file, args, options) => pty.spawn(ptyExecutable(file, options.env, options.cwd), args, options);
 }

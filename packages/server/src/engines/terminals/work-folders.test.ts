@@ -77,7 +77,7 @@ describe("Antigravity: pastas de trabalho", () => {
 });
 
 describe("Hermes e OpenClaw: pastas pela cerca de arquivos", () => {
-  it("a cerca lista as de escrita em --rw e as só leitura em --ro", () => {
+  it.skipIf(process.platform === "win32")("a cerca lista as de escrita em --rw e as só leitura em --ro", () => {
     expect(writableFolders(withFolders)).toEqual(["/home/u/projeto"]);
     expect(readOnlyFolders(withFolders)).toEqual(["/home/u/Meu Vault"]);
     const policy = fencePolicy({ readOnly: readOnlyFolders(withFolders), readWrite: writableFolders(withFolders) });
@@ -88,7 +88,7 @@ describe("Hermes e OpenClaw: pastas pela cerca de arquivos", () => {
 
   const support = () => ({ available: true, abi: 3, python: "/usr/bin/python3" });
 
-  it("Hermes: a política da cerca inclui as pastas", () => {
+  it.skipIf(process.platform === "win32")("Hermes: a política da cerca inclui as pastas", () => {
     const adapter = new HermesAdapter({ homeDir: "/x/hermes", fence: () => true, fenceSupport: support });
     const policy = adapter.fencePolicy({ ...withFolders });
     expect(policy.readWrite).toContain("/home/u/projeto");
@@ -96,7 +96,7 @@ describe("Hermes e OpenClaw: pastas pela cerca de arquivos", () => {
     expect(adapter.fence({ ...withFolders })?.policy.readOnly).toContain("/home/u/Meu Vault");
   });
 
-  it("OpenClaw: com cerca ligada e sem terminal as pastas entram na política e os arquivos deixam de ser só da pasta do agente", () => {
+  it.skipIf(process.platform === "win32")("OpenClaw: com cerca ligada e sem terminal as pastas entram na política e os arquivos deixam de ser só da pasta do agente", () => {
     const adapter = new OpenClawAdapter({ homeDir: "/x/openclaw", fence: () => true, fenceSupport: support });
     const spec = { ...withFolders, access: closed };
     const policy = adapter.fencePolicy(spec);

@@ -53,7 +53,7 @@ describe("ConnectorRegistry", () => {
     expect(workspaceConnector(created, "b").agentIds).toEqual([]);
 
     await registry.save();
-    expect((await stat(paths.file)).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect((await stat(paths.file)).mode & 0o777).toBe(0o600);
     const onDisk = await readConnectorsFile(paths.file);
     expect(onDisk[0]!.headers).toEqual({ Authorization: "Bearer tok-abc-123456" });
 

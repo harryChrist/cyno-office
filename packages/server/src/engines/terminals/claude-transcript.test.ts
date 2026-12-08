@@ -62,8 +62,10 @@ describe("ClaudeTranscriptParser", () => {
   });
 
   it("pasta das conversas: o cwd com tudo que não é letra/número trocado por '-'", () => {
-    expect(claudeTranscriptDir("/home/u/.claude/projects", "/home/u/maestri/data/workspaces/w_1/agents/maestro")).toBe(
-      "/home/u/.claude/projects/-home-u-maestri-data-workspaces-w-1-agents-maestro",
+    const rootPrefix = path.resolve("/").replace(/[^a-zA-Z0-9]/g, "-");
+    const projectsDir = path.resolve("/home/u/.claude/projects");
+    expect(claudeTranscriptDir(projectsDir, path.resolve("/home/u/maestri/data/workspaces/w_1/agents/maestro"))).toBe(
+      path.join(projectsDir, `${rootPrefix}home-u-maestri-data-workspaces-w-1-agents-maestro`),
     );
   });
 });

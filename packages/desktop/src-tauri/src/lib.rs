@@ -35,10 +35,15 @@ pub fn run() {
             commands::desktop_notify,
             commands::get_data_dir,
             commands::is_update_ready,
+            commands::open_link,
         ])
-        // Fechar a janela pelo X só a esconde; o único jeito de encerrar é "Sair" na bandeja.
+        // Fechar a janela principal pelo X só a esconde; o único jeito de encerrar é "Sair" na bandeja. As janelas de
+        // link fecham de verdade.
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() != "main" {
+                    return;
+                }
                 api.prevent_close();
                 let _ = window.hide();
             }

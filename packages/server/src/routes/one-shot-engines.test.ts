@@ -50,7 +50,10 @@ afterEach(async () => {
   server = undefined;
 });
 
-const probe: EngineProbe = async (command, args) => (args.includes("--version") ? { ok: true, stdout: `${path.basename(command)} 2026.11.3\n` } : { ok: false, stdout: "" });
+const probe: EngineProbe = async (command, args) => {
+  const name = args[0] === FAKE_OPENCLAW ? "openclaw" : args[0] === FAKE_HERMES ? "hermes" : path.basename(command);
+  return args.includes("--version") ? { ok: true, stdout: `${name} 2026.11.3\n` } : { ok: false, stdout: "" };
+};
 
 /** Um "executável" de verdade (script) que roda a CLI falsa. */
 async function wrapper(dir: string, name: string, script: string): Promise<string> {
@@ -81,8 +84,8 @@ async function setup(extra: { hermes?: boolean; recipe?: (engine: "openclaw" | "
     terminals: {
       claude: { command: "/nao-existe/claude" },
       gemini: { command: "/nao-existe/agy" },
-      openclaw: { command: openclawBin, homeDir: path.join(dataDir, "platform", "engines", "openclaw"), stopGraceMs: 300 },
-      hermes: { command: extra.hermes === false ? "/nao-existe/hermes" : hermesBin, homeDir: path.join(dataDir, "platform", "engines", "hermes"), stopGraceMs: 300 },
+      openclaw: { ...(process.platform === "win32" ? { command: process.execPath, prefixArgs: [FAKE_OPENCLAW] } : { command: openclawBin }), homeDir: path.join(dataDir, "platform", "engines", "openclaw"), stopGraceMs: 300 },
+      hermes: { ...(extra.hermes === false ? { command: "/nao-existe/hermes" } : process.platform === "win32" ? { command: process.execPath, prefixArgs: [FAKE_HERMES] } : { command: hermesBin }), homeDir: path.join(dataDir, "platform", "engines", "hermes"), stopGraceMs: 300 },
     },
     oneShot: { openrouter: { baseUrl: base }, ...(extra.fenceSupport ? { fenceSupport: extra.fenceSupport } : {}), ...(extra.recipe ? { recipe: extra.recipe } : {}), installFetch: async () => ({ ok: true, status: 200, text: async () => "#!/bin/sh\necho instalador falso\n" }) },
   });
@@ -101,7 +104,7 @@ describe("a chave do OpenRouter (tela Motores)", () => {
     const saved = await call<OpenRouterKeyInfo>(test.app, "PUT", "/api/engines/openrouter/key", { key: GOOD_KEY });
     expect(saved).toMatchObject({ configured: true, last4: GOOD_KEY.slice(-4) });
     const file = path.join(test.dataDir, "platform", "openrouter-key.json");
-    expect((await stat(file)).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect((await stat(file)).mode & 0o777).toBe(0o600);
 
     // Nenhuma resposta traz a chave: nem a da própria rota, nem o estado dos motores, nem a lista de modelos, nem o Verificar.
     await call(test.app, "POST", "/api/engines/openrouter/models", {});
@@ -455,7 +458,7 @@ describe("teto de gateways do Hermes e primeira consulta lenta (revisão 2)", ()
   it("o `--version` que passa do tempo não vira 'não instalado': mostra instalado, preparando, e a consulta seguinte acha a versão", async () => {
     let calls = 0;
     const slowFirst: EngineProbe = async (command, args, timeoutMs) => {
-      if (!args.includes("--version") || !command.endsWith("hermes")) return args.includes("--version") ? { ok: true, stdout: "openclaw 2026.11.3\n" } : { ok: false, stdout: "" };
+      if (!args.includes("--version") || (!command.endsWith("hermes") && args[0] !== FAKE_HERMES)) return args.includes("--version") ? { ok: true, stdout: "openclaw 2026.11.3\n" } : { ok: false, stdout: "" };
       calls += 1;
       // A primeira consulta (10 s) estoura; a segunda, com mais tempo, responde.
       if (timeoutMs <= 10_000) return { ok: false, stdout: "", error: "tempo esgotado", timedOut: true };

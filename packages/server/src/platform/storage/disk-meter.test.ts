@@ -2,6 +2,7 @@ import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { canSymlink } from "../../dev/test-utils";
 import { DiskMeter, ERROR_RETRY_MS, measureTree, sizeOnDisk } from "./disk-meter";
 
 let dir: string;
@@ -40,7 +41,7 @@ describe("measureTree", () => {
     expect(result.bytes).toBeGreaterThanOrEqual(90_100);
   });
 
-  it("não segue link simbólico (nem para fora nem em ciclo)", async () => {
+  it.skipIf(!canSymlink)("não segue link simbólico (nem para fora nem em ciclo)", async () => {
     const outside = await mkdtemp(path.join(os.tmpdir(), "cyno-meter-out-"));
     try {
       await fill(path.join(outside, "enorme.bin"), 2_000_000);
@@ -60,7 +61,7 @@ describe("measureTree", () => {
     await fill(path.join(dir, "fechada", "secreto.bin"), 900_000);
     await chmod(path.join(dir, "fechada"), 0o000);
     const result = await measureTree(dir);
-    if (process.getuid?.() !== 0) expect(result.bytes).toBeLessThan(900_000);
+    if (process.platform !== "win32" && process.getuid?.() !== 0) expect(result.bytes).toBeLessThan(900_000);
     expect(result.bytes).toBeGreaterThanOrEqual(5_000);
     await expect(measureTree(path.join(dir, "nao-existe"))).rejects.toThrow();
   });

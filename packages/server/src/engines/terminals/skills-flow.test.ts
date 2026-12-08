@@ -9,7 +9,7 @@ import { API, useTestApp, type TestApp } from "../../dev/test-app";
 import { useTempDirs } from "../../dev/test-utils";
 import type { McpTool } from "../../mcp/protocol";
 import type { TerminalsConfig } from "./manager";
-import { FAKE_CLI } from "./process-terminal.test";
+import { FAKE_CLI } from "./fake-cli-path";
 
 const FAKE_AGY = fileURLToPath(new URL("./fake-agy.mjs", import.meta.url));
 const setupApp = useTestApp();

@@ -2,7 +2,7 @@ import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { BOARD_LIMITS, type ServerEvent } from "@cyno/shared";
 import { afterEach, describe, expect, it } from "vitest";
-import { useTempDirs } from "../../dev/test-utils";
+import { canSymlink, useTempDirs } from "../../dev/test-utils";
 import { WriteQueue } from "../../store/write-queue";
 import { BoardService, BoardToolError, readBoardInputFile } from "./board-service";
 
@@ -110,12 +110,12 @@ describe("readBoardInputFile", () => {
     await writeFile(path.join(agent, "a.json"), '{"a":1}');
     await writeFile(path.join(work, "w.json"), '{"w":1}');
     await writeFile(path.join(other, "o.json"), '{"o":1}');
-    await symlink(path.join(other, "o.json"), path.join(agent, "link.json"));
+    if (canSymlink) await symlink(path.join(other, "o.json"), path.join(agent, "link.json"));
     expect(await readBoardInputFile(agent, [work], "a.json", 1000)).toBe('{"a":1}');
     expect(await readBoardInputFile(agent, [work], path.join(work, "w.json"), 1000)).toBe('{"w":1}');
     await expect(readBoardInputFile(agent, [work], path.join(other, "o.json"), 1000)).rejects.toThrow(/inside your own agent folder/);
     await expect(readBoardInputFile(agent, [work], "../other/o.json", 1000)).rejects.toThrow(/inside your own agent folder/);
-    await expect(readBoardInputFile(agent, [work], "link.json", 1000)).rejects.toThrow(/inside your own agent folder/);
+    if (canSymlink) await expect(readBoardInputFile(agent, [work], "link.json", 1000)).rejects.toThrow(/inside your own agent folder/);
     await expect(readBoardInputFile(agent, [], path.join(work, "w.json"), 1000)).rejects.toThrow(/inside your own agent folder/);
     await expect(readBoardInputFile(agent, [work], "nope.json", 1000)).rejects.toThrow(/File not found/);
     await expect(readBoardInputFile(agent, [work], "a.json", 3)).rejects.toThrow(/too large/);

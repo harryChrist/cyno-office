@@ -20,7 +20,7 @@ describe("receitas de instalação privada (claude e agy)", () => {
 
   it("claudeRecipe: npm install --prefix sem -g, binário em <prefix>/node_modules/.bin/claude e plano em pt-BR", () => {
     const dataDir = "/tmp/cyno-data-fake";
-    const recipe = claudeRecipe(engineDirs(dataDir, "claude"));
+    const recipe = claudeRecipe(engineDirs(dataDir, "claude"), "linux");
 
     expect(recipe.plan.engine).toBe("claude");
     expect(recipe.plan.needsSudo).toBe(false);
@@ -42,7 +42,7 @@ describe("receitas de instalação privada (claude e agy)", () => {
 
   it("agyRecipe: baixa install.sh oficial, roda com HOME privado e --skip-path --skip-aliases, avisa sobre ausência de assinatura", () => {
     const dataDir = "/tmp/cyno-data-fake";
-    const recipe = agyRecipe(engineDirs(dataDir, "gemini"));
+    const recipe = agyRecipe(engineDirs(dataDir, "gemini"), "linux");
     const privateRoot = path.join(dataDir, "platform", "engines", "gemini");
     const privateHome = path.join(privateRoot, "home");
 
@@ -71,7 +71,8 @@ describe("receitas de instalação privada (claude e agy)", () => {
     expect(JSON.stringify(recipe)).not.toContain(os.homedir());
   });
 
-  it("agyRecipe executado no EngineInstaller grava o binário no HOME privado e nunca toca o HOME real", async () => {
+  // Roda o script de shell da receita do Linux; no Windows a receita é outra (PowerShell).
+  it.skipIf(process.platform === "win32")("agyRecipe executado no EngineInstaller grava o binário no HOME privado e nunca toca o HOME real", async () => {
     const base = await temp();
     const dataDir = path.join(base, "data");
     const fakeRealHome = path.join(base, "real-home");

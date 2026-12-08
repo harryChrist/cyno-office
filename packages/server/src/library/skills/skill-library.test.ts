@@ -1,7 +1,7 @@
 import { chmod, lstat, mkdir, readdir, readFile, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { useTempDirs } from "../../dev/test-utils";
+import { canSymlink, useTempDirs } from "../../dev/test-utils";
 import { HttpError } from "../../platform/http/errors";
 import { WriteQueue } from "../../store/write-queue";
 import { materializeAgentSkills, skillIndexLine, skillsIndexBlock, withSkillsIndex, type AgentSkill } from "./agent-skills";
@@ -133,7 +133,7 @@ describe("SkillLibrary: importar do computador por cópia", () => {
     await mkdir(path.join(skills, "design", "refs"), { recursive: true });
     await writeFile(path.join(skills, "design", "SKILL.md"), md("Design bonito", "Use quando precisar de ideias de design."), { mode: 0o600 });
     await writeFile(path.join(skills, "design", "refs", "cores.md"), "azul");
-    await symlink("/etc/passwd", path.join(skills, "design", "refs", "link-ruim.md"));
+    if (canSymlink) await symlink("/etc/passwd", path.join(skills, "design", "refs", "link-ruim.md"));
     await mkdir(path.join(skills, "perigosa"), { recursive: true });
     await writeFile(path.join(skills, "perigosa", "SKILL.md"), md("Perigosa"));
     await writeFile(path.join(skills, "perigosa", "bin.dat"), Buffer.from([0x7f, 0x45, 0x4c, 0x46, 1, 1, 1, 0]));
@@ -192,7 +192,7 @@ describe("SkillLibrary: importar do computador por cópia", () => {
     // A cópia está na Biblioteca, sem o link, sem execução e sem apontar para o original.
     const copyDir = path.join(root, "library", "skills", "design-bonito");
     expect((await readdir(path.join(copyDir, "refs"))).sort()).toEqual(["cores.md"]);
-    expect((await stat(path.join(copyDir, "SKILL.md"))).mode & 0o777).toBe(0o644);
+    if (process.platform !== "win32") expect((await stat(path.join(copyDir, "SKILL.md"))).mode & 0o777).toBe(0o644);
     expect((await lstat(copyDir)).isSymbolicLink()).toBe(false);
     expect(JSON.stringify(result.imported)).not.toContain(home);
     // O original está exatamente como estava (nomes, tamanhos, mtimes, modos).

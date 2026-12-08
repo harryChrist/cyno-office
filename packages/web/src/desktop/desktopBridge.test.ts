@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { notificationPermission, requestNotificationPermission, showAttentionNotification } from "../attention/notify";
-import { isDesktopApp, notify, pickFolder } from "./desktopBridge";
+import { isDesktopApp, newTabLinkOf, notify, openLink, pickFolder } from "./desktopBridge";
 
 describe("ponte desktop (desktopBridge)", () => {
   afterEach(() => {
@@ -111,5 +111,17 @@ describe("ponte desktop (desktopBridge)", () => {
       body: "Eco pede a sua aprovação (Demo)",
       onClickRoute: "/?alert=approval%3Aws%3AA-1",
     });
+  });
+});
+
+describe("abrir em outra aba no app", () => {
+  const inside = (link: { href?: string; target?: string } | null) => ({ closest: () => link }) as unknown as EventTarget;
+
+  it("reconhece só o clique num link para outra aba, e fora do app não abre nada", async () => {
+    expect(newTabLinkOf(inside({ href: "http://localhost:3067/api/x", target: "_blank" }))).toBe("http://localhost:3067/api/x");
+    expect(newTabLinkOf(inside({ href: "http://localhost:3067/#/cyno", target: "" }))).toBeUndefined();
+    expect(newTabLinkOf(inside(null))).toBeUndefined();
+    expect(newTabLinkOf(null)).toBeUndefined();
+    expect(await openLink("https://example.com")).toBe(false);
   });
 });

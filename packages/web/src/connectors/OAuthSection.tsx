@@ -7,6 +7,7 @@ import { useAsyncAction } from "../ui/useAsyncAction";
 import { ErrorText, Field } from "../ui/widgets";
 import { GMAIL_API_OAUTH_INFO, GMAIL_MCP_URL, gmailApiScopes, gmailModeOf, type ConnectorForm, type GmailMode } from "./connectorView";
 import "./oauth.css";
+import { isDesktopApp, openLink } from "../desktop/desktopBridge";
 
 /** Resultado do "Verificar" (descoberta do OAuth do servidor, sem guardar nada). */
 export type OAuthDiscoveryState = { status: "idle" | "checking" | "done"; result?: OAuthDiscoveryResult; error?: string };
@@ -277,7 +278,7 @@ export function useOAuthSignIn(connectorId: string | undefined) {
     action.run(async () => {
       if (!connectorId) return;
       // Abre a aba já no clique (senão o navegador trata como pop-up) e manda para o serviço quando a URL chegar.
-      const tab = window.open("", "_blank");
+      const tab = isDesktopApp() ? null : window.open("", "_blank");
       if (tab) tab.opener = null;
       try {
         await beforeStart?.();
@@ -286,6 +287,8 @@ export function useOAuthSignIn(connectorId: string | undefined) {
         setLoginUrl(started.authorizationUrl);
         setWaiting(true);
         if (tab) tab.location.href = started.authorizationUrl;
+        // No app de computador não há aba para preparar antes: o login abre no navegador quando o endereço chega.
+        else if (isDesktopApp()) void openLink(started.authorizationUrl);
       } catch (error) {
         tab?.close();
         throw error;

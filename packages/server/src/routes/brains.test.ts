@@ -4,6 +4,7 @@ import type { ApiErrorBody, BrainNoteResponse, BrainOrganizeResponse, ListBrains
 import { describe, expect, it, vi } from "vitest";
 import { call, createRoom, createTask, createWorkspace, soloTeam } from "../dev/test-api";
 import { useTestApp } from "../dev/test-app";
+import { canSymlink } from "../dev/test-utils";
 import { rootPaths } from "../store/paths";
 
 const setupApp = useTestApp();
@@ -117,7 +118,7 @@ describe("API: GET /brains/:brainId/notes/:file", () => {
     const brainDir = path.join(dir, "brains", "projetox");
     await writeFile(path.join(brainDir, "segredo.txt"), "GIRASSOL-AZUL-42");
     await writeFile(path.join(dir, "fora.md"), "# Fora\n\nGIRASSOL-AZUL-42");
-    await symlink(path.join(dir, "brains", "projetoy", "confidencial.md"), path.join(brainDir, "atalho.md"));
+    if (canSymlink) await symlink(path.join(dir, "brains", "projetoy", "confidencial.md"), path.join(brainDir, "atalho.md"));
     await mkdir(path.join(brainDir, "sub.md"));
 
     const urls = [
@@ -130,7 +131,7 @@ describe("API: GET /brains/:brainId/notes/:file", () => {
       // "../" literal é resolvido no endereço antes do roteamento: sair de /api/w/:ws não acha rota.
       `${API}/brains/projetox/notes/../../../../../../etc/passwd`,
       `${API}/brains/projetox/notes/segredo.txt`,
-      `${API}/brains/projetox/notes/atalho.md`,
+      ...(canSymlink ? [`${API}/brains/projetox/notes/atalho.md`] : []),
       `${API}/brains/projetox/notes/sub.md`,
       `${API}/brains/projetox/notes/.md`,
       `${API}/brains/%2e%2e/notes/fora.md`,

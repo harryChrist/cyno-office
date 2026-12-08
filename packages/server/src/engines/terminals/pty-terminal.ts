@@ -9,7 +9,8 @@ import { errorMessage } from "../../util/text";
 import { ClaudeTranscriptParser, claudeTranscriptDir } from "./claude-transcript";
 import { TranscriptTail } from "./transcript-tail";
 import type { SendOptions, SessionInfo, TerminalAgent, TerminalEvent, TerminalListener, TerminalSpec, ToolsGate } from "./types";
-import { killPty, ptyExecutable } from "../../platform/os";
+import { killPty } from "../../platform/os";
+import { loadNodePty } from "./node-pty";
 
 /** O pedaço do node-pty que o terminal usa (os testes passam um falso). */
 export type PtyProcess = {
@@ -938,10 +939,4 @@ async function exists(file: string): Promise<boolean> {
   } catch {
     return false;
   }
-}
-
-/** node-pty só é carregado quando um terminal interativo sobe (binário nativo pré-compilado). */
-export async function loadNodePty(): Promise<PtySpawnFn> {
-  const pty = await import("@lydell/node-pty");
-  return (file, args, options) => pty.spawn(ptyExecutable(file, options.env, options.cwd), args, options);
 }

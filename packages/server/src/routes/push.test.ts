@@ -38,7 +38,7 @@ describe("API: aviso com o site fechado (Web Push)", () => {
     const { publicKey } = await call<PushKeyResponse>(app, "GET", PUSH_KEY_PATH);
     expect(publicKey.length).toBeGreaterThan(40);
     const file = path.join(dataDir, "platform", "push.json");
-    expect((await stat(file)).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect((await stat(file)).mode & 0o777).toBe(0o600);
     const saved = JSON.parse(await readFile(file, "utf8")) as { vapid: { publicKey: string; privateKey: string } };
     expect(saved.vapid.publicKey).toBe(publicKey);
     for (const url of [PUSH_KEY_PATH, PUSH_DEVICES_PATH]) {

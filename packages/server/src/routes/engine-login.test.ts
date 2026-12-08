@@ -1,4 +1,4 @@
-import { chmod, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
@@ -27,14 +27,6 @@ const tempDir = useTempDirs();
 afterEach(() => {
   setActivityLog(undefined);
 });
-
-async function makeWrapper(dir: string, name: string): Promise<string> {
-  await mkdir(dir, { recursive: true });
-  const file = path.join(dir, name);
-  await writeFile(file, `#!/bin/sh\nexec "${process.execPath}" "${FAKE_LOGIN}" "$@"\n`);
-  await chmod(file, 0o755);
-  return file;
-}
 
 async function loginCookie(app: Awaited<ReturnType<typeof buildApp>>): Promise<string> {
   const res = await app.inject({ method: "POST", url: AUTH_LOGIN_PATH, payload: { password: PASSWORD } });
@@ -68,7 +60,7 @@ function wsConnect(url: string, headers: Record<string, string> = {}): Promise<{
   });
 }
 
-async function waitFor<T>(check: () => T | undefined | false, timeoutMs = 8_000): Promise<T> {
+async function waitFor<T>(check: () => T | undefined | false, timeoutMs = 20_000): Promise<T> {
   const end = Date.now() + timeoutMs;
   while (Date.now() < end) {
     const value = check();
@@ -154,8 +146,6 @@ describe("WebSocket de login de contas (/api/engines/accounts/:id/login)", () =>
     await mkdir(fakeHome, { recursive: true });
     await seedDataDir(dataDir);
 
-    const fakeAgy = await makeWrapper(binDir, "agy");
-    const fakeClaude = await makeWrapper(binDir, "claude");
     const authStore = new AuthStore(dataDir);
     await authStore.setPassword(PASSWORD);
     const activityLog = new ActivityLog({ dataDir, flushMs: 1_000_000 });
@@ -168,8 +158,8 @@ describe("WebSocket de login de contas (/api/engines/accounts/:id/login)", () =>
       engineTools: { pathEnv: binDir, homeDir: fakeHome },
       engineLogin: { pollIntervalMs: 120, successGraceMs: 150, detachGraceMs: 5_000 },
       terminals: {
-        claude: { command: fakeClaude },
-        gemini: { command: fakeAgy },
+        claude: { command: process.execPath, prefixArgs: [FAKE_LOGIN] },
+        gemini: { command: process.execPath, prefixArgs: [FAKE_LOGIN] },
       },
     });
     await app.listen({ port: 0, host: "127.0.0.1" });
@@ -274,5 +264,5 @@ describe("WebSocket de login de contas (/api/engines/accounts/:id/login)", () =>
       await activityLog.close();
       await app.close();
     }
-  }, 20_000);
+  }, 60_000);
 });

@@ -2,7 +2,8 @@ import { lstat, mkdir, readFile, readlink, stat, symlink, writeFile } from "node
 import path from "node:path";
 import { MAX_ACCOUNTS_PER_ENGINE } from "@cyno/shared";
 import { describe, expect, it } from "vitest";
-import { useTempDirs } from "../../dev/test-utils";
+import { canSymlink, useTempDirs } from "../../dev/test-utils";
+import { homeEnvFor } from "../../platform/os";
 import { EngineAccountStore } from "./account-store";
 
 const tempDir = useTempDirs();
@@ -30,7 +31,7 @@ describe("EngineAccountStore", () => {
     expect(store.credentialsFile(created)).toBe(path.join(expectedDir, ".credentials.json"));
 
     const info = await stat(expectedDir);
-    expect(info.mode & 0o777).toBe(0o700);
+    if (process.platform !== "win32") expect(info.mode & 0o777).toBe(0o700);
 
     // Recarrega do disco: continua igual.
     const reloaded = await EngineAccountStore.open(dataDir, { realHomeDir: fakeHome });
@@ -80,15 +81,17 @@ describe("EngineAccountStore", () => {
 
     const env = store.profileEnv(account);
     const expectedHome = path.resolve(dataDir, "platform", "engines", "gemini", "accounts", account.id, "home");
-    expect(env).toEqual({ HOME: expectedHome });
-    expect((await stat(expectedHome)).mode & 0o777).toBe(0o700);
+    expect(env).toEqual(process.platform === "win32" ? homeEnvFor(expectedHome) : { HOME: expectedHome });
+    if (process.platform !== "win32") expect((await stat(expectedHome)).mode & 0o777).toBe(0o700);
 
     // Symlinks permitidos existem e apontam para o HOME falso
-    expect((await lstat(path.join(expectedHome, ".gitconfig"))).isSymbolicLink()).toBe(true);
-    expect(await readlink(path.join(expectedHome, ".gitconfig"))).toBe(gitconfig);
+    if (canSymlink) {
+      expect((await lstat(path.join(expectedHome, ".gitconfig"))).isSymbolicLink()).toBe(true);
+      expect(await readlink(path.join(expectedHome, ".gitconfig"))).toBe(gitconfig);
+    }
     expect((await lstat(path.join(expectedHome, ".local"))).isSymbolicLink()).toBe(true);
-    expect(await readlink(path.join(expectedHome, ".local"))).toBe(path.join(fakeHome, ".local"));
-    expect((await lstat(path.join(expectedHome, ".npmrc"))).isSymbolicLink()).toBe(true);
+    expect(path.resolve(await readlink(path.join(expectedHome, ".local")))).toBe(path.join(fakeHome, ".local"));
+    if (canSymlink) expect((await lstat(path.join(expectedHome, ".npmrc"))).isSymbolicLink()).toBe(true);
 
     // .ssh NUNCA é ligado
     await expect(lstat(path.join(expectedHome, ".ssh"))).rejects.toThrow();
@@ -117,15 +120,17 @@ describe("EngineAccountStore", () => {
       await expect(store.remove(badId)).rejects.toThrow();
     }
 
-    // Se alguém trocar a pasta da conta por um symlink apontando para fora, `remove` recusa e não apaga o alvo.
-    const account = await store.create("claude", "Teste Escape");
-    const profilePath = store.profileDir(account);
-    const { rm } = await import("node:fs/promises");
-    await rm(profilePath, { recursive: true, force: true });
-    await symlink(outsideDir, profilePath);
+    if (canSymlink) {
+      // Se alguém trocar a pasta da conta por um symlink apontando para fora, `remove` recusa e não apaga o alvo.
+      const account = await store.create("claude", "Teste Escape");
+      const profilePath = store.profileDir(account);
+      const { rm } = await import("node:fs/promises");
+      await rm(profilePath, { recursive: true, force: true });
+      await symlink(outsideDir, profilePath);
 
-    await expect(store.remove(account.id)).rejects.toThrow(/symlink/i);
-    expect(await readFile(path.join(outsideDir, "seguro.txt"), "utf8")).toBe("intacto");
+      await expect(store.remove(account.id)).rejects.toThrow(/symlink/i);
+      expect(await readFile(path.join(outsideDir, "seguro.txt"), "utf8")).toBe("intacto");
+    }
   });
 
   it("rename valida duplicata no mesmo motor, permite mesmo nome em motor diferente e respeita o teto técnico por motor", async () => {

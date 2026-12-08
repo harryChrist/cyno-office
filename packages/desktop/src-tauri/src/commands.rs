@@ -1,6 +1,9 @@
-use tauri::{AppHandle, State};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use tauri::{AppHandle, State, Url, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_notification::NotificationExt;
+use tauri_plugin_shell::ShellExt;
 
 use crate::state::AppState;
 
@@ -60,4 +63,41 @@ pub fn is_update_ready(state: State<'_, AppState>) -> Option<String> {
         .lock()
         .ok()
         .and_then(|g| g.as_ref().map(|p| p.version.clone()))
+}
+
+/// Quantas janelas de link já foram abertas (cada janela precisa de um nome próprio).
+static LINK_WINDOWS: AtomicU32 = AtomicU32::new(0);
+
+/// O endereço é do próprio app (um arquivo ou uma mídia do servidor local)?
+fn is_own_address(url: &Url, web_port: u16) -> bool {
+    url.scheme() == "http"
+        && matches!(url.host_str(), Some("localhost" | "127.0.0.1"))
+        && url.port_or_known_default() == Some(web_port)
+}
+
+/// "Abrir em outra aba": o que é do app abre numa janela do app (com a mesma sessão, sem pedir senha de novo);
+/// um endereço de fora abre no navegador padrão do computador. Outros esquemas são recusados.
+#[tauri::command]
+pub async fn open_link(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    url: String,
+) -> Result<(), String> {
+    let target = Url::parse(&url).map_err(|_| "endereço inválido".to_string())?;
+    if is_own_address(&target, state.web_port) {
+        let label = format!("link-{}", LINK_WINDOWS.fetch_add(1, Ordering::Relaxed));
+        WebviewWindowBuilder::new(&app, label, WebviewUrl::External(target))
+            .title("Cyno Office")
+            .inner_size(1000.0, 760.0)
+            .build()
+            .map_err(|e| format!("falha ao abrir a janela: {e}"))?;
+        return Ok(());
+    }
+    if !matches!(target.scheme(), "http" | "https" | "mailto") {
+        return Err("só dá para abrir endereços da web ou de e-mail".to_string());
+    }
+    #[allow(deprecated)]
+    app.shell()
+        .open(target.as_str(), None)
+        .map_err(|e| format!("falha ao abrir no navegador: {e}"))
 }

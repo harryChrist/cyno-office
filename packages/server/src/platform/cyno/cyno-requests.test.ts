@@ -5,7 +5,7 @@ import { ASK_LIMITS, parseAskMarker, parseRequestMarker, type AgentLogEntry, typ
 import { describe, expect, it, vi } from "vitest";
 import { API, useTestApp, type TestApp } from "../../dev/test-app";
 import { useTempDirs } from "../../dev/test-utils";
-import { FAKE_CLI } from "../../engines/terminals/process-terminal.test";
+import { FAKE_CLI } from "../../engines/terminals/fake-cli-path";
 import { AskLedger } from "./asks";
 import { JsonRecords } from "./records";
 import { WriteQueue } from "../../store/write-queue";

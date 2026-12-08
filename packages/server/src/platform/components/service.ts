@@ -9,6 +9,7 @@ import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import { promisify } from "node:util";
 import type { ComponentState, CynoComponent, PackageManager } from "@cyno/shared";
 import { unzipTo } from "../../library/apps/unzip";
+import { renamePatiently } from "../../store/atomic-write";
 import { errorMessage } from "../../util/text";
 import { pathDelimiter, pathKey } from "../os";
 import type { ComponentDef, ComponentDownload } from "./catalog";
@@ -340,18 +341,4 @@ async function sha256Of(file: string): Promise<string> {
   const hash = createHash("sha256");
   await pipeline(createReadStream(file), hash);
   return hash.digest("hex");
-}
-
-/** No Windows o antivírus segura os arquivos recém-escritos por um instante: tenta de novo antes de desistir. */
-async function renamePatiently(from: string, to: string): Promise<void> {
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      await rename(from, to);
-      return;
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (attempt >= 10 || (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY")) throw error;
-      await new Promise((resolve) => setTimeout(resolve, attempt * 300));
-    }
-  }
 }

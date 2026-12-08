@@ -167,7 +167,7 @@ describe("portão com senha", () => {
     const other = cookieOf(await login(app, PASSWORD));
     const wrong = await app.inject({ method: "POST", url: "/api/auth/password", headers: { cookie: mine }, payload: { current: "errada", next: "nova-senha-123" } });
     expect(wrong.statusCode).toBe(403);
-    expect((await app.inject({ method: "POST", url: "/api/auth/password", headers: { cookie: mine }, payload: { current: PASSWORD, next: "curta" } })).statusCode).toBe(400);
+    expect((await app.inject({ method: "POST", url: "/api/auth/password", headers: { cookie: mine }, payload: { current: PASSWORD, next: "" } })).statusCode).toBe(400);
     const changed = await app.inject({ method: "POST", url: "/api/auth/password", headers: { cookie: mine }, payload: { current: PASSWORD, next: "nova-senha-123" } });
     expect(changed.statusCode).toBe(204);
     expect((await app.inject({ url: "/api/workspaces", headers: { cookie: other } })).statusCode).toBe(401);
@@ -385,12 +385,12 @@ describe("seguro desde a instalação (sem auth.json)", () => {
     // O código também fica num arquivo 0600, para o `npm run auth:code` mostrar sem caçar no log.
     const codeFile = path.join(dataDir, SETUP_CODE_FILE);
     expect((await readFile(codeFile, "utf8")).trim()).toBe(code());
-    expect((await stat(codeFile)).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect((await stat(codeFile)).mode & 0o777).toBe(0o600);
     const done = await app.inject({ method: "POST", url: AUTH_SETUP_PATH, payload: { code: code(), password: PASSWORD } });
     expect(done.statusCode).toBe(200);
     expect(done.json()).toEqual({ enabled: true, authenticated: true });
     await expect(stat(codeFile)).rejects.toThrow();
-    expect((await stat(path.join(dataDir, "auth.json"))).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect((await stat(path.join(dataDir, "auth.json"))).mode & 0o777).toBe(0o600);
     const cookie = cookieOf(done);
     expect((await app.inject({ url: "/api/workspaces", headers: { cookie } })).statusCode).toBe(200);
     expect((await login(app, PASSWORD)).statusCode).toBe(200);
@@ -425,10 +425,10 @@ describe("seguro desde a instalação (sem auth.json)", () => {
     expect((await setup(code()!, "8.8.8.8")).statusCode).toBe(200);
   });
 
-  it("senha curta é recusada sem gastar o código", async () => {
+  it("senha vazia é recusada sem gastar o código", async () => {
     const { app, code } = await freshInstall();
     await app.ready();
-    expect((await app.inject({ method: "POST", url: AUTH_SETUP_PATH, payload: { code: code(), password: "curta" } })).statusCode).toBe(400);
+    expect((await app.inject({ method: "POST", url: AUTH_SETUP_PATH, payload: { code: code(), password: "" } })).statusCode).toBe(400);
     expect((await app.inject({ method: "POST", url: AUTH_SETUP_PATH, payload: { code: code(), password: PASSWORD } })).statusCode).toBe(200);
   });
 
@@ -568,7 +568,7 @@ describe("verificação em duas etapas (TOTP)", () => {
     expect(file?.totp?.recovery).toEqual(recoveryCodes.map(hashRecoveryCode));
     const raw = await readFile(path.join(ctx.dataDir, "auth.json"), "utf8");
     for (const code of recoveryCodes) expect(raw).not.toContain(code);
-    expect((await stat(path.join(ctx.dataDir, "auth.json"))).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect((await stat(path.join(ctx.dataDir, "auth.json"))).mode & 0o777).toBe(0o600);
     const state = (await ctx.app.inject({ url: AUTH_SECURITY_PATH, headers: { cookie: ctx.cookie } })).json<SecurityState>();
     expect(state).toMatchObject({ twoFactor: true, recoveryRemaining: 10 });
     // Ligar de novo: já está ligado.

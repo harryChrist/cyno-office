@@ -5,7 +5,7 @@ import { interpretLogEntry, freebuffToolName } from "./chat-log";
 import { ScreenBuffer } from "./screen";
 import { isEffortMenu, isModelPicker, isReadyScreen, isSettledScreen, isWorkingScreen, modelsFromCards, parseEffortMenu, parseFooterModel, parseHours, parseModelPicker, parseTimeLeft } from "./screen-reader";
 
-const fixture = (name: string) => readFileSync(fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url)), "utf8");
+const fixture = (name: string) => readFileSync(fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url)), "utf8").replace(/\r\n/g, "\n"); // o git do Windows troca a quebra de linha
 
 describe("ScreenBuffer", () => {
   it("segue o cursor, apaga e sobrescreve como a TUI faz", () => {

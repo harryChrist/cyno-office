@@ -17,6 +17,12 @@ export type CynoAttachment = z.infer<typeof cynoAttachmentSchema>;
 /** O endereço dos bytes de um anexo (para a miniatura e o download). */
 export const cynoAttachmentUrl = (id: string): string => `${CYNO_ATTACHMENTS_PATH}/${id}`;
 
+/** Onde um link copiado abre sem senha (assinado, com prazo e só nesta máquina). */
+export const CYNO_SHARED_PATH = "/api/cyno/shared";
+/** O endereço para copiar: pedido nesta máquina, um link temporário sem senha; de outro aparelho, o de sempre. */
+export const cynoAttachmentLinkPath = (id: string): string => `${CYNO_ATTACHMENTS_PATH}/${id}/link`;
+export type CynoAttachmentLink = { url: string; expiresAt?: string };
+
 /** Como a tela mostra um arquivo: dentro do chat (imagem, vídeo, áudio, PDF, texto) ou só para baixar. */
 export type CynoFileKind = "image" | "video" | "audio" | "pdf" | "text" | "other";
 

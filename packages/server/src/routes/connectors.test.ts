@@ -35,7 +35,7 @@ describe("API: conectores", () => {
     const everything = JSON.stringify([created, list, patched, log.events]);
     expect(everything).not.toContain("tok-rota");
     // Os conectores moram na Biblioteca da plataforma (não mais na pasta do workspace).
-    expect((await stat(path.join(dir, "..", "..", "platform", "library", "connectors.json"))).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect((await stat(path.join(dir, "..", "..", "platform", "library", "connectors.json"))).mode & 0o777).toBe(0o600);
     await call(app, "DELETE", `${API}/connectors/notion`);
     expect(await call<Connector[]>(app, "GET", `${API}/connectors`)).toEqual([]);
     expect(log.events.some((event) => event.type === "connector:deleted" && event.id === "notion")).toBe(true);

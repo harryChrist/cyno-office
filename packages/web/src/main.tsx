@@ -7,6 +7,7 @@ import { instalarDemo } from "./demo/instalar";
 import { pedeDemo } from "./demo/modoDemo";
 import { SeloDemo } from "./demo/SeloDemo";
 import { PrepareCyno } from "./system/PrepareCyno";
+import { installDesktopLinks } from "./desktop/desktopBridge";
 import "@fontsource/silkscreen/700.css";
 import "./styles.css";
 import "./theme/tokens.css";
@@ -16,6 +17,7 @@ const demo = pedeDemo(window.location.search);
 if (demo) instalarDemo(window.location.search);
 
 applyPaletteCssVars();
+installDesktopLinks();
 
 const root = document.getElementById("root");
 if (!root) throw new Error("Elemento #root não encontrado");

@@ -4,7 +4,7 @@ import { Readable } from "node:stream";
 import type { ServerEvent } from "@cyno/shared";
 import { afterEach, describe, expect, it } from "vitest";
 import { WriteQueue } from "../../store/write-queue";
-import { useTempDirs } from "../../dev/test-utils";
+import { canSymlink, useTempDirs } from "../../dev/test-utils";
 import { MediaService, MediaToolError } from "./media-service";
 import { fakePng } from "./test-files";
 import { contentMatchesMime, imageSize, sniffMime } from "./sniff";
@@ -161,12 +161,14 @@ describe("MediaService", () => {
     expect(copy).toEqual({ relative: `midia/${item.id}-Plano_de_Vendas.xlsx`, size: 7 });
     expect((await readFile(path.join(agent, copy.relative))).length).toBe(7);
     await media.exportTo(item, agent);
-    // Uma pasta `midia` que é link para fora é recusada.
-    const other = path.join(dir, "agents", "bia");
-    await mkdir(other, { recursive: true });
-    await mkdir(path.join(dir, "fora"));
-    await symlink(path.join(dir, "fora"), path.join(other, "midia"));
-    await expect(media.exportTo(item, other)).rejects.toBeInstanceOf(MediaToolError);
+    if (canSymlink) {
+      // Uma pasta `midia` que é link para fora é recusada.
+      const other = path.join(dir, "agents", "bia");
+      await mkdir(other, { recursive: true });
+      await mkdir(path.join(dir, "fora"));
+      await symlink(path.join(dir, "fora"), path.join(other, "midia"));
+      await expect(media.exportTo(item, other)).rejects.toBeInstanceOf(MediaToolError);
+    }
     expect(media.get(item.id).size).toBe(7);
   });
 
@@ -202,7 +204,7 @@ describe("MediaService", () => {
     await mkdir(agent, { recursive: true });
     await writeFile(path.join(agent, "arte.png"), fakePng(40, 30));
     await writeFile(path.join(dir, "segredo.png"), fakePng(1, 1));
-    await symlink(path.join(dir, "segredo.png"), path.join(agent, "atalho.png"));
+    if (canSymlink) await symlink(path.join(dir, "segredo.png"), path.join(agent, "atalho.png"));
     await writeFile(path.join(agent, "falso.png"), "isto é texto");
     await writeFile(path.join(agent, "script.sh"), "echo oi");
 
@@ -210,7 +212,7 @@ describe("MediaService", () => {
     expect(item).toMatchObject({ kind: "image", width: 40, height: 30, origin: "arquivo", fileName: "arte.png", taskId: "t1" });
     await expect(media.importFile(agent, "../../segredo.png", { title: "x", createdBy: "clara" })).rejects.toThrow(/inside your own agent folder/);
     await expect(media.importFile(agent, path.join(dir, "segredo.png"), { title: "x", createdBy: "clara" })).rejects.toThrow(/inside your own agent folder/);
-    await expect(media.importFile(agent, "atalho.png", { title: "x", createdBy: "clara" })).rejects.toThrow(/inside your own agent folder/);
+    if (canSymlink) await expect(media.importFile(agent, "atalho.png", { title: "x", createdBy: "clara" })).rejects.toThrow(/inside your own agent folder/);
     await expect(media.importFile(agent, "falso.png", { title: "x", createdBy: "clara" })).rejects.toBeInstanceOf(MediaToolError);
     const script = await media.importFile(agent, "script.sh", { title: "Script", createdBy: "clara", folder: "Scripts" });
     expect(script).toMatchObject({ kind: "other", mime: "application/octet-stream", fileName: "script.sh", folder: "Scripts" });

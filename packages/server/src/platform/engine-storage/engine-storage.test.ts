@@ -11,7 +11,7 @@ import {
 } from "@cyno/shared";
 import { describe, expect, it } from "vitest";
 import { useTestApp } from "../../dev/test-app";
-import { useTempDirs } from "../../dev/test-utils";
+import { canSymlink, useTempDirs } from "../../dev/test-utils";
 import { freebuffFolderName } from "../../engines/freebuff/files";
 import { claudeProjectDirName } from "../retention/retention";
 import { EngineStorage, formatBytes } from "./engine-storage";
@@ -74,8 +74,10 @@ async function setup() {
     outsideTarget: await file(path.join(outside, "cli-20250101_000000.log"), "de fora", 400),
   };
   // `cli.log` é um link para o log atual (velho aqui de propósito); um link com nome de log para fora; uma pasta com nome de log.
-  await symlink(agy.oldLog2, path.join(log, "cli.log"));
-  await symlink(agy.outsideTarget, path.join(log, "cli-20250101_000000.log"));
+  if (canSymlink) {
+    await symlink(agy.oldLog2, path.join(log, "cli.log"));
+    await symlink(agy.outsideTarget, path.join(log, "cli-20250101_000000.log"));
+  }
   await mkdir(path.join(log, "cli-20250202_000000.log"));
   await age(path.join(log, "cli-20250202_000000.log"), 400);
 
@@ -106,9 +108,11 @@ async function setup() {
   await age(path.join(chats, chatName(20)), 20);
   await age(path.join(chats, current), 60);
   // Projeto fb- que é link para fora, e `chats` que é link para fora: nunca seguidos.
-  await symlink(path.join(outside, "freebuff"), path.join(fbHome, "projects", "fb-link"));
-  await mkdir(path.join(fbHome, "projects", "fb-chatslink"), { recursive: true });
-  await symlink(path.join(outside, "freebuff"), path.join(fbHome, "projects", "fb-chatslink", "chats"));
+  if (canSymlink) {
+    await symlink(path.join(outside, "freebuff"), path.join(fbHome, "projects", "fb-link"));
+    await mkdir(path.join(fbHome, "projects", "fb-chatslink"), { recursive: true });
+    await symlink(path.join(outside, "freebuff"), path.join(fbHome, "projects", "fb-chatslink", "chats"));
+  }
   // O agente do Cyno cuja sessão atual é o chat velho.
   const agentDir = path.join(dataDir, "workspaces", "lab", "agents", "redator");
   await mkdir(agentDir, { recursive: true });
@@ -179,8 +183,10 @@ describe("armazenamento dos motores: logs do Antigravity", () => {
       expect(await exists(kept)).toBe(true);
     }
     // O link `cli.log` (que apontava para um log apagado) fica; o link com nome de log e a pasta com nome de log também.
-    expect((await lstat(path.join(log, "cli.log"))).isSymbolicLink()).toBe(true);
-    expect((await lstat(path.join(log, "cli-20250101_000000.log"))).isSymbolicLink()).toBe(true);
+    if (canSymlink) {
+      expect((await lstat(path.join(log, "cli.log"))).isSymbolicLink()).toBe(true);
+      expect((await lstat(path.join(log, "cli-20250101_000000.log"))).isSymbolicLink()).toBe(true);
+    }
     expect((await lstat(path.join(log, "cli-20250202_000000.log"))).isDirectory()).toBe(true);
     expect(await exists(path.join(outside, "cli-20250101_000000.log"))).toBe(true);
     expect(await exists(path.join(agyHome, "conversations"))).toBe(true);
@@ -227,8 +233,10 @@ describe("armazenamento dos motores: chats do Freebuff", () => {
       expect(await exists(kept)).toBe(true);
     }
     expect(await exists(chats)).toBe(true);
-    expect((await lstat(path.join(fbHome, "projects", "fb-link"))).isSymbolicLink()).toBe(true);
-    expect((await lstat(path.join(fbHome, "projects", "fb-chatslink", "chats"))).isSymbolicLink()).toBe(true);
+    if (canSymlink) {
+      expect((await lstat(path.join(fbHome, "projects", "fb-link"))).isSymbolicLink()).toBe(true);
+      expect((await lstat(path.join(fbHome, "projects", "fb-chatslink", "chats"))).isSymbolicLink()).toBe(true);
+    }
     expect(await exists(path.join(outside, "freebuff", chatName(300), "log.jsonl"))).toBe(true);
   });
 
@@ -339,7 +347,7 @@ describe("armazenamento dos motores: medição", () => {
     await file(path.join(dataDir, "platform", "engines", "hermes", "home", "hermes-agent", "lib.py"), "l".repeat(100), 20);
     await file(path.join(dataDir, "platform", "engines", "openclaw", "state", "s.json"), "s".repeat(40), 4);
     // Um link dentro da pasta não é seguido.
-    await symlink(path.join(dataDir, "platform"), path.join(dataDir, "platform", "engines", "openclaw", "state", "laco"));
+    if (canSymlink) await symlink(path.join(dataDir, "platform"), path.join(dataDir, "platform", "engines", "openclaw", "state", "laco"));
     const snapshot = await make().snapshot();
     const usage = snapshot.usage;
     expect(usage.claude).toEqual({ bytes: 25, files: 1, oldestAt: new Date(NOW.getTime() - 12 * DAY).toISOString() });

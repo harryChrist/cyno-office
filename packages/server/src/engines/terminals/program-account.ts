@@ -10,6 +10,7 @@ import {
   type ProgramProviderKind,
   type ProgramSetupInfo,
 } from "@cyno/shared";
+import { isWindows } from "../../platform/os";
 import { shorten } from "../../util/text";
 import { hermesHomeOf } from "./hermes-adapter";
 import { openclawPaths } from "./openclaw-adapter";
@@ -40,12 +41,16 @@ export function programEnv(engine: OneShotEngineId, location: OneShotAccount["lo
 
 const shellQuote = (text: string) => `'${text.replace(/'/g, `'\\''`)}'`;
 
-/** Os comandos do dono, já com as variáveis da pasta do Cyno na frente (só `NOME='valor' comando`, sem exportar nada no terminal dele). */
-export function programSetup(engine: OneShotEngineId, account: OneShotAccount, input: { engineRoot: string; homeDir: string }): ProgramSetupInfo {
+/** No Linux e no Mac as variáveis valem só para o comando (`NOME='valor' comando`); no PowerShell, `$env:` vale até fechar a janela. */
+const envPrefix = (env: [string, string][], platform: NodeJS.Platform) =>
+  env.map(([name, value]) => (isWindows(platform) ? `$env:${name}='${value.replace(/'/g, "''")}'; ` : `${name}=${shellQuote(value)} `)).join("");
+
+/** Os comandos do dono, já com as variáveis da pasta do Cyno na frente, na sintaxe do terminal do sistema. */
+export function programSetup(engine: OneShotEngineId, account: OneShotAccount, input: { engineRoot: string; homeDir: string }, platform: NodeJS.Platform = process.platform): ProgramSetupInfo {
   const dirs = programDirs(engine, input);
   const onCyno = account.location === "cyno";
   const env = onCyno ? Object.entries(programEnv(engine, "cyno", input.engineRoot)).filter(([name]) => name !== "NO_COLOR" && name !== "OPENCLAW_HIDE_BANNER") : [];
-  const prefix = env.length > 0 ? `${env.map(([name, value]) => `${name}=${shellQuote(value)}`).join(" ")} ` : "";
+  const prefix = envPrefix(env, platform);
   const commands =
     engine === "openclaw"
       ? [`${prefix}openclaw configure`, `${prefix}openclaw models auth login --provider <provedor>`, `${prefix}openclaw models status`]

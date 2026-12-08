@@ -117,7 +117,7 @@ import type {
 } from "@cyno/shared";
 import type { AvulsasCleanupBody, AvulsasCleanupPreview, AvulsasCleanupResult, ProjectDeleteResult } from "@cyno/shared";
 import type { ForYouArchiveSummary, ForYouBatchResponse, ModelSaving, SprintCreateBody, SprintPatchBody, TaskCreateBody, TaskMoveBody, TaskPatchBody, TaskReassignBody } from "@cyno/shared";
-import { componentsPath, componentInstallPath, type ComponentResponse, type ComponentsResponse, CYNO_LIBRARY_ID, CYNO_LIBRARY_PATH, CYNO_AGENT_ID, TODAY_PATH, type PlatformToday, type TodayView } from "@cyno/shared";
+import { cynoAttachmentLinkPath, type CynoAttachmentLink, componentsPath, componentInstallPath, type ComponentResponse, type ComponentsResponse, CYNO_LIBRARY_ID, CYNO_LIBRARY_PATH, CYNO_AGENT_ID, TODAY_PATH, type PlatformToday, type TodayView } from "@cyno/shared";
 import { ATTENTION_PATH, ATTENTION_PREFS_PATH, type AttentionPrefs, type AttentionPrefsBody, type AttentionResponse } from "@cyno/shared";
 import { AGENDA_AVAILABILITY_PATH, AGENDA_CHECK_PATH, AGENDA_PATH, type AgendaEvent, type AgendaResponse, type Availability, type CheckAgendaBody, type CreateAgendaEventBody, type SlotCheck, type UpdateAgendaEventBody } from "@cyno/shared";
 import { CONFIRMATIONS_PATH, PROPOSALS_PATH, type Confirmation, type ConfirmationsResponse, type ProposalsResponse, type WorkspaceProposal, CARDS_PATH, CYNO_PATH, CYNO_CONVERSATIONS_PATH, CYNO_HISTORY_PATH, type CynoHistoryResponse, type CynoConversationPreview, type CynoConversationsResponse, SENT_REQUESTS_PATH, WAITING_PATH, type SentRequestsResponse, type Card, type CardsResponse, type CynoMessageResponse, type CynoSnapshot, type CynoState, type WaitingResponse } from "@cyno/shared";
@@ -359,6 +359,7 @@ export const api = {
   /** Tela Motores: o estado detectado dos cinco motores conhecidos. */
   getEngineStatus: () => requestJson<EngineStatusResponse>(ENGINE_STATUS_PATH),
   /** Programas que o Cyno usa: o estado (`fresh` confere o computador de novo) e o pedido de download, já confirmado na tela. */
+  getCynoAttachmentLink: (id: string) => requestJson<CynoAttachmentLink>(cynoAttachmentLinkPath(id)),
   getComponents: (fresh = false) => requestJson<ComponentsResponse>(componentsPath(fresh)),
   installComponent: (id: string) => requestJson<ComponentResponse>(componentInstallPath(id), { method: "POST", body: { confirm: true } }),
   /** Contas dos motores (Claude Code e Antigravity): lista (padrão + extras com `loggedIn`), criar, renomear e apagar. */

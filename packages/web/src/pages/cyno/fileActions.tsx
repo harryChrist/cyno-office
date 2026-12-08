@@ -1,5 +1,7 @@
 import { cynoAttachmentUrl, cynoFileKind, type CynoAttachment } from "@cyno/shared";
 import { useEffect, useState, type ReactNode } from "react";
+import { copyText } from "../../ui/clipboard";
+import { api } from "../../api/client";
 
 const PATHS = {
   view: "M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12zM12 15a3 3 0 100-6 3 3 0 000 6z",
@@ -42,17 +44,17 @@ function CopyLink({ file }: { file: CynoAttachment }) {
     return () => window.clearTimeout(timer);
   }, [state]);
   const copy = () => {
-    const address = new URL(cynoAttachmentUrl(file.id), window.location.origin).href;
-    Promise.resolve()
-      .then(() => navigator.clipboard.writeText(address))
+    api
+      .getCynoAttachmentLink(file.id)
+      .then((link) => copyText(new URL(link.url, window.location.origin).href))
       .then(
-        () => setState("copied"),
+        (done) => setState(done ? "copied" : "failed"),
         () => setState("failed"),
       );
   };
   const label = state === "copied" ? "Link copiado" : state === "failed" ? "Não deu para copiar o link" : `Copiar o link de ${file.name}`;
   return (
-    <IconButton label={label} tip={state === "idle" ? "Copiar o link" : label} onClick={copy} testId="cyno-act-link">
+    <IconButton label={label} tip={state === "idle" ? "Copiar o link (abre sem senha neste computador, por 24 h)" : label} onClick={copy} testId="cyno-act-link">
       <Icon name={state === "copied" ? "copied" : "link"} />
     </IconButton>
   );

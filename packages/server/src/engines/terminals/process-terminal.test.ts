@@ -1,15 +1,12 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { useTempDirs } from "../../dev/test-utils";
 import { ClaudeCliAdapter, DEFAULT_AGENT_TOOLS } from "./claude-adapter";
+import { FAKE_CLI } from "./fake-cli-path";
 import { ProcessTerminal } from "./process-terminal";
 import type { ToolsWaitOutcome } from "../../mcp/tokens";
 import type { TerminalEvent, ToolsGate } from "./types";
-
-/** CLI falsa (node + script): os testes nunca chamam o `claude` de verdade. */
-export const FAKE_CLI = fileURLToPath(new URL("./fake-cli.mjs", import.meta.url));
 
 const tempDir = useTempDirs();
 
@@ -279,7 +276,8 @@ describe("ProcessTerminal + ClaudeCliAdapter (CLI falsa)", () => {
   });
 
   it("desiste depois de muitas quedas e descarta as mensagens (dropped)", async () => {
-    const { make } = await setup({ maxRetries: 1, env: { FAKE_CLI_STATE: "/dev/null/impossivel" } });
+    // Uma pasta "dentro" de um arquivo não dá para criar em sistema nenhum (/dev/null só é arquivo no Linux).
+    const { make } = await setup({ maxRetries: 1, env: { FAKE_CLI_STATE: path.join(process.execPath, "impossivel") } });
     const terminal = track(make());
     const rec = record(terminal);
     terminal.send("oi", "x");

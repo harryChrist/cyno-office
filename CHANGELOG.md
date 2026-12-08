@@ -38,8 +38,17 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
 ### Corrigido
 
-- **O Cyno mostra no chat o que já está na Mídia de um workspace** (`show_workspace_media`) e consegue ler a cópia de um arquivo que busca lá.\n- **Imagens criadas pelo Cyno num workspace** (a partir de HTML) agora aparecem no chat dele, e a prévia fica na pasta onde ele consegue conferir.
-- **Windows: o terminal do Maestro não ligava** ("File not found:"): o programa (`claude`, `agy`, `freebuff`) agora é achado no PATH com a extensão.\n- **Windows: encerrar os terminais.** O Maestro, o Freebuff e o login dos motores mandavam um sinal que o Windows recusa: o processo ficava aberto e, se ainda estivesse subindo, o erro podia derrubar o servidor.
+- **"Copiar o link" de um arquivo do Cyno abre no navegador do computador**, que não está logado: o link vale 24 horas, só nesta máquina, e vence quando o app reinicia. De outro aparelho continua pedindo a senha.
+- **Windows: o app podia fechar sozinho** quando um terminal (Maestro, Freebuff, login de um motor) era fechado enquanto outro abria ou fechava.
+- **Cérebro: nota com data aparecia um dia antes** em fusos como o do Brasil.
+- **Windows: os comandos de configuração do OpenClaw** que o app manda copiar agora vêm na sintaxe do PowerShell.
+- **Windows: o teste de um motor podia deixar uma pasta temporária para trás.**
+- **Windows: gravar um arquivo de dados podia falhar** quando o antivírus ou outro leitor estava com ele aberto; agora o app insiste antes de desistir.
+- **App de Windows: "abrir em outra aba", seletor de pastas e notificações nativas não funcionavam.** A janela é tratada como página de fora e nenhum comando do app estava liberado para ela. Agora o que é do app abre numa janela do app e um endereço de fora, no navegador do computador.
+- **O Cyno mostra no chat o que já está na Mídia de um workspace** (`show_workspace_media`) e consegue ler a cópia de um arquivo que busca lá.
+- **Imagens criadas pelo Cyno num workspace** (a partir de HTML) agora aparecem no chat dele, e a prévia fica na pasta onde ele consegue conferir.
+- **Windows: o terminal do Maestro não ligava** ("File not found:"): o programa (`claude`, `agy`, `freebuff`) agora é achado no PATH com a extensão.
+- **Windows: encerrar os terminais.** O Maestro, o Freebuff e o login dos motores mandavam um sinal que o Windows recusa: o processo ficava aberto e, se ainda estivesse subindo, o erro podia derrubar o servidor.
 - **Windows: servidor sozinho depois de o app cair.** O servidor do app agora percebe quando o programa que o abriu morre e encerra, liberando as portas.
 - **A gaveta do Cyno ficava cortada pela barra lateral em janelas estreitas:** agora ela começa depois da barra, e a coluna de conversas continua visível, mais fina.
 - **O Maestro gravava qualquer nome de modelo ao trocar o de um agente:** `set_agent_model` agora confere o modelo na lista que o motor informou (Claude Code, Antigravity) antes de gravar em qualquer agente do time e, se não existir, responde com as opções em vez de deixar o erro só aparecer na próxima tarefa. Sem lista (vazia ou de texto livre), não bloqueia.

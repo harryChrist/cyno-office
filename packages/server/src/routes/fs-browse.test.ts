@@ -4,7 +4,7 @@ import { fsBrowsePath, type FsBrowseResponse } from "@cyno/shared";
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterEach, describe, expect, it } from "vitest";
 import { buildApp } from "../app";
-import { useTempDirs } from "../dev/test-utils";
+import { canSymlink, useTempDirs } from "../dev/test-utils";
 import { installErrorHandlers } from "../platform/http/errors";
 import { relativePathError } from "../platform/workspaces/folders";
 import { seedDataDir } from "../workspace/office/seed";
@@ -57,7 +57,7 @@ describe("navegação de pastas do servidor (Linux real)", () => {
     expect(body.path).toBe(base);
     expect(body.home).toBe(base);
     expect(body.parent).toBe(path.dirname(base));
-    expect(body.roots).toEqual(["/"]);
+    expect(body.roots).toEqual(process.platform === "win32" ? listRoots() : ["/"]);
     expect(body.truncated).toBe(false);
     expect(body.entries).toEqual([
       { name: "alpha", path: path.join(base, "alpha"), isGitRepo: true },
@@ -77,18 +77,24 @@ describe("navegação de pastas do servidor (Linux real)", () => {
     await mkdir(path.join(base, "d3"));
     await mkdir(path.join(base, "d4"));
     await writeFile(path.join(base, "arq.txt"), "x");
-    await symlink(destino, path.join(base, "a-link-pasta"));
-    await symlink(path.join(base, "arq.txt"), path.join(base, "a-link-arquivo"));
-    await symlink(path.join(base, "nao-existe"), path.join(base, "a-link-quebrado"));
+    if (canSymlink) {
+      await symlink(destino, path.join(base, "a-link-pasta"));
+      await symlink(path.join(base, "arq.txt"), path.join(base, "a-link-arquivo"));
+      await symlink(path.join(base, "nao-existe"), path.join(base, "a-link-quebrado"));
+    }
 
     const limited = await browseFolders({ path: base }, { limit: 3 });
     expect(limited.truncated).toBe(true);
     expect(limited.entries).toHaveLength(3);
-    expect(limited.entries[0]).toEqual({ name: "a-link-pasta", path: destino, isGitRepo: false });
-    expect(limited.entries.map((entry) => entry.name)).toEqual(["a-link-pasta", "d1", "d2"]);
+    if (canSymlink) {
+      expect(limited.entries[0]).toEqual({ name: "a-link-pasta", path: destino, isGitRepo: false });
+      expect(limited.entries.map((entry) => entry.name)).toEqual(["a-link-pasta", "d1", "d2"]);
+    } else {
+      expect(limited.entries.map((entry) => entry.name)).toEqual(["d1", "d2", "d3"]);
+    }
   });
 
-  it("na raiz do Linux devolve parent null", async () => {
+  it.skipIf(process.platform === "win32")("na raiz do Linux devolve parent null", async () => {
     const result = await browseFolders({ path: "/" }, { limit: 5 });
     expect(result.path).toBe("/");
     expect(result.parent).toBeNull();
@@ -104,7 +110,7 @@ describe("navegação de pastas do servidor (Linux real)", () => {
 
     const rel = await app.inject({ method: "GET", url: fsBrowsePath("relativo/pasta") });
     expect(rel.statusCode).toBe(400);
-    expect(rel.json()).toEqual({ error: relativePathError("linux") });
+    expect(rel.json()).toEqual({ error: relativePathError() });
 
     const til = await app.inject({ method: "GET", url: fsBrowsePath("~/projetos") });
     expect(til.statusCode).toBe(400);

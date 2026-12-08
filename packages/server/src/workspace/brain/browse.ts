@@ -19,7 +19,8 @@ const DATED_FILE = /^(\d{4})-(\d{2})-(\d{2})(?:-(\d{2})(\d{2})(\d{2}))?(?:\D|$)/
 export function noteDate(file: string, frontmatter: BrainFrontmatter, mtime?: Date): string | null {
   const declared = firstText(frontmatter, ["data", "date", "created"]);
   if (declared) {
-    const date = new Date(declared);
+    // Só o dia ("2026-10-01") é o dia daqui: sem a hora, o JavaScript leria meia-noite em UTC, que no Brasil é a véspera.
+    const date = new Date(/^\d{4}-\d{2}-\d{2}$/.test(declared) ? `${declared}T00:00:00` : declared);
     if (!Number.isNaN(date.getTime())) return date.toISOString();
   }
   const dated = DATED_FILE.exec(file);

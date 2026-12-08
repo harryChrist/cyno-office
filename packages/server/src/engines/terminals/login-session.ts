@@ -4,7 +4,8 @@ import { ENGINE_LABELS, PTY_SIZE_LIMITS, type AccountEngine } from "@cyno/shared
 import { HttpError } from "../../platform/http/errors";
 import { sanitizeChildEnv } from "./env";
 import type { EngineBinary } from "./engines";
-import { loadNodePty, type PtyProcess, type PtySpawnFn } from "./pty-terminal";
+import { loadNodePty } from "./node-pty";
+import type { PtyProcess, PtySpawnFn } from "./pty-terminal";
 import { killPty } from "../../platform/os";
 
 /** Buffer de replay da sessão de login (~64 KiB, sempre respeitando fronteiras UTF-8). */

@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { canSymlink } from "../../dev/test-utils";
 import { detectFence, enclosingNodeModules, FENCE_LAUNCHER, fenceArgs, fencedCommand, fencePolicy, hermesInstallWritables, interpretCheck, probeLandlock, resolveExecutable, setFenceSupportForTests } from "./fence";
 import { HermesAdapter, hermesAgentHomeOf, hermesAgentTmpOf, hermesFencedHomeOf, hermesUserHome } from "./hermes-adapter";
 import { OneShotTerminal, type OneShotAdapter } from "./one-shot-terminal";
@@ -38,7 +39,7 @@ describe("a leitura do `--check` do lançador", () => {
 });
 
 describe("montagem da lista e do comando final", () => {
-  it("a lista une o sistema ao que o motor pede, sem repetir e com caminhos absolutos", () => {
+  it.skipIf(process.platform === "win32")("a lista une o sistema ao que o motor pede, sem repetir e com caminhos absolutos", () => {
     const policy = fencePolicy({ readOnly: ["/opt/hermes", "/opt/hermes", undefined], readWrite: ["/dados/w/agentes/a1", "/dados/w/agentes/a1"], listOnly: [] });
     expect(policy.readOnly.filter((item) => item === "/opt/hermes")).toHaveLength(1);
     expect(policy.readOnly).toEqual(expect.arrayContaining(["/usr", "/etc/ssl", "/proc/meminfo"]));
@@ -52,7 +53,7 @@ describe("montagem da lista e do comando final", () => {
     }
   });
 
-  it("o comando final é `python3 lançador <regras> -- programa args`", () => {
+  it.skipIf(process.platform === "win32")("o comando final é `python3 lançador <regras> -- programa args`", () => {
     const policy = fencePolicy({ readOnly: ["/opt/x"], readWrite: ["/dados/a1"] });
     const { command, args } = fencedCommand(policy, "/usr/bin/python3", "hermes", ["chat", "--oneshot"]);
     expect(command).toBe("/usr/bin/python3");
@@ -64,7 +65,7 @@ describe("montagem da lista e do comando final", () => {
     expect(args.slice(args.indexOf("--rw"), args.indexOf("--rw") + 2).at(1)).toMatch(/^\//);
   });
 
-  it("acha o executável e o caminho de verdade dele (segue o link), e a node_modules onde ele está", () => {
+  it.skipIf(!canSymlink)("acha o executável e o caminho de verdade dele (segue o link), e a node_modules onde ele está", () => {
     const lib = path.join(root, "lib", "node_modules", "prog");
     mkdirSync(lib, { recursive: true });
     mkdirSync(path.join(root, "bin"), { recursive: true });
@@ -202,7 +203,7 @@ describe("OpenClaw: a cerca por agente", () => {
     expect(plain.OPENCLAW_NO_RESPAWN).toBeUndefined();
   });
 
-  it("do /proc só entram os arquivos do PRÓPRIO processo (stat, statm, status), nunca o environ", () => {
+  it.skipIf(process.platform === "win32")("do /proc só entram os arquivos do PRÓPRIO processo (stat, statm, status), nunca o environ", () => {
     const policy = make().fencePolicy(spec(path.join(root, "w1", "agents", "a2")));
     expect(policy.readOnly).toEqual(expect.arrayContaining(["/proc/{pid}/stat", "/proc/{pid}/statm", "/proc/{pid}/status"]));
     expect(policy.readOnly.some((item) => /environ/.test(item))).toBe(false);
@@ -250,7 +251,7 @@ describe("o terminal embrulha o comando do motor com o lançador", () => {
     expect(await spawned(adapterWith(undefined))).toEqual({ command: "hermes", args: ["chat", "-q"] });
   });
 
-  it("com cerca vai embrulhado: python, lançador, a lista, `--` e o comando de sempre", async () => {
+  it.skipIf(process.platform === "win32")("com cerca vai embrulhado: python, lançador, a lista, `--` e o comando de sempre", async () => {
     const policy = fencePolicy({ readWrite: ["/dados/a1"], readOnly: ["/opt/hermes"] });
     const result = await spawned(adapterWith(() => ({ policy, python: "/usr/bin/python3" })));
     expect(result.command).toBe("/usr/bin/python3");
@@ -261,7 +262,7 @@ describe("o terminal embrulha o comando do motor com o lançador", () => {
 });
 
 describe("a detecção", () => {
-  it("o ambiente dos testes desliga a cerca (CYNO_FENCE=off) e diz por quê", () => {
+  it.skipIf(process.platform === "win32")("o ambiente dos testes desliga a cerca (CYNO_FENCE=off) e diz por quê", () => {
     setFenceSupportForTests(undefined);
     expect(detectFence({ refresh: true })).toMatchObject({ available: false, reason: expect.stringContaining("CYNO_FENCE=off") });
     setFenceSupportForTests(undefined);

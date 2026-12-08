@@ -100,3 +100,45 @@ export async function notify(payload: DesktopNotifyPayload): Promise<boolean> {
     return false;
   }
 }
+
+/** Pede à casca para abrir um endereço (janela do app ou navegador do computador). `false` fora do app ou se falhar. */
+export async function openLink(url: string): Promise<boolean> {
+  const core = tauriCore();
+  if (!core) return false;
+  try {
+    await core.invoke("open_link", { url });
+    return true;
+  } catch (error) {
+    console.warn("não foi possível abrir o link", error);
+    return false;
+  }
+}
+
+/** O endereço do link "em outra aba" que recebeu o clique (undefined: não é um deles). */
+export function newTabLinkOf(target: EventTarget | null): string | undefined {
+  const link = (target as { closest?: (selector: string) => { href?: string; target?: string } | null } | null)?.closest?.("a");
+  return link?.target === "_blank" && link.href ? link.href : undefined;
+}
+
+/**
+ * No app de computador a janela não tem abas: sem isto, "abrir em outra aba" e `window.open` não fazem nada. O clique é
+ * pego antes de chegar aos outros ouvintes (o plugin de shell do Tauri tentaria abrir sem permissão).
+ */
+export function installDesktopLinks(): void {
+  if (!isDesktopApp()) return;
+  document.addEventListener(
+    "click",
+    (event) => {
+      const url = newTabLinkOf(event.target);
+      if (!url) return;
+      event.preventDefault();
+      event.stopPropagation();
+      void openLink(url);
+    },
+    true,
+  );
+  window.open = (url) => {
+    if (url) void openLink(new URL(String(url), window.location.href).href);
+    return null;
+  };
+}

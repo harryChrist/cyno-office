@@ -356,8 +356,10 @@ describe("CynoService: sob demanda", () => {
     expect((await snapshot(test)).entries.some((entry) => entry.kind === "chat" && entry.text.includes("demorado"))).toBe(false);
     const spawns = await jsonLines<Spawn>(test.spawnLog);
     expect(spawns).toHaveLength(2);
-    expect(spawns[0]!.cwd).toBe(path.join(test.dataDir, "platform", "cyno"));
-    expect(spawns[1]!.cwd).toContain(path.join("platform", "cyno", "conversas"));
+    // Cada processo anota ao subir: qual escreve primeiro depende de quem subiu mais depressa.
+    const folders = spawns.map((spawn) => spawn.cwd);
+    expect(folders).toContain(path.join(test.dataDir, "platform", "cyno"));
+    expect(folders.some((folder) => folder.includes(path.join("platform", "cyno", "conversas")))).toBe(true);
     expect(new Set((await jsonLines<{ sessionId: string }>(test.messageLog)).map((message) => message.sessionId)).size).toBe(2);
 
     // A que trabalha não sai da lista; abri-la volta o chat dela, ainda trabalhando.

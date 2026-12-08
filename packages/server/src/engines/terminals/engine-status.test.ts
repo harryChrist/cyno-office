@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { EngineTestResult, SubscriptionUsage } from "@cyno/shared";
+import { canSymlink } from "../../dev/test-utils";
 import { detectEngineStatuses, findExecutable, npmPackageVersion, type EngineStatusDeps } from "./engine-status";
 import type { EngineProbe } from "./engines";
 
@@ -117,7 +118,7 @@ describe("detectEngineStatuses", () => {
     expect(env).toMatchObject({ pathSource: "env", path: custom });
   });
 
-  it("Freebuff: a versão vem do package.json do pacote e NENHUM processo freebuff é iniciado", async () => {
+  it.skipIf(!canSymlink)("Freebuff: a versão vem do package.json do pacote e NENHUM processo freebuff é iniciado", async () => {
     const pkg = path.join(root, "lib", "node_modules", "freebuff");
     await mkdir(pkg, { recursive: true });
     await writeFile(path.join(pkg, "package.json"), JSON.stringify({ name: "freebuff", version: "0.2.36" }));
@@ -152,7 +153,7 @@ describe("findExecutable e npmPackageVersion", () => {
     await script(path.join(root, ".local", "bin", "dois"));
     expect(await findExecutable("um", bin, root)).toBe(path.join(bin, "um"));
     expect(await findExecutable("dois", "/nao/existe", root)).toBe(path.join(root, ".local", "bin", "dois"));
-    expect(await findExecutable("sem-x", bin, root)).toBeUndefined();
+    if (process.platform !== "win32") expect(await findExecutable("sem-x", bin, root)).toBeUndefined();
     expect(await findExecutable("nada", bin, root)).toBeUndefined();
   });
 

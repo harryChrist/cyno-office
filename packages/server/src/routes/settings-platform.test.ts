@@ -97,7 +97,7 @@ describe("API: pastas de trabalho do workspace e ajuste por agente", () => {
     for (const [body, text] of [
       [{ name: "X", path: "projeto" }, "caminho completo"],
       [{ name: "X", path: path.join(folders, "nao-existe") }, "não existe"],
-      [{ name: "X", path: "/" }, "raiz do computador"],
+      [{ name: "X", path: path.parse(folders).root }, "raiz do computador"],
       [{ name: "X", path: test.dataDir }, "dados do próprio Cyno"],
       [{ name: "", path: projeto }, "Dê um nome"],
     ] as const) {

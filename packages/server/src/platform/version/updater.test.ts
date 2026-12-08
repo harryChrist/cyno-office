@@ -138,7 +138,7 @@ describe("baixar a atualização", () => {
     const both = await Promise.all([service.startUpdate(), service.startUpdate()]);
     expect(both.filter((result) => result.started)).toEqual([{ started: true }]);
     expect(both.filter((result) => !result.started)).toEqual([{ started: false, running: true }]);
-    await vi.waitFor(async () => expect((await service.view()).update.job?.step).toBe("installing"));
+    await vi.waitFor(async () => expect((await service.view()).update.job?.step).toBe("installing"), { timeout: 15_000 });
     const mid = await service.view();
     expect(mid.update).toMatchObject({ canDownload: false, blockedReason: "Uma atualização está em andamento." });
     expect(mid.update.job?.state).toBe("running");

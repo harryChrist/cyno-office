@@ -159,7 +159,7 @@ export function parseCynoEvent(raw: unknown): CynoServerEvent | null {
 }
 
 export const CYNO_MESSAGE_MAX = 8000;
-export { CYNO_ATTACHMENT_ID, CYNO_ATTACHMENTS_MAX, CYNO_ATTACHMENTS_PATH, cynoAttachmentSchema, cynoAttachmentUrl, cynoFileKind, type CynoAttachment, type CynoConversationFile, type CynoConversationFilesResponse, type CynoFileKind } from "./cyno-attachments";
+export { CYNO_ATTACHMENT_ID, CYNO_ATTACHMENTS_MAX, CYNO_ATTACHMENTS_PATH, CYNO_SHARED_PATH, cynoAttachmentLinkPath, cynoAttachmentSchema, cynoAttachmentUrl, cynoFileKind, type CynoAttachmentLink, type CynoAttachment, type CynoConversationFile, type CynoConversationFilesResponse, type CynoFileKind } from "./cyno-attachments";
 
 /** POST /api/cyno/messages */
 export const cynoMessageBodySchema = z

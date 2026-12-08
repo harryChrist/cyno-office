@@ -6,7 +6,8 @@ import { readModelList, waitScreen, type ModelListReading, type PickerOptions, t
 import { ScreenBuffer } from "./screen";
 import { isReadyScreen, isSettledScreen, parseHours } from "./screen-reader";
 import { FREEBUFF_PTY_SIZE } from "./terminal";
-import { killPty, ptyExecutable } from "../../platform/os";
+import { killPty } from "../../platform/os";
+import { loadNodePty } from "../terminals/node-pty";
 
 /**
  * Sondagem do Freebuff: abre um processo numa pasta temporária (nome fixo, para não encher a pasta de
@@ -85,9 +86,4 @@ export async function probeFreebuffModels(options: ProbeOptions): Promise<ProbeR
       }
     }
   }
-}
-
-async function loadNodePty(): Promise<PtySpawnFn> {
-  const pty = await import("@lydell/node-pty");
-  return (file, args, spawnOptions) => pty.spawn(ptyExecutable(file, spawnOptions.env, spawnOptions.cwd), args, spawnOptions);
 }

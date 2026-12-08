@@ -46,6 +46,8 @@ export function isAuthExempt(method: string, pathname: string): boolean {
   if (pathname === "/api/health" && (method === "GET" || method === "HEAD")) return true;
   // Link público de um Quadro: só GET/HEAD; o token é conferido dentro da rota (veja routes/board-share.ts).
   if ((method === "GET" || method === "HEAD") && /^\/api\/share\/[^/]{1,128}$/.test(pathname)) return true;
+  // Link temporário de um anexo do Cyno: a assinatura, o prazo e "só nesta máquina" são conferidos dentro da rota.
+  if ((method === "GET" || method === "HEAD") && /^\/api\/cyno\/shared\/[a-f0-9]{12}$/.test(pathname)) return true;
   // O MCP continua só com o token do agente (e só de 127.0.0.1): veja mcp/route.ts.
   return pathname === OFFICE_MCP_PATH;
 }

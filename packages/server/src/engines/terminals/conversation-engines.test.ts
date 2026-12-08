@@ -1,4 +1,4 @@
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -36,13 +36,6 @@ async function setup(existing?: { dir: string; dataDir: string }) {
     const { seedDataDir } = await import("../../workspace/office/seed");
     await seedDataDir(dataDir);
   }
-  await mkdir(path.join(dir, "bin"), { recursive: true });
-  const bin = async (name: string, script: string) => {
-    const file = path.join(dir, "bin", name);
-    await writeFile(file, `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`);
-    await chmod(file, 0o755);
-    return file;
-  };
   const home = path.join(dir, "manicode");
   await mkdir(home, { recursive: true });
   await writeFile(path.join(home, "credentials.json"), "{}");
@@ -56,8 +49,8 @@ async function setup(existing?: { dir: string; dataDir: string }) {
       stopGraceMs: 800,
       claude: { command: "/nao-existe/claude" },
       gemini: { command: "/nao-existe/agy" },
-      openclaw: { command: await bin("openclaw", FAKE_OPENCLAW), homeDir: path.join(dataDir, "platform", "engines", "openclaw"), openrouterKey: () => "sk-or-v1-CHAVE-DE-TESTE-9876", defaultModel: "deepseek/deepseek-chat" },
-      hermes: { command: await bin("hermes", FAKE_HERMES), homeDir: path.join(dataDir, "platform", "engines", "hermes"), openrouterKey: () => "sk-or-v1-CHAVE-DE-TESTE-9876", defaultModel: "deepseek/deepseek-chat" },
+      openclaw: { command: process.execPath, prefixArgs: [FAKE_OPENCLAW], homeDir: path.join(dataDir, "platform", "engines", "openclaw"), openrouterKey: () => "sk-or-v1-CHAVE-DE-TESTE-9876", defaultModel: "deepseek/deepseek-chat" },
+      hermes: { command: process.execPath, prefixArgs: [FAKE_HERMES], homeDir: path.join(dataDir, "platform", "engines", "hermes"), openrouterKey: () => "sk-or-v1-CHAVE-DE-TESTE-9876", defaultModel: "deepseek/deepseek-chat" },
       env: { ...process.env, FAKE_CLI_STATE: path.join(dir, "fake-state"), FAKE_CLI_LOG: runLog },
     },
     freebuff: {

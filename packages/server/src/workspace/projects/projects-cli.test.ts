@@ -5,7 +5,7 @@ import type { AgentLogEntry, ForYouItem, Plan, ServerEvent, Task } from "@cyno/s
 import { describe, expect, it } from "vitest";
 import { API, useTestApp, type TestApp } from "../../dev/test-app";
 import { useTempDirs } from "../../dev/test-utils";
-import { FAKE_CLI } from "../../engines/terminals/process-terminal.test";
+import { FAKE_CLI } from "../../engines/terminals/fake-cli-path";
 
 const setupApp = useTestApp();
 const tempDir = useTempDirs();

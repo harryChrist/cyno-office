@@ -9,7 +9,7 @@ import { soloTeam } from "../../dev/test-api";
 import { API, useTestApp, type TestApp } from "../../dev/test-app";
 import { useTempDirs } from "../../dev/test-utils";
 import type { TerminalsConfig } from "./manager";
-import { FAKE_CLI } from "./process-terminal.test";
+import { FAKE_CLI } from "./fake-cli-path";
 
 /** Gestão do Maestro além de criar (manage-tools, agent-tools e calendar-tools), na ordem do tools/list. */
 const MANAGE_TOOLS = [
@@ -489,7 +489,7 @@ describe("agentes de CLI de ponta a ponta (CLI falsa + MCP por HTTP)", () => {
     const mcpConfig = JSON.parse(await readFile(path.join(dir, ".agents", "mcp_config.json"), "utf8")) as { mcpServers: { office: { url: string; headers: Record<string, string> } } };
     expect(mcpConfig.mcpServers.office.url).toBe(`http://127.0.0.1:${testApp.port}/mcp`);
     expect(mcpConfig.mcpServers.office.headers.Authorization).toMatch(/^Bearer /);
-    expect((await stat(path.join(dir, ".agents", "mcp_config.json"))).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect((await stat(path.join(dir, ".agents", "mcp_config.json"))).mode & 0o777).toBe(0o600);
     const session = JSON.parse(await readFile(path.join(dir, "session.json"), "utf8")) as { provider: string; sessionId: string; started: boolean };
     expect(session).toMatchObject({ provider: "gemini", started: true });
 

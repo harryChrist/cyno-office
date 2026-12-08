@@ -189,7 +189,8 @@ describe("com o origin do GitHub e a API (fetch falso)", () => {
     writeFileSync(path.join(dir, "package.json"), JSON.stringify({ version: "1.0.0" }));
     // ls-remote por https do GitHub é desviado para o bare local pelo insteadOf global do ambiente do teste
     const gitConfig = path.join(dir, "gitconfig");
-    writeFileSync(gitConfig, `[url "${fixture.origin}"]\n\tinsteadOf = https://github.com/dono/repo.git\n`);
+    // No arquivo de configuração do git a barra invertida é escape: o caminho vai com "/".
+    writeFileSync(gitConfig, `[url "${fixture.origin.replaceAll("\\", "/")}"]\n\tinsteadOf = https://github.com/dono/repo.git\n`);
     vi.stubEnv("GIT_CONFIG_GLOBAL", gitConfig);
     writeFileSync(path.join(dir, "version.json"), JSON.stringify({ commit: head, date: "", subject: "x", branch: "main", count: 2, dirty: false, origin: "git@github.com:dono/repo.git" }));
     const ok = vi.fn(async () => new Response(JSON.stringify(apiBody(["3".repeat(40)])), { status: 200 })) as unknown as typeof fetch;
