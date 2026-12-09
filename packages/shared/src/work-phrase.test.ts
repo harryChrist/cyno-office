@@ -14,6 +14,7 @@ import {
   officeToolName,
   OFFICE_TOOL_PHRASES,
   officeToolShort,
+  shellCommandOf,
   truncate,
 } from "./work-phrase";
 
@@ -104,14 +105,6 @@ describe("ferramentas do escritório", () => {
     expect(describeWork("mcp__office__agenda_book", {}).icon).toBe("📅");
     expect(describeWork("mcp__office__media_render_html", {}).icon).toBe("🖼️");
     expect(describeWork("mcp__office__routine_pause", {}).text).toBe("Pausando uma rotina");
-    expect(describeWork("mcp__office__start_script", { title: "Baixar capítulos", command: "bash baixar.sh" })).toMatchObject({ icon: "⚙️", text: "Lançando um script: Baixar capítulos", detail: "bash baixar.sh" });
-    expect(describeWork("mcp__office__start_script", { title: "x".repeat(100), command: "c" }).text.length).toBeLessThanOrEqual(46);
-    expect(describeWork("mcp__office__start_script", {}).text).toBe("Lançando um script");
-    expect(describeWork("mcp__office__check_script", { id: "s1" }).text).toBe("Acompanhando um script");
-    expect(describeWork("mcp__office__stop_script", { id: "s1" }).text).toBe("Parando um script");
-    expect(describeWork("mcp__office__list_scripts", {}).text).toBe("Conferindo os scripts");
-    expect(officeToolDoneWith("start_script", { title: "Baixar capítulos" })).toBe("Lançou um script: Baixar capítulos");
-    expect(officeToolDone("stop_script")).toBe("Parou um script");
   });
 
   it("nome antigo (pt-BR) acha a mesma frase; desconhecida cai numa frase genérica com o nome", () => {
@@ -166,5 +159,24 @@ describe("truncate e basename", () => {
     expect(truncate("abcdefghij", 5)).toBe("abcd…");
     expect(basename("/a/b/c.txt")).toBe("c.txt");
     expect(basename("C:\\x\\y.md")).toBe("y.md");
+  });
+});
+
+describe("shellCommandOf: o comando de terminal de qualquer motor", () => {
+  it("acha o comando no Bash do Claude Code e nos nomes dos outros motores", () => {
+    expect(shellCommandOf("Bash", { command: "npm test", description: "x" })).toBe("npm test");
+    expect(shellCommandOf("run_command", { CommandLine: "ls -la" })).toBe("ls -la");
+    expect(shellCommandOf("run_terminal_command", { command: "git status" })).toBe("git status");
+    expect(shellCommandOf("exec", { command: "dir" })).toBe("dir");
+    expect(shellCommandOf("terminal", { command: "pwd" })).toBe("pwd");
+  });
+
+  it("ignora o que não é o terminal: outras ferramentas, ferramentas do escritório, saída de comando e chamada sem comando", () => {
+    expect(shellCommandOf("Read", { file_path: "a.ts" })).toBeUndefined();
+    expect(shellCommandOf("mcp__office__get_team", { command: "sleep 60" })).toBeUndefined();
+    expect(shellCommandOf("BashOutput", { bash_id: "1" })).toBeUndefined();
+    expect(shellCommandOf("Bash", {})).toBeUndefined();
+    expect(shellCommandOf("Bash")).toBeUndefined();
+    expect(shellCommandOf("process", { action: "list" })).toBeUndefined();
   });
 });

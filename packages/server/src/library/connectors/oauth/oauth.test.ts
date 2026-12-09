@@ -337,7 +337,7 @@ describe("login OAuth: segredos ficam no servidor", () => {
     for (const secret of [accessToken!, refreshToken!, test.fakes.options.manualClient.secret, "code-"]) expect(text, `vazou: ${secret}`).not.toContain(secret);
     // O code_verifier também não sai (a URL de login só leva o desafio).
     expect(started.authorizationUrl).not.toContain(test.fakes.stats.lastTokenBody!.get("code_verifier")!);
-    expect((await stat(path.join(test.dataDir, "platform", "library", "connectors.json"))).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect((await stat(path.join(test.dataDir, "platform", "library", "connectors.json"))).mode & 0o777).toBe(0o600);
   });
 });
 

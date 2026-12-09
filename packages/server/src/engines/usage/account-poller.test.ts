@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../../app";
 import { seedDataDir } from "../../workspace/office/seed";
 import { useTempDirs } from "../../dev/test-utils";
-import { AccountUsagePoller, CLAUDE_USAGE_URL, STALE_REASONS } from "./account-poller";
+import { AccountUsagePoller, CLAUDE_USAGE_URL, defaultCredentialsFile, STALE_REASONS } from "./account-poller";
 import { SubscriptionUsageTracker } from "./subscription-usage";
 import { loadUsageFile, persistUsage, saveUsageFile } from "./usage-file";
 
@@ -196,6 +196,39 @@ describe("usage.json", () => {
     expect(await loadUsageFile(file)).toEqual([]);
   });
 
+  it("grava e lê múltiplas contas no usage.json e mantém compatibilidade com arquivo antigo sem accountId", async () => {
+    const dir = await tempDir();
+    const file = path.join(dir, "usage.json");
+    const padrao = {
+      provider: "claude" as const,
+      windows: [{ id: "five_hour", utilization: 0.15 }],
+      updatedAt: "2026-11-08T05:00:00.000Z",
+    };
+    const extra = {
+      provider: "claude" as const,
+      accountId: "trabalho",
+      windows: [{ id: "five_hour", utilization: 0.8 }],
+      updatedAt: "2026-11-08T05:05:00.000Z",
+    };
+
+    // Arquivo antigo (sem accountId) continua válido como conta padrão
+    await writeFile(file, JSON.stringify({ version: 1, usage: [padrao] }));
+    expect(await loadUsageFile(file)).toEqual([padrao]);
+
+    // Grava conta padrão + conta extra no mesmo provedor
+    await saveUsageFile(file, [padrao, extra]);
+    expect(await loadUsageFile(file)).toEqual([padrao, extra]);
+
+    // persistUsage também atualiza o arquivo após forget()
+    const tracker = new SubscriptionUsageTracker(() => new Date("2026-11-08T05:10:00.000Z"));
+    tracker.restore([padrao, extra]);
+    const persistence = persistUsage(tracker, file);
+    tracker.forget("claude", "trabalho");
+    await persistence.flush();
+    persistence.stop();
+    expect(await loadUsageFile(file)).toEqual([padrao]);
+  });
+
   it("o app carrega o último uso no boot e a rota de refresh consulta a conta (fetch falso)", async () => {
     const dataDir = await tempDir();
     await seedDataDir(dataDir);
@@ -222,5 +255,11 @@ describe("usage.json", () => {
     const disabled = await second.inject({ method: "POST", url: "/api/usage/refresh" });
     expect(disabled.statusCode).toBe(503);
     await second.close();
+  });
+
+  it("defaultCredentialsFile respeita CLAUDE_CONFIG_DIR e USERPROFILE no Windows (win32)", () => {
+    expect(defaultCredentialsFile({ USERPROFILE: "/tmp/win-ana" }, "win32")).toBe(path.join("/tmp/win-ana", ".claude", ".credentials.json"));
+    expect(defaultCredentialsFile({ CLAUDE_CONFIG_DIR: "/tmp/custom", USERPROFILE: "/tmp/win-ana" }, "win32")).toBe(path.join("/tmp/custom", ".credentials.json"));
+    expect(defaultCredentialsFile({ HOME: "/home/ana" }, "linux")).toBe(path.join("/home/ana", ".claude", ".credentials.json"));
   });
 });

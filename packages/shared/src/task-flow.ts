@@ -1,5 +1,6 @@
 import type { Project, ProjectTask, ProjectTaskStatus } from "./projects";
-import { childrenOf, isLeaf, leavesOf, pathOf, rollupStatus, statusOf } from "./task-tree";
+import { releaseHold } from "./release";
+import { childrenOf, completedRefs, isLeaf, leavesOf, pathOf, rollupStatus } from "./task-tree";
 
 /**
  * Fluxo entre subtarefas: quem entrega para quem. Funções puras sobre `Project.tasks`. Uma tarefa que passa
@@ -9,6 +10,52 @@ import { childrenOf, isLeaf, leavesOf, pathOf, rollupStatus, statusOf } from "./
 
 type Tasks = Pick<Project, "tasks">;
 
+/** O contexto de uma consulta dentro da subárvore de `ref`: o mapa por `ref`, os refs de dentro e as folhas de cada dependência (lazy). */
+type Scope = { byRef: Map<string, ProjectTask>; inside: Set<string>; ref: string; project: Tasks; leavesOfDep: Map<string, string[]> };
+
+function scopeOf(project: Tasks, ref: string): Scope {
+  const byRef = new Map(project.tasks.map((task) => [task.ref, task]));
+  const kids = new Map<string, string[]>();
+  for (const task of project.tasks) {
+    if (!task.parent) continue;
+    const list = kids.get(task.parent);
+    if (list) list.push(task.ref);
+    else kids.set(task.parent, [task.ref]);
+  }
+  const inside = new Set<string>([ref]);
+  const stack = [ref];
+  while (stack.length > 0) {
+    for (const child of kids.get(stack.pop()!) ?? []) {
+      if (inside.has(child)) continue;
+      inside.add(child);
+      stack.push(child);
+    }
+  }
+  return { byRef, inside, ref, project, leavesOfDep: new Map() };
+}
+
+/**
+ * As folhas que `leaf` espera DENTRO do escopo (as dela e as do módulo ou mãe, abaixo de `ref`, de que ela faz parte); uma dependência em
+ * módulo ou mãe vale as folhas dele. Serve para achar as folhas de entrada e as finais de um contêiner.
+ */
+function waitsInside(scope: Scope, leaf: ProjectTask): Set<string> {
+  const refs = [...leaf.dependsOn];
+  const seen = new Set<string>([leaf.ref]);
+  for (let up = leaf.parent ? scope.byRef.get(leaf.parent) : undefined; up && up.ref !== scope.ref && !seen.has(up.ref); up = up.parent ? scope.byRef.get(up.parent) : undefined) {
+    seen.add(up.ref);
+    refs.push(...up.dependsOn);
+  }
+  const out = new Set<string>();
+  for (const dep of refs) {
+    if (!scope.inside.has(dep)) continue;
+    out.add(dep);
+    let found = scope.leavesOfDep.get(dep);
+    if (!found) scope.leavesOfDep.set(dep, (found = leavesOf(scope.project, dep).map((candidate) => candidate.ref)));
+    for (const ref of found) out.add(ref);
+  }
+  return out;
+}
+
 /**
  * As folhas "finais" de um nó: as da subárvore que nenhuma outra folha da mesma subárvore espera. Numa cadeia
  * é a última subtarefa; em paralelo são todas as pontas. Uma folha devolve ela mesma.
@@ -16,8 +63,9 @@ type Tasks = Pick<Project, "tasks">;
 export function finalLeaves(project: Tasks, ref: string): ProjectTask[] {
   const leaves = leavesOf(project, ref);
   if (leaves.length <= 1) return leaves;
+  const scope = scopeOf(project, ref);
   const waited = new Set<string>();
-  for (const leaf of leaves) for (const dep of leaf.dependsOn) waited.add(dep);
+  for (const leaf of leaves) for (const dep of waitsInside(scope, leaf)) waited.add(dep);
   const finals = leaves.filter((leaf) => !waited.has(leaf.ref));
   return finals.length > 0 ? finals : leaves.slice(-1);
 }
@@ -41,19 +89,22 @@ export function receivedBy(project: Tasks, task: Pick<ProjectTask, "ref" | "depe
 /** As folhas de entrada de um nó: as que não esperam nenhuma outra da mesma subárvore (começam primeiro). */
 function entryLeaves(project: Tasks, ref: string): ProjectTask[] {
   const leaves = leavesOf(project, ref);
-  const inside = new Set(leaves.map((leaf) => leaf.ref));
-  const entries = leaves.filter((leaf) => !leaf.dependsOn.some((dep) => inside.has(dep)));
+  const scope = scopeOf(project, ref);
+  const entries = leaves.filter((leaf) => waitsInside(scope, leaf).size === 0);
   return entries.length > 0 ? entries : leaves.slice(0, 1);
 }
 
 /**
- * As dependências que valem para uma folha: as dela e as das tarefas-mãe de que ela é subtarefa de entrada
- * (quem não espera ninguém dentro da mãe). Assim "a mãe depende de X" faz as primeiras subtarefas esperarem X.
+ * As dependências que valem para uma folha: as dela e as dos contêineres (módulo ou tarefa-mãe) de que ela é folha de entrada
+ * (quem não espera ninguém dentro dele). Assim "o módulo B depende do módulo A" faz as primeiras tarefas de B esperarem A, e vale também
+ * para "a mãe depende de X".
  */
 export function effectiveDeps(project: Tasks, task: Pick<ProjectTask, "ref" | "dependsOn">): string[] {
   const out = [...task.dependsOn];
+  const full = project.tasks.find((candidate) => candidate.ref === task.ref);
+  if (!full?.parent) return out;
   for (const node of pathOf(project, task.ref)) {
-    if (node.ref === task.ref || node.group || node.dependsOn.length === 0) continue;
+    if (node.ref === task.ref || node.dependsOn.length === 0) continue;
     if (!entryLeaves(project, node.ref).some((leaf) => leaf.ref === task.ref)) continue;
     for (const dep of node.dependsOn) if (!out.includes(dep)) out.push(dep);
   }
@@ -108,12 +159,129 @@ export function deadDependencies(project: Tasks, task: Pick<ProjectTask, "ref" |
 
 /** A folha está travada: não começou (backlog ou a fazer) e alguma dependência foi cancelada ou falhou. */
 export function isBlockedLeaf(project: Tasks, task: ProjectTask): boolean {
-  return isLeaf(project, task) && (task.status === "backlog" || task.status === "a_fazer") && deadDependencies(project, task).length > 0;
+  if (task.status !== "backlog" && task.status !== "a_fazer") return false;
+  if (!project.tasks.some((candidate) => candidate.status === "cancelada" || candidate.status === "falhou")) return false;
+  return isLeaf(project, task) && deadDependencies(project, task).length > 0;
 }
 
-/** As folhas travadas do projeto. */
+/** As folhas travadas do projeto (índice único em O(n + e) para projetos grandes). */
 export function blockedLeaves(project: Tasks): ProjectTask[] {
-  return leavesOf(project).filter((leaf) => isBlockedLeaf(project, leaf));
+  let hasDeps = false;
+  let hasDead = false;
+  for (const task of project.tasks) {
+    if (task.dependsOn.length > 0) hasDeps = true;
+    if (task.status === "cancelada" || task.status === "falhou") hasDead = true;
+    if (hasDeps && hasDead) break;
+  }
+  if (!hasDeps || !hasDead) return [];
+  const byRef = new Map<string, ProjectTask>();
+  const kids = new Map<string, { task: ProjectTask; index: number }[]>();
+  project.tasks.forEach((task, index) => {
+    byRef.set(task.ref, task);
+    const parent = task.parent ?? "";
+    const list = kids.get(parent);
+    if (list) list.push({ task, index });
+    else kids.set(parent, [{ task, index }]);
+  });
+  const sortedKids = new Map<string, ProjectTask[]>();
+  for (const [parent, list] of kids) {
+    list.sort((a, b) => (a.task.order ?? a.index * 1000) - (b.task.order ?? b.index * 1000) || a.index - b.index);
+    sortedKids.set(parent, list.map((item) => item.task));
+  }
+  const leaves: ProjectTask[] = [];
+  const leavesByRef = new Map<string, ProjectTask[]>();
+  const deadFlag = new Map<string, boolean>();
+  const walk = (node: ProjectTask, active: Set<string>): boolean => {
+    const cached = deadFlag.get(node.ref);
+    if (cached !== undefined) return cached;
+    active.add(node.ref);
+    const children = (sortedKids.get(node.ref) ?? []).filter((child) => !active.has(child.ref));
+    let dead = false;
+    if (!node.group && children.length === 0) {
+      leaves.push(node);
+      leavesByRef.set(node.ref, [node]);
+      dead = node.status === "cancelada" || node.status === "falhou";
+    } else {
+      const sub: ProjectTask[] = [];
+      for (const child of children) {
+        if (walk(child, active)) dead = true;
+        const childLeaves = leavesByRef.get(child.ref);
+        if (childLeaves) for (const item of childLeaves) sub.push(item);
+      }
+      leavesByRef.set(node.ref, sub);
+    }
+    active.delete(node.ref);
+    deadFlag.set(node.ref, dead);
+    return dead;
+  };
+  for (const top of sortedKids.get("") ?? []) walk(top, new Set());
+  // Nós soltos em ciclo de pais fora das raízes: ainda assim podem ter status cancelada/falhou.
+  for (const task of project.tasks) if (!deadFlag.has(task.ref)) walk(task, new Set());
+
+  const entryCache = new Map<string, Set<string>>();
+  const entryRefsOf = (containerRef: string): Set<string> => {
+    const cached = entryCache.get(containerRef);
+    if (cached) return cached;
+    const subLeaves = leavesByRef.get(containerRef) ?? [];
+    const inside = new Set<string>([containerRef]);
+    const stack = [containerRef];
+    while (stack.length > 0) {
+      for (const child of sortedKids.get(stack.pop()!) ?? []) {
+        if (inside.has(child.ref)) continue;
+        inside.add(child.ref);
+        stack.push(child.ref);
+      }
+    }
+    const entries = new Set<string>();
+    for (const leaf of subLeaves) {
+      let waitsInternal = false;
+      const seen = new Set<string>([leaf.ref]);
+      for (let cur: ProjectTask | undefined = leaf; cur && cur.ref !== containerRef; cur = cur.parent ? byRef.get(cur.parent) : undefined) {
+        if (cur !== leaf) {
+          if (seen.has(cur.ref)) break;
+          seen.add(cur.ref);
+        }
+        for (const dep of cur.dependsOn) {
+          if (inside.has(dep)) {
+            waitsInternal = true;
+            break;
+          }
+        }
+        if (waitsInternal) break;
+      }
+      if (!waitsInternal) entries.add(leaf.ref);
+    }
+    if (entries.size === 0 && subLeaves[0]) entries.add(subLeaves[0].ref);
+    entryCache.set(containerRef, entries);
+    return entries;
+  };
+
+  const out: ProjectTask[] = [];
+  for (const leaf of leaves) {
+    if (leaf.status !== "backlog" && leaf.status !== "a_fazer") continue;
+    let isDead = false;
+    for (const dep of leaf.dependsOn) {
+      if (deadFlag.get(dep)) {
+        isDead = true;
+        break;
+      }
+    }
+    if (!isDead) {
+      const seen = new Set<string>([leaf.ref]);
+      for (let up = leaf.parent ? byRef.get(leaf.parent) : undefined; up && !seen.has(up.ref); up = up.parent ? byRef.get(up.parent) : undefined) {
+        seen.add(up.ref);
+        if (up.dependsOn.length === 0) continue;
+        // Só calcula folhas de entrada se alguma dependência do ancestral estiver morta.
+        if (!up.dependsOn.some((dep) => deadFlag.get(dep))) continue;
+        if (entryRefsOf(up.ref).has(leaf.ref)) {
+          isDead = true;
+          break;
+        }
+      }
+    }
+    if (isDead) out.push(leaf);
+  }
+  return out;
 }
 
 /** "travada: “Criar os textos” foi cancelada" / "falhou" / "…e mais 1": o texto da folha travada (null se não está). */
@@ -160,6 +328,7 @@ export function pendencySummary(project: Tasks, mother: ProjectTask): { text: st
  * - concluída/cancelada/falhou: nada (null);
  * - rodando: "fazendo agora";
  * - esperando você: "esperando você";
+ * - Planejada (`released === false`, ainda não liberada): "planejada, ainda não liberada" (não espera vaga nem agente);
  * - travada (dependência cancelada ou que falhou): "travada: “Criar os textos” foi cancelada" / "falhou";
  * - parada por dependência não concluída: "espera a Sônia terminar “Criar os textos”" (uma) ou "espera Sônia e Davi" (várias);
  * - na fila do próprio agente: "na fila do Hugo (2ª)";
@@ -170,12 +339,15 @@ export function waitingText({ task, project, agentName, queuePosition }: Waiting
   if (task.status === "concluida" || task.status === "cancelada" || task.status === "falhou") return null;
   if (task.status === "em_andamento") return "fazendo agora";
   if (task.status === "esperando_voce") return "esperando você";
+  // Planejada (ainda não liberada): não espera vaga nem agente, espera ser liberada.
+  if (isLeaf(project, task) && releaseHold(task)) return "planejada, ainda não liberada";
   const stuck = blockedText(project, task);
   if (stuck) return stuck;
   const pending: ProjectTask[] = [];
+  const done = completedRefs(project);
   for (const ref of effectiveDeps(project, task)) {
     const dep = project.tasks.find((candidate) => candidate.ref === ref);
-    if (!dep || statusOf(project, dep) === "concluida") continue;
+    if (!dep || done.has(dep.ref)) continue;
     // Dependência numa mãe: quem falta são as folhas dela que ainda não terminaram.
     const open = isLeaf(project, dep) ? [dep] : leavesOf(project, dep.ref).filter((leaf) => leaf.status !== "concluida" && leaf.status !== "cancelada");
     for (const leaf of open.length > 0 ? open : [dep]) if (!pending.some((seen) => seen.ref === leaf.ref)) pending.push(leaf);

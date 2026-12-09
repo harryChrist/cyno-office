@@ -1,7 +1,8 @@
-import { AUTH_STATUS_PATH, workspaceAccess, type AuthStatus, type EngineInfo, type ModelDefaults, type Workspace } from "@cyno/shared";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { AUTH_STATUS_PATH, workspaceAccess, type AuthStatus, type EngineInfo, type EngineStatus, type ModelDefaults, type Workspace } from "@cyno/shared";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { escapeReturnsToMap } from "../../cena/escape";
 import { useConnectorsStore } from "../../store/connectorsStore";
+import { useFirstUseReviewStore } from "../../store/firstUseReviewStore";
 import { useForYouTypesSheet } from "../../store/forYouTypesSheet";
 import { useNavStore } from "../../store/navStore";
 import { useWorkspaceStore } from "../../store/workspaceStore";
@@ -9,12 +10,17 @@ import { workspaceColor } from "../../ui/workspaceColor";
 import { AccessSettings, SecuritySettings } from "./AccessSettings";
 import { FoldersSettings } from "./FoldersSettings";
 import { AttentionSettings } from "./AttentionSettings";
+import { ComponentsSettings } from "./ComponentsSettings";
 import { ConnectorsSettings } from "./ConnectorsSettings";
 import { CynoSettings } from "./CynoSettings";
 import { LocalConnectorsSettings } from "./LocalConnectorsSettings";
+import { RemoteControlSettings } from "./RemoteControlSettings";
 import { DispatchSettings } from "./DispatchSettings";
+import { PlanApprovalSettings } from "./PlanApprovalSettings";
 import { GestaoSettings } from "./GestaoSettings";
+import { EngineAccountsPanel } from "./EngineAccountsPanel";
 import { EnginesPanel } from "./EnginesPanel";
+import { EngineStorageSettings } from "./EngineStorageSettings";
 import { HistorySettings } from "./HistorySettings";
 import { GlobalModelsSettings, WorkspaceModelsSettings } from "./ModelsSettings";
 import { OfficeSettings } from "./OfficeSettings";
@@ -135,6 +141,31 @@ function ApprovalTypesSettings() {
   );
 }
 
+/** Atalho em Sistema para rever a tela de primeiro uso sem apagar nada. */
+function FirstUseReviewSettings() {
+  return (
+    <div className="settings__groups" data-testid="settings-first-use">
+      <section className="settings__card">
+        <OptionHead
+          title="Tela de primeiro uso"
+          seal="plataforma"
+          line="Mostra de novo a tela que quem instala vê, sem apagar nada."
+        />
+        <div>
+          <button
+            type="button"
+            className="ui-button ui-button--secondary ui-button--small"
+            onClick={() => useFirstUseReviewStore.getState().start()}
+            data-testid="settings-first-use-review"
+          >
+            Rever tela de primeiro uso
+          </button>
+        </div>
+      </section>
+    </div>
+  );
+}
+
 /** Conectores: continuam aqui por enquanto, com o aviso de que vão para a Biblioteca. */
 function ConnectorsSection() {
   return (
@@ -162,6 +193,9 @@ export function SettingsPage() {
   const connectors = useConnectorsStore((state) => state.list);
   const auth = useAuthStatus();
   const [engines, setEngines] = useState<EngineInfo[] | null>(null);
+  const [engineStatuses, setEngineStatuses] = useState<EngineStatus[] | null>(null);
+  const [enginesRefreshTick, setEnginesRefreshTick] = useState(0);
+  const refreshEngines = useCallback(() => setEnginesRefreshTick((tick) => tick + 1), []);
   const [defaults, setDefaults] = useState<ModelDefaults | null>(null);
   const [pauses, setPauses] = useState<number | null>(null);
   const [query, setQuery] = useState("");
@@ -402,7 +436,15 @@ export function SettingsPage() {
               <PasswordSettings />
             </SectionBlock>
             <SectionBlock id="motores" mode={mode("motores")}>
-              <EnginesPanel onLoaded={setEngines} onOpenModels={() => jump("modelos-padrao")} />
+              <EnginesPanel
+                onLoaded={setEngines}
+                onStatuses={setEngineStatuses}
+                refreshTick={enginesRefreshTick}
+                onOpenModels={() => jump("modelos-padrao")}
+              />
+            </SectionBlock>
+            <SectionBlock id="contas" mode={mode("contas")}>
+              <EngineAccountsPanel statuses={engineStatuses} onEnginesChanged={refreshEngines} />
             </SectionBlock>
             <SectionBlock id="limites" mode={mode("limites")}>
               <div className="settings__groups">
@@ -423,11 +465,23 @@ export function SettingsPage() {
             <SectionBlock id="versao" mode={mode("versao")}>
               <VersionSettings />
             </SectionBlock>
+            <SectionBlock id="componentes" mode={mode("componentes")}>
+              <ComponentsSettings />
+            </SectionBlock>
             <SectionBlock id="historico" mode={mode("historico")}>
               <HistorySettings />
             </SectionBlock>
+            <SectionBlock id="armazenamento" mode={mode("armazenamento")}>
+              <EngineStorageSettings />
+            </SectionBlock>
             <SectionBlock id="conectores-locais" mode={mode("conectores-locais")}>
               <LocalConnectorsSettings />
+            </SectionBlock>
+            <SectionBlock id="remote-control" mode={mode("remote-control")}>
+              <RemoteControlSettings />
+            </SectionBlock>
+            <SectionBlock id="primeiro-uso" mode={mode("primeiro-uso")}>
+              <FirstUseReviewSettings />
             </SectionBlock>
             <SectionBlock id="escritorio" mode={mode("escritorio")}>
               <OfficeSettings />
@@ -454,6 +508,7 @@ export function SettingsPage() {
                 <SectionBlock id="distribuicao" mode={mode("distribuicao")}>
                   <div className="settings__groups">
                     <DispatchSettings key={workspace.id} workspace={workspace} />
+                    <PlanApprovalSettings key={`plan-approval-${workspace.id}`} workspace={workspace} />
                   </div>
                 </SectionBlock>
                 <SectionBlock id="acesso" mode={mode("acesso")}>

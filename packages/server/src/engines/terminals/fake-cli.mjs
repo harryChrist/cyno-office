@@ -28,6 +28,7 @@
  * - [info]        (agente) chama `ask_user` e termina o turno; "Respostas do usuário (" -> entrega;
  * - [ajuda]       (agente) chama `request_help` antes de entregar;
  * - [nota]        (agente) chama `search_notes` e `save_note` antes de entregar;
+ * - [capa]        (Cyno) cria uma imagem num workspace pela ponte (`use_workspace_tool` + `media_render_html`);
  * - [workspaces]  (Cyno) chama `list_workspaces`; [uso] chama `get_usage` (o resultado vira a resposta);
  * - [pedir:WS]    (Cyno) chama `send_request` para o workspace WS; [estado:ID] chama `get_request_status`;
  *                 [responder:A-0001] chama `answer_maestro`; [cancelar:ID] chama `cancel_request`;
@@ -186,6 +187,9 @@ async function turn(received) {
     result = "Interrompido";
     isError = true;
   }
+  if (text.includes("[capa]")) {
+    result = (await mcpTool("use_workspace_tool", { workspace: "principal", tool: "media_render_html", args: { html: "<body style='margin:0;background:#123'>capa</body>", width: 64, height: 64, title: "Capa" } })).text;
+  }
   if (text.includes("[workspaces]")) result = (await mcpTool("list_workspaces", {})).text;
   if (text.includes("[uso]")) result = (await mcpTool("get_usage", {})).text;
   const pedir = /\[pedir:([a-z0-9-]+)\]/.exec(text);
@@ -217,6 +221,8 @@ async function turn(received) {
     const extra = /\[etapa:([a-z]+)\]/.exec(text)?.[1];
     const planned = await mcpTool("create_plan", {
       request_id: pedidoId,
+      release: "now",
+      approval: "ask",
       summary: "Plano do fake",
       tasks: [
         { ref: "T1", title: "Pesquisa", briefing: "Pesquisar o tema", owner: a, steps: [{ agent: a, does: `[entregar] ${extra ? `[${extra}] ` : ""}pesquisar` }] },

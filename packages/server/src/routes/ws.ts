@@ -49,7 +49,6 @@ function snapshotEvent(runtime: WorkspaceRuntime, manager: WorkspaceManager): Se
     forYouTypes: runtime.forYouTypes.list(),
     connectors: runtime.connectors.list(),
     browser: runtime.browser?.state() ?? BROWSER_OFF,
-    scripts: runtime.scripts.state(),
     epoch: runtime.hub.epoch,
     seq: runtime.hub.seq,
   };

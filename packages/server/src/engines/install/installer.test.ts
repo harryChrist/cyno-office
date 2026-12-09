@@ -33,11 +33,11 @@ describe("EngineInstaller", () => {
     while (!(await check()) && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 25));
     expect(await check()).toBe(true);
   };
-  /** Receita falsa: um shell que abre um neto (sleep) e grava o pid dele, depois espera. */
+  /** Receita falsa: um processo que abre um neto, grava o pid dele e espera. Em Node, para o pid ser o do sistema também no Windows. */
   const recipe = (pidFile: string): InstallRecipe => ({
     plan: { engine: "hermes", title: "x", summary: "x", steps: [], downloads: [], willDo: [], willNotDo: [], unverified: [] } as never,
     binaryCandidates: [],
-    steps: [{ kind: "run", label: "dorme", command: "sh", args: ["-c", `sleep 60 & echo $! > ${pidFile}; wait`] }],
+    steps: [{ kind: "run", label: "dorme", command: process.execPath, args: ["-e", `const child = require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" }); require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(child.pid)); setTimeout(() => {}, 60000);`] }],
   });
   const make = (options: { lockFile?: string; stepTimeoutMs?: number } = {}) => {
     const installer = new EngineInstaller({ now: () => new Date(), ...options });
@@ -77,7 +77,7 @@ describe("EngineInstaller", () => {
   it("a trava vale entre reinícios: pid vivo de outro processo bloqueia uma segunda instalação; pid morto não", async () => {
     const dir = await temp();
     const lockFile = path.join(dir, "install.lock");
-    const other = spawn("sleep", ["30"], { stdio: "ignore" });
+    const other = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore" });
     try {
       await writeFile(lockFile, `${JSON.stringify({ pid: other.pid, at: new Date().toISOString() })}\n`);
       const installer = make({ lockFile });

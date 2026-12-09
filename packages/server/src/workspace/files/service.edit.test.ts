@@ -3,7 +3,7 @@ import { Readable } from "node:stream";
 import path from "node:path";
 import { FILE_LIMITS, FILE_ROOT_DATA, type FileReadResponse, type WorkFolder } from "@cyno/shared";
 import { describe, expect, it } from "vitest";
-import { useTempDirs } from "../../dev/test-utils";
+import { canSymlink, useTempDirs } from "../../dev/test-utils";
 import { HttpError } from "../../platform/http/errors";
 import { FilesService } from "./service";
 
@@ -120,7 +120,7 @@ describe("FilesService: write", () => {
     const exact = "﻿linha1\r\nlinha2\r\n";
     const saved = await service.write("projeto", "script.sh", exact);
     expect(await readFile(file)).toEqual(Buffer.from(exact, "utf8"));
-    expect((await stat(file)).mode & 0o777).toBe(0o755);
+    if (process.platform !== "win32") expect((await stat(file)).mode & 0o777).toBe(0o755);
     expect(saved.size).toBe(Buffer.byteLength(exact));
     expect((await readdir(work)).sort()).toEqual(["novo.txt", "script.sh"]);
   });
@@ -153,7 +153,7 @@ describe("FilesService: write", () => {
     expect((await readdir(work)).sort()).toEqual(["g.txt", "pasta"]);
   });
 
-  it("link para dentro escreve no alvo e mantém o link; link para fora é recusado", async () => {
+  it.skipIf(!canSymlink)("link para dentro escreve no alvo e mantém o link; link para fora é recusado", async () => {
     const { service, work, outside, sentinel } = await setup();
     await writeFile(path.join(work, "alvo.txt"), "a");
     await symlink(path.join(work, "alvo.txt"), path.join(work, "atalho.txt"));
@@ -248,7 +248,7 @@ describe("FilesService: rename", () => {
     expect(await exists(path.join(work, "a.txt"))).toBe(true);
   });
 
-  it("link para fora: renomear mexe só no link e a sentinela fica", async () => {
+  it.skipIf(!canSymlink)("link para fora: renomear mexe só no link e a sentinela fica", async () => {
     const { service, work, sentinel } = await setup();
     await symlink(sentinel, path.join(work, "saida.txt"));
     await service.rename("projeto", "saida.txt", "outro.txt");
@@ -287,7 +287,7 @@ describe("FilesService: delete e count", () => {
     expect(await exists(path.join(work, ".kube", "x.txt"))).toBe(true);
   });
 
-  it("apagar um link remove só o link; pasta com link para fora não toca o alvo", async () => {
+  it.skipIf(!canSymlink)("apagar um link remove só o link; pasta com link para fora não toca o alvo", async () => {
     const { service, work, outside, sentinel } = await setup();
     await symlink(sentinel, path.join(work, "saida.txt"));
     await symlink(outside, path.join(work, "pasta-fora"));
@@ -303,7 +303,7 @@ describe("FilesService: delete e count", () => {
     expect(await readdir(outside)).toEqual(["sentinela.txt"]);
   });
 
-  it("travessia por link para fora não renomeia nem apaga a sentinela", async () => {
+  it.skipIf(!canSymlink)("travessia por link para fora não renomeia nem apaga a sentinela", async () => {
     const { service, work, outside, sentinel } = await setup();
     await symlink(outside, path.join(work, "pasta-fora"));
     expect(await status(service.rename("projeto", "pasta-fora/sentinela.txt", "x.txt"))).toBe(403);
@@ -334,7 +334,7 @@ describe("FilesService: upload", () => {
     await chmod(path.join(work, "d", "a.bin"), 0o700);
     await service.upload("projeto", "d", "a.bin", true, stream("novo"));
     expect(await readFile(path.join(work, "d", "a.bin"), "utf8")).toBe("novo");
-    expect((await stat(path.join(work, "d", "a.bin"))).mode & 0o777).toBe(0o700);
+    if (process.platform !== "win32") expect((await stat(path.join(work, "d", "a.bin"))).mode & 0o777).toBe(0o700);
     await mkdir(path.join(work, "d", "pasta"));
     expect(await status(service.upload("projeto", "d", "pasta", true, stream("x")))).toBe(409);
     expect(await readdir(path.join(work, "d"))).toEqual(expect.arrayContaining(["a.bin", "pasta"]));

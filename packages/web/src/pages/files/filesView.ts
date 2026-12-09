@@ -38,6 +38,8 @@ export function parseFilesSub(sub: string | undefined): FileRef | null {
 
 /** O caminho real completo (`root.path` + "/" + relativo), para o botão "Copiar caminho". */
 export function fullPathOf(root: Pick<FileRoot, "path">, relative: string): string {
+  // As entregas não são uma pasta do disco: o caminho é o de dentro delas.
+  if (!root.path) return relative;
   const base = root.path.length > 1 ? root.path.replace(/\/+$/, "") : root.path;
   if (!relative) return base;
   return base === "/" ? `/${relative}` : `${base}/${relative}`;
@@ -532,6 +534,7 @@ export function deleteConfirmText(name: string, kind: "dir" | "file", count?: { 
 export function readonlyHint(root: Pick<FileRoot, "kind" | "writable">): string | null {
   if (root.writable) return null;
   if (root.kind === "data") return "Os dados do workspace não são alterados por aqui.";
+  if (root.kind === "deliveries") return "As entregas não são alteradas por aqui.";
   return "Para alterar por aqui, mude para leitura e escrita em Configurações, Pastas de trabalho.";
 }
 

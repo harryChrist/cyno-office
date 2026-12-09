@@ -7,6 +7,7 @@ import {
   engineBlock,
   freebuffBlock,
   type EngineCatalogId,
+  type EngineInstallJob,
   type OneShotEngineId,
   type EnginePathSource,
   type EngineState,
@@ -17,6 +18,7 @@ import {
 } from "@cyno/shared";
 import { ANTIGRAVITY_STALE_REASONS } from "../usage/antigravity-poller";
 import type { FreebuffService } from "../freebuff/service";
+import { executableCandidates, isWindows, pathDelimiter, readPathEnv } from "../../platform/os";
 import type { EngineBinaries, EngineProbe } from "./engines";
 
 /**
@@ -64,25 +66,54 @@ export type EngineStatusDeps = {
   freebuff?: { service: FreebuffService; manicodeDir: string; command: string };
   /** OpenClaw e Hermes: o estado de cada um (ausente = só detectados, "em breve", como antes). */
   oneShot?: (id: OneShotEngineId) => Promise<EngineStatus>;
+  /** Instalação privada de `claude`/`gemini` em andamento ou concluída. */
+  installJob?: (id: SupportedEngineId) => EngineInstallJob | undefined;
+  /** Quando verdadeiro, motores `claude`/`gemini` não instalados expõem `installable: true`. */
+  installable?: boolean;
 };
 
-async function isExecutable(file: string): Promise<boolean> {
+async function isExecutable(file: string, platform: NodeJS.Platform = process.platform): Promise<boolean> {
   try {
     if (!(await stat(file)).isFile()) return false;
-    await access(file, fsConstants.X_OK);
+    await access(file, isWindows(platform) ? fsConstants.F_OK : fsConstants.X_OK);
     return true;
   } catch {
     return false;
   }
 }
 
-/** Acha o executável como o shell acharia (sem rodar nada): o PATH e ~/.local/bin. Devolve o caminho completo. */
-export async function findExecutable(command: string, pathEnv: string, homeDir: string): Promise<string | undefined> {
-  if (command.includes("/")) return (await isExecutable(command)) ? path.resolve(command) : undefined;
-  const dirs = [...pathEnv.split(path.delimiter).filter(Boolean), path.join(homeDir, ".local", "bin")];
+export type FindExecutableOptions = {
+  platform?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
+};
+
+/**
+ * Acha o executável como o shell acharia (sem rodar nada): o PATH e ~/.local/bin. Devolve o caminho completo.
+ * No Windows considera `PATHEXT` (`.exe`, `.cmd`, `.bat`…) e o separador `;`.
+ */
+export async function findExecutable(
+  command: string,
+  pathEnv: string,
+  homeDir: string,
+  options: FindExecutableOptions = {},
+): Promise<string | undefined> {
+  const platform = options.platform ?? process.platform;
+  const env = options.env ?? process.env;
+  const hasSep = command.includes("/") || (isWindows(platform) && command.includes("\\"));
+  if (hasSep) {
+    for (const candidate of executableCandidates(command, env, platform)) {
+      if (await isExecutable(candidate, platform)) return path.resolve(candidate);
+    }
+    return undefined;
+  }
+  const delimiter = pathDelimiter(platform);
+  const dirs = [...pathEnv.split(delimiter).filter(Boolean), path.join(homeDir, ".local", "bin")];
+  const names = executableCandidates(command, env, platform);
   for (const dir of dirs) {
-    const candidate = path.join(dir, command);
-    if (await isExecutable(candidate)) return candidate;
+    for (const name of names) {
+      const candidate = path.join(dir, name);
+      if (await isExecutable(candidate, platform)) return candidate;
+    }
   }
   return undefined;
 }
@@ -111,7 +142,7 @@ export async function npmPackageVersion(executable: string, packageName: string)
 const firstLine = (text: string) => text.trim().split(/\r?\n/)[0]?.trim().slice(0, 80) || undefined;
 
 /** `claude auth status` imprime JSON com `loggedIn`: só esse campo é lido (nada de e-mail ou plano). */
-function parseLoggedIn(stdout: string): boolean | undefined {
+export function parseLoggedIn(stdout: string): boolean | undefined {
   try {
     const value = (JSON.parse(stdout) as { loggedIn?: unknown }).loggedIn;
     return typeof value === "boolean" ? value : undefined;
@@ -129,7 +160,7 @@ function pickState(input: { installed: boolean; loggedIn?: boolean; quota: boole
 
 async function detectSupported(id: SupportedEngineId, deps: EngineStatusDeps): Promise<EngineStatus> {
   const bin = deps.binaries[id === "claude" ? "claude" : "gemini"];
-  const pathEnv = deps.pathEnv ?? process.env.PATH ?? "";
+  const pathEnv = deps.pathEnv ?? readPathEnv(process.env);
   const configuredPath = deps.configured[id];
   const found = await findExecutable(bin.command, pathEnv, deps.homeDir);
   const run = (args: string[]) => deps.probe(bin.command, [...(bin.prefixArgs ?? []), ...args], PROBE_TIMEOUT_MS);
@@ -141,12 +172,13 @@ async function detectSupported(id: SupportedEngineId, deps: EngineStatusDeps): P
     const auth = await run(["auth", "status"]);
     if (auth.stdout) loggedIn = parseLoggedIn(auth.stdout);
   }
-  const usage = deps.usage().find((candidate) => candidate.provider === id);
+  const usage = deps.usage().find((candidate) => candidate.provider === id && !candidate.accountId);
   if (installed && id === "gemini" && usage?.stale?.reason === ANTIGRAVITY_STALE_REASONS.login) loggedIn = false;
   const block = installed ? engineBlock(id, { usage: deps.usage(), now: deps.now() }) : undefined;
   const lastTest = deps.tests()[id];
   const testedOk = Boolean(lastTest?.ok && deps.now() - Date.parse(lastTest.at) < ENGINE_TEST_FRESH_MS);
   const described = DESCRIBED[id];
+  const installJob = deps.installJob?.(id);
   return {
     id,
     label: described.label,
@@ -160,6 +192,8 @@ async function detectSupported(id: SupportedEngineId, deps: EngineStatusDeps): P
     loginCommand: described.loginCommand,
     ...(block?.reason === "quota" && block.resetsAt ? { resetsAt: block.resetsAt } : {}),
     ...(lastTest ? { lastTest } : {}),
+    ...(!installed && deps.installable ? { installable: true } : {}),
+    ...(installJob ? { installJob } : {}),
     ...(!installed && version && !version.ok ? { notice: version.error ?? "não respondeu ao --version" } : {}),
   };
 }
@@ -171,7 +205,7 @@ async function detectSupported(id: SupportedEngineId, deps: EngineStatusDeps): P
  */
 async function detectFreebuff(deps: EngineStatusDeps): Promise<EngineStatus> {
   const described = DESCRIBED.freebuff;
-  const pathEnv = deps.pathEnv ?? process.env.PATH ?? "";
+  const pathEnv = deps.pathEnv ?? readPathEnv(process.env);
   const freebuff = deps.freebuff;
   const found = await findExecutable(freebuff?.command ?? "freebuff", pathEnv, deps.homeDir);
   const version = found ? await npmPackageVersion(found, "freebuff") : undefined;
@@ -216,7 +250,7 @@ async function detectFreebuff(deps: EngineStatusDeps): Promise<EngineStatus> {
 }
 
 async function detectSoon(id: Exclude<EngineCatalogId, SupportedEngineId | "freebuff">, deps: EngineStatusDeps): Promise<EngineStatus> {
-  const pathEnv = deps.pathEnv ?? process.env.PATH ?? "";
+  const pathEnv = deps.pathEnv ?? readPathEnv(process.env);
   const described = DESCRIBED[id];
   const found = await findExecutable(id, pathEnv, deps.homeDir);
   let version: string | undefined;

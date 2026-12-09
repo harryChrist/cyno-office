@@ -1,11 +1,11 @@
 import { useMemo, type ReactNode } from "react";
-import { headingId, parseMarkdown, type Block, type Inline } from "./markdown";
+import { headingId, parseMarkdown, type Block, type Inline } from "./markdownTree";
 
 /** Endereço (hash) da nota de um wiki link, ou null se ela não existe no workspace. */
 export type WikiResolver = (target: string) => string | null;
 
 /** `idPrefix`: dá âncora (id) aos títulos de primeiro nível, para o sumário apontar para eles. */
-type Ctx = { resolveWiki: WikiResolver; headingOffset: number; idPrefix?: string | undefined; plainLinks?: boolean | undefined };
+type Ctx = { resolveWiki: WikiResolver; headingOffset: number; idPrefix?: string | undefined; plainLinks?: boolean | undefined; spacedBreaks?: boolean | undefined };
 
 function renderInlines(nodes: Inline[], ctx: Ctx): ReactNode[] {
   return nodes.map((node, index) => {
@@ -13,7 +13,15 @@ function renderInlines(nodes: Inline[], ctx: Ctx): ReactNode[] {
       case "text":
         return node.text;
       case "break":
-        return <br key={index} />;
+        // Com `spacedBreaks`, um vão depois da quebra (o `<br>` sozinho não aceita espaço no CSS).
+        return ctx.spacedBreaks ? (
+          <span key={index}>
+            <br />
+            <span className="md__gap" aria-hidden="true" />
+          </span>
+        ) : (
+          <br key={index} />
+        );
       case "code":
         return (
           <code key={index} className="md__code">
@@ -150,6 +158,7 @@ export function Markdown({
   testId,
   idPrefix,
   plainLinks,
+  spacedBreaks,
 }: {
   source: string;
   resolveWiki: WikiResolver;
@@ -159,11 +168,13 @@ export function Markdown({
   idPrefix?: string;
   /** Link vira texto com o endereço na dica (para o que vem de agente). */
   plainLinks?: boolean;
+  /** Cada quebra de linha simples ganha um respiro (texto de conversa, onde os motores separam frases assim). */
+  spacedBreaks?: boolean;
 }) {
   const blocks = useMemo(() => parseMarkdown(source), [source]);
   return (
     <div className={className ? `md ${className}` : "md"} data-testid={testId}>
-      {renderBlocks(blocks, { resolveWiki, headingOffset, idPrefix, plainLinks })}
+      {renderBlocks(blocks, { resolveWiki, headingOffset, idPrefix, plainLinks, spacedBreaks })}
     </div>
   );
 }

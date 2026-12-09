@@ -10,6 +10,8 @@ import { z } from "zod";
  * - browser: o navegador compartilhado do Cyno (só com internet);
  * - terminal: rodar comandos no servidor (Claude Code: Bash; Antigravity: run_command), dentro da
  *   pasta do agente — desligado por padrão;
+ * - maestroTerminal: o mesmo, só para o Maestro (a chave `terminal` vale para os agentes de time e não
+ *   liga o terminal dele; esta não liga o dos times) — desligado por padrão;
  * - approveSensitiveActions: publicar/enviar/comprar no navegador pede aprovação do usuário;
  * - allowLocalNetwork: navegador/leitura de páginas podem abrir IPs da rede local e o loopback;
  * - allowedDomains (vazio = todos) / blockedDomains: domínios, ex.: "exemplo.com" (vale também
@@ -19,6 +21,7 @@ export const workspaceAccessSchema = z.object({
   internet: z.boolean().default(true),
   browser: z.boolean().default(true),
   terminal: z.boolean().default(false),
+  maestroTerminal: z.boolean().default(false),
   approveSensitiveActions: z.boolean().default(true),
   allowLocalNetwork: z.boolean().default(false),
   allowedDomains: z.array(z.string()).default([]),
@@ -45,16 +48,17 @@ export function workspaceAccess(raw?: unknown): WorkspaceAccess {
 /**
  * Workspace E agente (agente sem campo segue o workspace; `false` desliga só para ele); sem internet
  * não há navegador. Aceita a política ou o workspace (`{ access }`); devolve a política inteira com
- * internet/navegador/terminal já do agente (os domínios e o resto são os do workspace).
+ * internet/navegador/terminal já do agente (os domínios e o resto são os do workspace). O Maestro
+ * (`options.maestro`) tem a chave de terminal própria (`maestroTerminal`) no lugar da `terminal`.
  */
-export function effectiveAccess(ws: WorkspaceAccess | { access?: unknown } | undefined, agent: AgentAccessFields): WorkspaceAccess {
+export function effectiveAccess(ws: WorkspaceAccess | { access?: unknown } | undefined, agent: AgentAccessFields, options: { maestro?: boolean } = {}): WorkspaceAccess {
   const base = workspaceAccess(ws && "access" in ws ? ws.access : ws);
   const internet = base.internet && agent.internet !== false;
   return {
     ...base,
     internet,
     browser: internet && base.browser && agent.browser !== false,
-    terminal: base.terminal && agent.terminal !== false,
+    terminal: (options.maestro ? base.maestroTerminal : base.terminal) && agent.terminal !== false,
   };
 }
 
@@ -109,6 +113,7 @@ export const workspaceAccessInputSchema = z.strictObject({
   internet: z.boolean().optional(),
   browser: z.boolean().optional(),
   terminal: z.boolean().optional(),
+  maestroTerminal: z.boolean().optional(),
   approveSensitiveActions: z.boolean().optional(),
   allowLocalNetwork: z.boolean().optional(),
   allowedDomains: domainListSchema.optional(),

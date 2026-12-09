@@ -54,7 +54,6 @@ describe("Cyno: mensagens e eventos", () => {
   it("as configurações têm padrões: 10 minutos de ociosidade, resumo desligado", () => {
     const settings = cynoSettingsSchema.parse({});
     expect(settings.idleMinutes).toBe(CYNO_IDLE_MINUTES);
-    expect(settings.dailyTurnCap).toBe(40);
     expect(settings.digest).toEqual({ enabled: false, frequency: "daily", time: "08:00", useAi: false });
   });
 });

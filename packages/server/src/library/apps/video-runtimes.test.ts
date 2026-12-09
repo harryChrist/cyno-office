@@ -5,6 +5,7 @@ import path from "node:path";
 import { deflateRawSync } from "node:zlib";
 import type { AppSkillSpec } from "@cyno/shared";
 import { afterEach, describe, expect, it } from "vitest";
+import { canSymlink } from "../../dev/test-utils";
 import { RUNTIMES } from "./runtimes";
 import { matchesPattern, stageSkill } from "./skill-stage";
 import { defaultExecutors, stepEnvironment, type ExecFn, type StepContext } from "./steps";
@@ -156,8 +157,10 @@ describe("unzipTo (o Chrome vem em .zip e a máquina não tem unzip)", () => {
     const out = path.join(dir, "out");
     const result = await unzipTo(zip, out, { strip: 1 });
     expect(result.files).toBe(3);
-    expect((await stat(path.join(out, "chrome"))).mode & 0o111).not.toBe(0);
-    expect((await stat(path.join(out, "locales", "pt.pak"))).mode & 0o111).toBe(0);
+    if (process.platform !== "win32") {
+      expect((await stat(path.join(out, "chrome"))).mode & 0o111).not.toBe(0);
+      expect((await stat(path.join(out, "locales", "pt.pak"))).mode & 0o111).toBe(0);
+    }
     expect(await readFile(path.join(out, "locales", "pt.pak"), "utf8")).toBe("texto");
     expect((await readFile(path.join(out, "chrome"), "utf8")).length).toBe(4000);
   });
@@ -195,14 +198,14 @@ describe("skills que o app entrega (cópia só do que é permitido)", () => {
     await writeFile(path.join(src, "references", "a.md"), "a");
     await writeFile(path.join(src, "references", "types", "b.md"), "b");
     await writeFile(path.join(src, "assets", "big.html"), "x".repeat(300_000));
-    await symlink("/etc/passwd", path.join(src, "references", "link.md"));
+    if (canSymlink) await symlink("/etc/passwd", path.join(src, "references", "link.md"));
     const spec: AppSkillSpec = { from: "src/skills/video", include: ["SKILL.md", "references/*.md", "references/types/*.md"] };
     const dir = await stageSkill(appDir, spec, 0);
     expect(dir).toBe(path.join(appDir, ".skills", "0"));
     await expect(stat(path.join(dir, "assets"))).rejects.toThrow();
     expect(await readFile(path.join(dir, "references", "types", "b.md"), "utf8")).toBe("b");
     // O link simbólico nunca é copiado.
-    await expect(stat(path.join(dir, "references", "link.md"))).rejects.toThrow();
+    if (canSymlink) await expect(stat(path.join(dir, "references", "link.md"))).rejects.toThrow();
   });
 
   it("recusa pasta sem SKILL.md, caminho fora do app e pasta acima do limite de tamanho", async () => {

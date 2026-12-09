@@ -1,7 +1,7 @@
 import { access, mkdir, readdir, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { useTempDirs } from "../dev/test-utils";
+import { canSymlink, useTempDirs } from "../dev/test-utils";
 import { DataCleanup } from "./cleanup";
 import { dataPaths } from "./paths";
 import { WriteQueue } from "./write-queue";
@@ -55,7 +55,7 @@ describe("DataCleanup.removeOrphans", () => {
     expect(log.info).toHaveBeenCalledTimes(4);
   });
 
-  it("nunca segue links simbólicos: nem um Cérebro que é link, nem uma pasta-mãe que aponta para fora", async () => {
+  it.skipIf(!canSymlink)("nunca segue links simbólicos: nem um Cérebro que é link, nem uma pasta-mãe que aponta para fora", async () => {
     const { root, outside, paths, log, cleanup } = await setup();
     await mkdir(paths.brainsDir, { recursive: true });
     await symlink(outside, path.join(paths.brainsDir, "link"));
@@ -108,7 +108,7 @@ describe("DataCleanup.removeLeftovers", () => {
     expect(await exists(path.join(outside, "importante.md"))).toBe(true);
   });
 
-  it("Cérebro que é link simbólico: sai só o link, o destino fica", async () => {
+  it.skipIf(!canSymlink)("Cérebro que é link simbólico: sai só o link, o destino fica", async () => {
     const { outside, paths, cleanup } = await setup();
     await mkdir(paths.brainsDir, { recursive: true });
     await symlink(outside, paths.brainDir("sala"));
@@ -117,7 +117,7 @@ describe("DataCleanup.removeLeftovers", () => {
     expect(await exists(path.join(outside, "importante.md"))).toBe(true);
   });
 
-  it("pasta brains/ que aponta para fora do workspace: recusa", async () => {
+  it.skipIf(!canSymlink)("pasta brains/ que aponta para fora do workspace: recusa", async () => {
     const { root, outside, paths, cleanup, log } = await setup();
     await mkdir(root, { recursive: true });
     await symlink(outside, paths.brainsDir);

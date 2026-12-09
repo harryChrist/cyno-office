@@ -960,6 +960,53 @@ code {
 .painel pre code {
   white-space: pre;
 }
+.passos-win {
+  margin: 0;
+  padding: 22px 20px 0;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1.6;
+  counter-reset: passo;
+}
+.passos-win li {
+  position: relative;
+  padding-left: 38px;
+  counter-increment: passo;
+}
+.passos-win li::before {
+  content: counter(passo);
+  position: absolute;
+  left: 0;
+  top: 2px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: #080a13;
+  color: var(--text);
+  font: 600 13px/1 var(--mono);
+}
+.passos-win li + li {
+  margin-top: 14px;
+}
+.passos-win b {
+  color: var(--text);
+  font-weight: 600;
+}
+.passos-win code,
+.nota code {
+  font-family: var(--mono);
+}
+.painel-acoes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px 18px;
+  margin: 22px 20px 0;
+  color: var(--muted);
+  font-size: 15px;
+}
 .nota {
   margin: 16px 20px 0;
   color: var(--muted);
@@ -1365,9 +1412,13 @@ html.lb-aberto {
     padding: 16px;
   }
   .painel-topo,
-  .nota {
+  .nota,
+  .painel-acoes {
     margin-inline: 14px;
     padding-inline: 0;
+  }
+  .passos-win {
+    padding-inline: 14px;
   }
   .nota {
     margin-inline: 14px;

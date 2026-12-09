@@ -185,7 +185,8 @@ export function WorkspacePicker() {
             <>
               <p>
                 Excluir <strong>{deleting.name}</strong>? Sai do app tudo o que é dele: o escritório, os agentes (os terminais deles param), as tarefas, os planos e os
-                Cérebros. A pasta não é apagada: vai para <code>data/excluidos/</code>, de onde dá para recuperar.
+                Cérebros. A pasta não é apagada na hora: vai para <code>data/excluidos/</code>, de onde dá para recuperar, e é apagada de vez depois do prazo de Configurações &gt; Sistema &gt;
+                Histórico (7 dias, por padrão).
               </p>
               {deletingLast && (
                 <p className="ws-picker__last" data-testid="confirm-delete-workspace-last">

@@ -30,6 +30,9 @@ function freePort(): Promise<number> {
   });
 }
 
+/** O caminho como o sistema que roda o teste o escreve. */
+const at = (file: string) => path.join(file);
+
 const touched = ["FAKE_CLI_LOG", "FAKE_OC_PERSONAL_STATUS", "FAKE_HERMES_PERSONAL_AUTH", "FAKE_HERMES_PERSONAL_HOME"] as const;
 afterEach(() => {
   for (const name of touched) delete process.env[name];
@@ -53,8 +56,8 @@ async function setup() {
     await chmod(file, 0o755);
     return file;
   };
-  const openclaw = await bin("openclaw", FAKE_OPENCLAW);
-  const hermes = await bin("hermes", FAKE_HERMES);
+  await bin("openclaw", FAKE_OPENCLAW);
+  await bin("hermes", FAKE_HERMES);
   const home = path.join(dir, "home");
   await mkdir(home, { recursive: true });
   const roots = { openclaw: path.join(dataDir, "platform", "engines", "openclaw"), hermes: path.join(dataDir, "platform", "engines", "hermes") };
@@ -69,8 +72,8 @@ async function setup() {
       stopGraceMs: 500,
       claude: { command: "/nao-existe/claude" },
       gemini: { command: "/nao-existe/agy" },
-      openclaw: { command: openclaw, homeDir: roots.openclaw, openrouterKey: () => PANEL_KEY },
-      hermes: { command: hermes, homeDir: roots.hermes, openrouterKey: () => PANEL_KEY },
+      openclaw: { command: process.execPath, prefixArgs: [FAKE_OPENCLAW], homeDir: roots.openclaw, openrouterKey: () => PANEL_KEY },
+      hermes: { command: process.execPath, prefixArgs: [FAKE_HERMES], homeDir: roots.hermes, openrouterKey: () => PANEL_KEY },
       env: { ...process.env, FAKE_CLI_STATE: path.join(dir, "fake-state"), FAKE_CLI_LOG: runLog, ANTHROPIC_API_KEY: "sk-ant-NAO-PODE" },
     },
   });
@@ -158,15 +161,17 @@ describe("leitura do que o programa diz (sem segredo)", () => {
 
   it("os comandos do dono levam as variáveis da pasta do Cyno na frente; na pasta pessoal não há variável nenhuma", () => {
     const input = { engineRoot: "/dados/platform/engines/openclaw", homeDir: "/home/dono" };
-    const cyno = programSetup("openclaw", { mode: "program", location: "cyno" }, input);
-    expect(cyno.commands[0]).toBe("HOME='/dados/platform/engines/openclaw/home' OPENCLAW_STATE_DIR='/dados/platform/engines/openclaw/state' OPENCLAW_CONFIG_PATH='/dados/platform/engines/openclaw/openclaw.json' openclaw configure");
-    expect(cyno.commands).toContain("HOME='/dados/platform/engines/openclaw/home' OPENCLAW_STATE_DIR='/dados/platform/engines/openclaw/state' OPENCLAW_CONFIG_PATH='/dados/platform/engines/openclaw/openclaw.json' openclaw models auth login --provider <provedor>");
-    const personal = programSetup("openclaw", { mode: "program", location: "personal" }, input);
+    const cyno = programSetup("openclaw", { mode: "program", location: "cyno" }, input, "linux");
+    expect(cyno.commands[0]).toBe(`HOME='${at("/dados/platform/engines/openclaw/home")}' OPENCLAW_STATE_DIR='${at("/dados/platform/engines/openclaw/state")}' OPENCLAW_CONFIG_PATH='${at("/dados/platform/engines/openclaw/openclaw.json")}' openclaw configure`);
+    expect(cyno.commands).toContain(`HOME='${at("/dados/platform/engines/openclaw/home")}' OPENCLAW_STATE_DIR='${at("/dados/platform/engines/openclaw/state")}' OPENCLAW_CONFIG_PATH='${at("/dados/platform/engines/openclaw/openclaw.json")}' openclaw models auth login --provider <provedor>`);
+    const personal = programSetup("openclaw", { mode: "program", location: "personal" }, input, "linux");
     expect(personal.commands).toEqual(["openclaw configure", "openclaw models auth login --provider <provedor>", "openclaw models status"]);
-    expect(personal.dir).toBe("/home/dono/.openclaw");
-    const hermes = programSetup("hermes", { mode: "program", location: "cyno" }, { engineRoot: "/dados/platform/engines/hermes", homeDir: "/home/dono" });
-    expect(hermes.commands).toEqual(["HERMES_HOME='/dados/platform/engines/hermes/home' hermes setup", "HERMES_HOME='/dados/platform/engines/hermes/home' hermes auth add <provedor>", "HERMES_HOME='/dados/platform/engines/hermes/home' hermes model"]);
-    expect(programSetup("hermes", { mode: "program", location: "personal" }, { engineRoot: "/x", homeDir: "/home/dono" }).commands[0]).toBe("hermes setup");
+    expect(personal.dir).toBe(at("/home/dono/.openclaw"));
+    const hermes = programSetup("hermes", { mode: "program", location: "cyno" }, { engineRoot: "/dados/platform/engines/hermes", homeDir: "/home/dono" }, "linux");
+    expect(hermes.commands).toEqual([`HERMES_HOME='${at("/dados/platform/engines/hermes/home")}' hermes setup`, `HERMES_HOME='${at("/dados/platform/engines/hermes/home")}' hermes auth add <provedor>`, `HERMES_HOME='${at("/dados/platform/engines/hermes/home")}' hermes model`]);
+    expect(programSetup("hermes", { mode: "program", location: "personal" }, { engineRoot: "/x", homeDir: "/home/dono" }, "linux").commands[0]).toBe("hermes setup");
+    const windows = programSetup("openclaw", { mode: "program", location: "cyno" }, input, "win32");
+    expect(windows.commands[0]).toBe(`$env:HOME='${at("/dados/platform/engines/openclaw/home")}'; $env:OPENCLAW_STATE_DIR='${at("/dados/platform/engines/openclaw/state")}'; $env:OPENCLAW_CONFIG_PATH='${at("/dados/platform/engines/openclaw/openclaw.json")}'; openclaw configure`);
   });
 });
 
@@ -294,7 +299,7 @@ describe("OpenClaw: as duas formas de conta, ponta a ponta com a CLI falsa", () 
     const verify = ((await post(testApp, "/api/engines/openclaw/verify")).json() as { result: EngineVerifyResult }).result;
     const account = verify.checks.find((check) => check.id === "account");
     expect(account).toMatchObject({ ok: false });
-    expect(account!.fix).toContain(`HOME='${path.join(testApp.roots.openclaw, "home")}'`);
+    expect(account!.fix).toContain(`${process.platform === "win32" ? "$env:" : ""}HOME='${path.join(testApp.roots.openclaw, "home")}'`);
     expect(account!.fix).toContain("openclaw configure");
     const status = await statusOf(testApp, "openclaw");
     expect(status.state).toBe("no_login");

@@ -1,4 +1,4 @@
-import { agentAddress, ASK_LIMITS, effectiveAccess, isMaestroAgent, isoFromInput, PROJECT_INPUT_PRIORITIES, type DayStats, type OfficeState, type TodayView } from "@cyno/shared";
+import { agentAddress, ASK_LIMITS, effectiveAccess, isMaestroAgent, isoFromInput, PROJECT_INPUT_PRIORITIES, type DayStats, type OfficeState, type PlanApprovalRule, type PlanApprovalSettings, type TodayView } from "@cyno/shared";
 import { z } from "zod";
 import type { ForYouService } from "../workspace/for-you/service";
 import type { CardSummaryStore } from "../workspace/card/summary-store";
@@ -8,7 +8,6 @@ import type { CliAgentRunner } from "../engines/terminals/cli-runner";
 import { agentTools, type AgentToolsDeps } from "./agent-tools";
 import { brainTools, type BrainToolsDeps } from "./brain-tools";
 import { browserTools, type BrowserToolsDeps } from "./browser-tools";
-import type { ScriptToolsDeps } from "./script-tools";
 import { agendaTools, type AgendaToolsDeps } from "./agenda-tools";
 import { approvalTypeTool, delegationTypeNote, mentionedForYouType, type ApprovalTypeDeps } from "./approval-type-tool";
 import { boardTools, type BoardToolsDeps } from "./board-tools";
@@ -40,8 +39,13 @@ export type OfficeToolsDeps = {
   state: { read(): OfficeState };
   maestro: Pick<CliMaestro, "team" | "openRequest" | "delegate" | "viewTask" | "conclude" | "requestApproval" | "askQuestions" | "requestFor"> & Partial<Pick<CliMaestro, "cancelRequest">>;
   runner: Pick<CliAgentRunner, "deliver" | "progress" | "requestApproval" | "requestInformation" | "currentTaskId" | "hasActive" | "holdForHelp">;
-  /** Planos dos pedidos (create_plan & cia do Maestro; get_task e request_help dos agentes). */
-  plans?: Pick<ProjectService, "propose" | "addTasks" | "createSprint" | "updateSprint" | "moveTask" | "assignTask" | "reassignTask" | "closeSprint" | "sprintIdOf" | "decideTask" | "describe" | "workerView" | "help" | "helpReleased" | "handoff" | "updateProject" | "recordChecklist">;
+  /** Planos e projetos (create_project & cia do Maestro; get_task e request_help dos agentes). */
+  plans?: Pick<ProjectService, "list" | "propose" | "addTasks" | "createSprint" | "updateSprint" | "moveTask" | "updateTask" | "deleteTask" | "deleteProject" | "releaseWork" | "holdWork" | "setReleasePace" | "setProjectStatus" | "assignTask" | "reassignTask" | "closeSprint" | "sprintIdOf" | "decideTask" | "describe" | "workerView" | "help" | "helpReleased" | "handoff" | "updateProject" | "recordChecklist">;
+  /** Regra de aprovação de projetos do workspace (`set_plan_approval_rule` e contexto do retorno de `create_project`). */
+  planApproval?: {
+    get: () => PlanApprovalSettings;
+    set: (rule: PlanApprovalRule, ownerQuote: string) => Promise<PlanApprovalSettings>;
+  };
   /** Tipos do "Para você" (o `approval_type` do request_approval e o set_approval_type do Maestro). */
   forYouTypes: ApprovalTypeDeps;
   /** Itens do "Para você" (list/update/cancel_pending_item): o Maestro em todos, o agente só nos dele. */
@@ -56,8 +60,6 @@ export type OfficeToolsDeps = {
   teamNote?: () => string;
   /** Navegador compartilhado (ferramentas `browser_*`, só para quem tem o navegador liberado). */
   browser?: BrowserToolsDeps;
-  /** Scripts demorados que o servidor roda (`start_script` & cia), só para agentes de time com o terminal ligado. */
-  scripts?: ScriptToolsDeps;
   /** Biblioteca de mídia (`media_*`, e o `mediaIds`/`sources` do request_approval). */
   media?: MediaToolsDeps;
   /** Quadros (`board_*`): páginas e dados para o dono olhar, para o Maestro e os agentes de time. */
@@ -119,7 +121,7 @@ export function officeToolsFor(agentId: string, deps: OfficeToolsDeps): McpTool[
   return [...(isMaestroAgent(state, agent) ? maestroTools(deps) : workerTools(agentId, deps)), ...agenda, ...brain, ...browser, ...media, ...board, ...mural];
 }
 
-function maestroTools({ state, maestro, forYouTypes, forYou, structure, teamNote, plans, manage, routines, media, cardSummary, cyno, today, dayStats, metrics, reports, retro, brainOrganize }: OfficeToolsDeps): McpTool[] {
+function maestroTools({ state, maestro, forYouTypes, forYou, structure, teamNote, plans, planApproval, manage, routines, media, cardSummary, cyno, today, dayStats, metrics, reports, retro, brainOrganize }: OfficeToolsDeps): McpTool[] {
   return [
     defineTool({
       name: "get_team",
@@ -215,7 +217,7 @@ function maestroTools({ state, maestro, forYouTypes, forYou, structure, teamNote
     }),
     ...(forYou ? forYouTools({ actor: "maestro" }, { state, forYou, types: forYouTypes, ...(media ? { media: media.media } : {}) }) : []),
     ...(maestro.cancelRequest ? [cancelRequestTool(maestro.cancelRequest.bind(maestro))] : []),
-    ...(plans ? planTools(maestro, plans) : []),
+    ...(plans ? planTools(maestro, plans, planApproval) : []),
     ...(routines ? maestroRoutineTools({ state, ...routines }) : []),
     ...(today ? [maestroTodayTool(today)] : []),
     ...(dayStats ? [maestroDayStatsTool(dayStats)] : []),
@@ -264,7 +266,7 @@ function askCynoTool(cyno: NonNullable<OfficeToolsDeps["cyno"]>): McpTool {
   return defineTool({
     name: "ask_cyno",
     description:
-      "Asks the Cyno (the platform agent, above all workspaces) for help with something that involves ANOTHER workspace or the platform and that you cannot solve alone: e.g. use an image the design workspace made, find out which workspace handles a subject, get a piece of work done elsewhere. The Cyno answers ONCE per question, and the answer arrives later as a message in this conversation: keep doing whatever does not depend on it and end your turn. Limited per workspace and per hour; to continue a conversation you must open a new question (it counts in the limit). Do NOT use it for what you can solve yourself, nor to ask the owner (that is ask_user). Write the question in Brazilian Portuguese.",
+      "Asks the Cyno (the platform agent, above all workspaces) for help with something that involves ANOTHER workspace or the platform, or a problem blocking your work that your tools cannot solve (e.g. a platform-wide setting, an account or an engine that is not installed): e.g. use an image the design workspace made, find out which workspace handles a subject, get a piece of work done elsewhere. The Cyno answers ONCE per question, and the answer arrives later as a message in this conversation: keep doing whatever does not depend on it and end your turn. To continue a conversation you must open a new question. Do NOT use it for what you can solve yourself, nor to ask the owner (that is ask_user). Write the question in Brazilian Portuguese.",
     input: z.object({
       question: z.string().trim().min(1).max(ASK_LIMITS.question).describe("The question or what you need, specific and self-contained (the Cyno does not see your conversation)"),
       context: z.string().trim().max(ASK_LIMITS.context).optional().describe("Background the Cyno needs: what the request is, what you already tried, what you will do with the answer"),

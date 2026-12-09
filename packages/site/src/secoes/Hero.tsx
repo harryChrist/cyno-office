@@ -48,7 +48,7 @@ export function Hero() {
           </li>
           <li>
             <i className="quad quad-aviso" aria-hidden="true" />
-            Docker ou pm2
+            Windows, Linux e macOS
           </li>
         </ul>
       </div>

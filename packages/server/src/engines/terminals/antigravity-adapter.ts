@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { AGENT_LOG_LIMITS, clampLogText, OFFICE_MCP_SERVER, type EffectiveFolder, type TurnUsage, ENGINE_FALLBACK_MODELS, modelUsesEffort } from "@cyno/shared";
+import { isPathInside, isWindows, userHomeDir } from "../../platform/os";
 import { sanitizeChildEnv } from "./env";
 import type { AgentFile, CliAdapter, CliEventParser, TerminalAccess, TerminalEvent, TerminalSpec } from "./types";
 
@@ -35,6 +36,8 @@ export type AntigravityAdapterOptions = {
   prefixArgs?: string[];
   /** Esforço quando o agente não diz (padrão: nenhum, fica o do modelo, ex.: gemini-3.8-flash-low). */
   defaultEffort?: string;
+  /** Pasta pessoal do perfil da conta do Antigravity (padrão: HOME/USERPROFILE do processo). */
+  homeDir?: string;
 };
 
 /**
@@ -132,11 +135,13 @@ export class AntigravityCliAdapter implements CliAdapter {
   private readonly command_: string;
   private readonly prefixArgs: string[];
   private readonly defaultEffort: string | undefined;
+  private readonly homeDir: string | undefined;
 
   constructor(options: AntigravityAdapterOptions = {}) {
     this.command_ = options.command ?? "agy";
     this.prefixArgs = options.prefixArgs ?? [];
     this.defaultEffort = options.defaultEffort || undefined;
+    this.homeDir = options.homeDir || undefined;
   }
 
   command(spec: TerminalSpec, session: { sessionId: string; resume: boolean }): { command: string; args: string[] } {
@@ -170,12 +175,15 @@ export class AntigravityCliAdapter implements CliAdapter {
   }
 
   env(base: NodeJS.ProcessEnv, spec: TerminalSpec): NodeJS.ProcessEnv {
-    // Mantém HOME/DBUS (o login do agy fica no chaveiro do sistema); tira toda chave de API.
-    return sanitizeChildEnv(base, { GIT_CEILING_DIRECTORIES: path.dirname(spec.cwd) });
+    // Mantém HOME/USERPROFILE/DBUS (o login do agy fica no chaveiro do sistema ou no perfil da conta); tira toda chave de API.
+    return sanitizeChildEnv(base, { ...(spec.profileEnv ?? {}), GIT_CEILING_DIRECTORIES: path.dirname(spec.cwd) });
   }
 
   createParser(spec?: TerminalSpec): CliEventParser {
-    return new AntigravityStreamParser(spec?.subagent?.model);
+    const profileHome = spec?.profileEnv?.USERPROFILE ?? spec?.profileEnv?.HOME ?? this.homeDir;
+    const own = (conversationId: string) => readAgyConversation(conversationId, profileHome ? { homeDir: profileHome } : {});
+    const brain = path.join(profileHome ?? userHomeDir(process.env, process.platform), ".gemini", "antigravity-cli", "brain");
+    return new AntigravityStreamParser(spec?.subagent?.model, profileHome ? (uri) => readAgyTranscript(uri, { homeDir: profileHome }) : readAgyTranscript, spec?.live === true, own, brain);
   }
 
   encodeMessage(text: string): string {
@@ -268,7 +276,8 @@ type OpenTool = { id: string; subagent: boolean; spawn?: { params: Json } };
  * Traduz as linhas de `--output-format stream-json` do agy em TerminalEvents:
  * - init -> session (conversation_id, modelo, ferramentas) + uma linha raw de resumo;
  * - step_update agent_response: os `text_delta` do passo se juntam e viram um `text` quando o passo
- *   fica DONE (passos sem texto, só raciocínio/planejamento, não viram nada);
+ *   fica DONE (passos sem texto, só raciocínio/planejamento, não viram nada). Com `live`, cada pedaço
+ *   do agente principal também sai na hora como `live` (o agy não manda o texto do raciocínio);
  * - step_update tool: ACTIVE -> tool_use; DONE -> tool_result (erro = tool_info.error). O
  *   `call_mcp_tool` vira `mcp__<servidor>__<ferramenta>` com os argumentos, como no Claude Code;
  * - passo com subagent_info -> subagent_start/subagent_end (e passos de uma conversa filha
@@ -279,6 +288,9 @@ type OpenTool = { id: string; subagent: boolean; spawn?: { params: Json } };
  *   stream): cada system_message fecha o subagente mais antigo ainda aberto;
  * - result -> turn_end (SUCCESS = ok; senão o erro) com os tokens do turno (`usage`), antes uma
  *   linha raw por ação negada (denied_actions: o modo headless não pode pedir permissão);
+ * - error_message -> uma linha legível com o erro (a mensagem só está no transcript da conversa);
+ * - com `live`, a cada passo novo ou terminado lê o transcript e solta o raciocínio dos passos desta
+ *   subida (o stream não o traz; o arquivo só o recebe quando o passo termina);
  * - user_input, system_message, checkpoint -> nada;
  * - qualquer outra coisa (ou JSON quebrado) -> raw. Nunca lança.
  * Tokens (conferido no agy 1.5.3, 2026-11-09): cada passo DONE que chamou o modelo traz o `usage`
@@ -313,7 +325,18 @@ export class AntigravityStreamParser implements CliEventParser {
   constructor(
     private readonly subagentModel?: string,
     private readonly readTranscript: (uri: string) => string | undefined = readAgyTranscript,
+    /** Soltar a resposta aos pedaços (`spec.live`). */
+    private readonly live = false,
+    /** Lê o transcript.jsonl da conversa principal (nos testes, falso). */
+    private readonly readOwn: (conversationId: string) => string | undefined = () => undefined,
+    /** O cache do agy (`.gemini/antigravity-cli/brain`) do perfil da conta: só dele saem arquivos gerados. */
+    private readonly brainRoot?: string,
   ) {}
+
+  /** Passos da conversa principal vistos nesta subida (numa retomada o arquivo também traz o passado). */
+  private readonly ownSteps = new Set<number>();
+  /** Passos cujo raciocínio ou erro já saiu. */
+  private readonly told = new Set<number>();
 
   parse(line: string): TerminalEvent[] {
     const trimmed = line.trim();
@@ -326,10 +349,27 @@ export class AntigravityStreamParser implements CliEventParser {
     }
     if (!isObject(data)) return [rawLine(trimmed)];
     try {
-      return this.event(data, trimmed);
+      return this.withProduced(this.event(data, trimmed));
     } catch {
       return [rawLine(trimmed)];
     }
+  }
+
+  /** Chamadas de gerar imagem ainda sem retorno (do agente principal ou de um subagente). */
+  private readonly generating = new Set<string>();
+
+  /** O `generate_image` grava no cache do agy: o caminho do retorno vira um evento `produced`. */
+  private withProduced(events: TerminalEvent[]): TerminalEvent[] {
+    if (!this.brainRoot) return events;
+    const found: TerminalEvent[] = [];
+    for (const event of events) {
+      if (event.type === "tool_use" && event.name === "generate_image") this.generating.add(event.id);
+      else if (event.type === "tool_result" && this.generating.delete(event.id) && event.ok) {
+        const file = generatedImagePath(event.output ?? "", this.brainRoot);
+        if (file) found.push({ type: "produced", path: file });
+      }
+    }
+    return found.length > 0 ? [...events, ...found] : events;
   }
 
   private event(data: Json, line: string): TerminalEvent[] {
@@ -337,7 +377,7 @@ export class AntigravityStreamParser implements CliEventParser {
       case "init":
         return this.init(data);
       case "step_update":
-        return isObject(data.step_update) ? this.step(data.step_update, line) : [rawLine(line)];
+        return isObject(data.step_update) ? [...this.written(data.step_update), ...this.step(data.step_update, line)] : [rawLine(line)];
       case "result":
         return isObject(data.result) ? this.result(data.result) : [rawLine(line)];
       default:
@@ -370,6 +410,32 @@ export class AntigravityStreamParser implements CliEventParser {
     return events;
   }
 
+  /** O que o agy já gravou no transcript e o stream não traz: o raciocínio de cada passo e o texto dos erros. */
+  private written(step: Json): TerminalEvent[] {
+    const conversation = str(step.conversation_id) ?? this.conversationId;
+    if (!conversation || conversation !== (this.conversationId ?? conversation) || typeof step.step_index !== "number") return [];
+    const fresh = !this.ownSteps.has(step.step_index);
+    this.ownSteps.add(step.step_index);
+    if (step.step_type !== "error_message" && !(this.live && (fresh || step.state !== "ACTIVE"))) return [];
+    const events: TerminalEvent[] = [];
+    for (const raw of (this.readOwn(conversation) ?? "").split("\n")) {
+      let entry: unknown;
+      try {
+        entry = JSON.parse(raw);
+      } catch {
+        continue;
+      }
+      if (!isObject(entry) || typeof entry.step_index !== "number" || !this.ownSteps.has(entry.step_index) || this.told.has(entry.step_index)) continue;
+      const thinking = entry.type === "PLANNER_RESPONSE" ? str(entry.thinking)?.trim() : undefined;
+      const error = entry.type === "ERROR_MESSAGE" ? str(entry.error) : undefined;
+      if (thinking && this.live) events.push({ type: "live", kind: "thinking", text: thinking, start: true });
+      else if (error) events.push(rawLine(agyErrorLine(error), "stderr"));
+      else continue;
+      this.told.add(entry.step_index);
+    }
+    return events;
+  }
+
   private step(step: Json, line: string): TerminalEvent[] {
     const type = str(step.step_type) ?? "?";
     const index = String(step.step_index ?? "?");
@@ -385,12 +451,20 @@ export class AntigravityStreamParser implements CliEventParser {
     if (isObject(step.subagent_info)) return this.subagent(step, step.subagent_info, key, done || step.state === "ERROR" || step.state === "CANCELED", thread);
     if (type === "system_message" && !thread && this.running.length > 0) return this.endSubagent(this.running.shift()!, true);
     if (QUIET_STEPS.has(type)) return [];
+    if (type === "error_message") {
+      // Com o texto já lido do transcript não sobra nada a dizer; sem ele, ao menos avisa.
+      const number = typeof step.step_index === "number" ? step.step_index : -1;
+      if (!done || this.told.has(number)) return [];
+      this.told.add(number);
+      return [rawLine("[erro] O Antigravity teve um erro neste passo (sem detalhes ainda)", "stderr")];
+    }
     if (type === "agent_response") {
       const delta = str(step.text_delta) ?? "";
       const text = (this.texts.get(key) ?? "") + delta;
       if (!done) {
+        const start = !this.texts.has(key);
         this.texts.set(key, text);
-        return [];
+        return this.live && !thread && delta ? [{ type: "live", kind: "text", text: delta, ...(start ? { start: true } : {}) }] : [];
       }
       this.texts.delete(key);
       return text.trim() ? [{ type: "text", text: text.trim(), ...(thread ? { thread } : {}) }] : [];
@@ -570,13 +644,51 @@ export class AntigravityStreamParser implements CliEventParser {
 const SUBAGENT_MAX_TOOLS = 40;
 const TRANSCRIPT_MAX_BYTES = 2_000_000;
 
-/** Lê o transcript.jsonl de um subagente (só dentro do cache do agy, em ~/.gemini/antigravity-cli/brain). Nunca lança. */
-export function readAgyTranscript(uri: string): string | undefined {
+export type ReadAgyTranscriptOptions = {
+  /** Pasta pessoal do perfil da conta (padrão: `userHomeDir(env, platform)`). */
+  homeDir?: string;
+  env?: NodeJS.ProcessEnv;
+  platform?: NodeJS.Platform;
+};
+
+/** O arquivo que o retorno do `generate_image` diz ter salvo, se for uma imagem DENTRO do cache do agy. */
+export function generatedImagePath(output: string, brainRoot: string, platform: NodeJS.Platform = process.platform): string | undefined {
+  const match = /saved at\s+(.+?\.(?:png|jpe?g|webp|gif))(?=[\s."'`)\]]|$)/i.exec(output) ?? /Generated image path:\s*(.+?\.(?:png|jpe?g|webp|gif))(?=[\s."'`)\]]|$)/i.exec(output);
+  const file = match?.[1]?.trim();
+  return file && isPathInside(file, brainRoot, { strict: true, platform }) ? file : undefined;
+}
+
+/** O erro do agy numa linha que se entende. */
+export function agyErrorLine(error: string): string {
+  const capacity = /No capacity available for model ([\w.-]+)/i.exec(error);
+  if (capacity) return `[erro] O servidor do Antigravity está sem capacidade para o modelo ${capacity[1]} (erro 503); ele tenta de novo sozinho.`;
+  const text = error.replace(/\s+/g, " ").trim();
+  return `[erro] Antigravity: ${text.length > 300 ? `${text.slice(0, 300)}…` : text}`;
+}
+
+/** O transcript da conversa principal, no cache do agy do perfil da conta. Nunca lança. */
+export function readAgyConversation(conversationId: string, options: ReadAgyTranscriptOptions = {}): string | undefined {
+  if (!/^[A-Za-z0-9-]+$/.test(conversationId)) return undefined;
+  const platform = options.platform ?? process.platform;
+  const pathApi = isWindows(platform) ? path.win32 : path.posix;
+  const home = options.homeDir ?? userHomeDir(options.env ?? process.env, platform);
+  const file = pathApi.join(home, ".gemini", "antigravity-cli", "brain", conversationId, ".system_generated", "logs", "transcript.jsonl");
+  return readAgyTranscript(pathToFileURL(file, { windows: isWindows(platform) }).href, { ...options, homeDir: home });
+}
+
+/**
+ * Lê o transcript.jsonl de um subagente (só dentro do cache do agy do perfil da conta,
+ * em `<home>/.gemini/antigravity-cli/brain`). Nunca lança.
+ */
+export function readAgyTranscript(uri: string, options: ReadAgyTranscriptOptions = {}): string | undefined {
   try {
     if (!uri.startsWith("file://")) return undefined;
-    const file = decodeURIComponent(new URL(uri).pathname);
-    const root = path.join(os.homedir(), ".gemini", "antigravity-cli", "brain") + path.sep;
-    if (!file.startsWith(root) || path.basename(file) !== "transcript.jsonl" || file.includes("..")) return undefined;
+    const platform = options.platform ?? process.platform;
+    const file = isWindows(platform) ? fileURLToPath(uri, { windows: true }) : fileURLToPath(uri);
+    const pathApi = isWindows(platform) ? path.win32 : path.posix;
+    const baseHome = options.homeDir ?? userHomeDir(options.env ?? process.env, platform);
+    const root = pathApi.join(baseHome, ".gemini", "antigravity-cli", "brain");
+    if (!isPathInside(file, root, { strict: true, platform }) || pathApi.basename(file) !== "transcript.jsonl") return undefined;
     if (statSync(file).size > TRANSCRIPT_MAX_BYTES) return undefined;
     return readFileSync(file, "utf8");
   } catch {

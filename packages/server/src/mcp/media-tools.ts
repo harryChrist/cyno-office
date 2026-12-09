@@ -1,10 +1,11 @@
+import path from "node:path";
 import { MEDIA_FOLDER_LIMITS, MEDIA_LIMITS, MEDIA_STATUSES, type MediaItem } from "@cyno/shared";
 import { z } from "zod";
 import { RENDER_MAX_SIDE, type RenderInput } from "../workspace/browser/render";
 import { MediaToolError, type MediaService } from "../workspace/media/media-service";
 import { PREVIEW_SIDE, writePreview } from "../workspace/media/preview";
 import { errorMessage } from "../util/text";
-import { defineTool, type McpTool, type McpToolResult } from "./protocol";
+import { defineTool, type McpTool, type McpToolResult, type ToolFiles } from "./protocol";
 
 /*
  * Biblioteca de mídia (contrato MCP em inglês). O agente cria imagens (HTML renderizado) ou guarda
@@ -60,13 +61,15 @@ export function mediaTools(agentId: string, deps: MediaToolsDeps): McpTool[] {
     }
   };
   /** Grava a prévia reduzida na pasta do agente e diz como abrir (nunca derruba a ferramenta que a pediu). */
-  const previewText = async (item: MediaItem): Promise<string> => {
+  const previewOf = async (item: MediaItem): Promise<{ text: string; previews: NonNullable<ToolFiles["previews"]> }> => {
     try {
-      const preview = await writePreview(item, deps.media.fileOf(item), deps.agentDir(agentId), { ...(deps.render ? { render: deps.render } : {}), ...(deps.ffmpeg ? { ffmpeg: deps.ffmpeg } : {}) });
-      if (preview.files.length === 0) return preview.note ?? "";
-      return `LOOK AT IT: open ${preview.files.map((file) => `"${file}"`).join(", ")} with your file-reading tool (path relative to your folder). ${preview.note ?? ""}`.trim();
+      const dir = deps.agentDir(agentId);
+      const preview = await writePreview(item, deps.media.fileOf(item), dir, { ...(deps.render ? { render: deps.render } : {}), ...(deps.ffmpeg ? { ffmpeg: deps.ffmpeg } : {}) });
+      if (preview.files.length === 0) return { text: preview.note ?? "", previews: [] };
+      const text = `LOOK AT IT: open ${preview.files.map((file) => `"${file}"`).join(", ")} with your file-reading tool (path relative to your folder). ${preview.note ?? ""}`.trim();
+      return { text, previews: preview.files.map((relative) => ({ file: path.join(dir, relative), relative })) };
     } catch (error) {
-      return `Preview not available (${errorMessage(error)}); try media_view("${item.id}").`;
+      return { text: `Preview not available (${errorMessage(error)}); try media_view("${item.id}").`, previews: [] };
     }
   };
   const tools: McpTool[] = [];
@@ -98,7 +101,11 @@ export function mediaTools(agentId: string, deps: MediaToolsDeps): McpTool[] {
               return fail(`Could not render the HTML: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`);
             }
             const item = await deps.media.addBuffer(image, fmt === "png" ? "image/png" : "image/jpeg", { title, createdBy: agentId, origin: "html", fileName: `${title}.${fmt === "png" ? "png" : "jpg"}`, ...link() });
-            return ok(`Saved ${item.id} “${item.title}” (${item.width ?? width}x${item.height ?? height}, ${Math.round(item.size / 1024)} KB). ${await previewText(item)} Attach it to the approval with request_approval(mediaIds: ["${item.id}"]).`);
+            const preview = await previewOf(item);
+            return {
+              text: `Saved ${item.id} “${item.title}” (${item.width ?? width}x${item.height ?? height}, ${Math.round(item.size / 1024)} KB). ${preview.text} Attach it to the approval with request_approval(mediaIds: ["${item.id}"]).`,
+              files: { delivered: [{ file: deps.media.fileOf(item), name: item.fileName }], previews: preview.previews },
+            };
           }),
       }),
     );
@@ -127,7 +134,8 @@ export function mediaTools(agentId: string, deps: MediaToolsDeps): McpTool[] {
         guard(async () => {
           const item = deps.media.find(id);
           if (!item) return fail(`Media ${id} does not exist (see media_list).`);
-          return ok(`${describe(item)}\n${await previewText(item)}`);
+          const preview = await previewOf(item);
+          return { text: `${describe(item)}\n${preview.text}`, files: { previews: preview.previews } };
         }),
     }),
     defineTool({
@@ -170,8 +178,11 @@ export function mediaTools(agentId: string, deps: MediaToolsDeps): McpTool[] {
         guard(async () => {
           const item = deps.media.find(id);
           if (!item) return fail(`Media ${id} does not exist (see media_list).`);
-          const copy = await deps.media.exportTo(item, deps.agentDir(agentId));
-          return ok(`Copied the original of ${item.id} “${item.title}” to "${copy.relative}" (path relative to your folder; ${item.kind} ${item.mime}, ${sizeText(copy.size)}). Open it with your file tools. This is a COPY: the library original is unchanged. To return a new version, save it with media_save_file. Delete the copy when you are done.`);
+          const dir = deps.agentDir(agentId);
+          const copy = await deps.media.exportTo(item, dir);
+          const result = ok(`Copied the original of ${item.id} “${item.title}” to "${copy.relative}" (path relative to your folder; ${item.kind} ${item.mime}, ${sizeText(copy.size)}). Open it with your file tools. This is a COPY: the library original is unchanged. To return a new version, save it with media_save_file. Delete the copy when you are done.`);
+          // Pela ponte do Cyno a cópia vai também para a pasta dele (o caminho do texto é relativo a quem olha).
+          return { ...result, files: { previews: [{ file: path.join(dir, copy.relative), relative: copy.relative }] } };
         }),
     }),
     defineTool({

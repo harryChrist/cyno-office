@@ -1,0 +1,191 @@
+/* "Preparando o Cyno": tela cheia por cima do app, no mesmo vocabulário da tela de senha. */
+.prepare {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 24px 16px;
+  border: 0;
+  overflow-y: auto;
+  color: var(--ui-text);
+  background: var(--ui-bg-glow), var(--ui-bg);
+  font-family: var(--ui-font);
+}
+
+.prepare[open] {
+  display: grid;
+  place-items: center;
+}
+
+.prepare__card {
+  width: min(480px, 100%);
+  /* Cabe na janela: quem passa da altura rola dentro de .prepare__body. */
+  max-height: calc(100dvh - 48px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 28px 24px 24px;
+  background: var(--ui-surface-solid);
+  border: 1px solid var(--ui-border);
+  border-radius: 18px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+}
+
+.prepare__title {
+  margin: 6px 0 0;
+  font-size: 21px;
+  font-weight: 650;
+}
+
+.prepare__lead {
+  margin: 0;
+  max-width: 40ch;
+  text-align: center;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ui-text-2);
+}
+
+.prepare__card > :not(.prepare__body) {
+  flex-shrink: 0;
+}
+
+.prepare__body {
+  align-self: stretch;
+  flex: 0 1 auto;
+  min-height: 120px;
+  overflow-y: auto;
+  display: grid;
+  gap: 10px;
+  /* Folga para a barra de rolagem e o anel de foco não cortarem os itens. */
+  margin: 0 -8px;
+  padding: 0 8px 2px;
+}
+
+.prepare__list {
+  display: grid;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.prepare__item {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding: 12px 14px;
+  background: var(--ui-surface-2);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-button);
+}
+
+.prepare__name {
+  font-size: 14px;
+}
+
+.prepare__text,
+.prepare__size,
+.prepare__status {
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.prepare__text {
+  color: var(--ui-text-2);
+}
+
+.prepare__size {
+  color: var(--ui-text-3);
+}
+
+.prepare__bar {
+  width: 100%;
+  height: 8px;
+  margin-top: 4px;
+  accent-color: var(--ui-accent);
+}
+
+.prepare__status {
+  margin: 0;
+  font-weight: 600;
+  color: var(--ui-text-2);
+}
+
+.prepare__status--ready {
+  color: var(--ui-ok);
+}
+
+.prepare__status--missing {
+  color: var(--ui-warn);
+}
+
+.prepare__status--error {
+  color: var(--ui-danger);
+}
+
+.prepare__engines {
+  justify-self: start;
+  margin-top: 4px;
+}
+
+.prepare__group {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ui-text-3);
+}
+
+.prepare__choose {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.prepare__choose input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--ui-accent);
+}
+
+.prepare__command {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.prepare__system {
+  flex-basis: 100%;
+  font-size: 12px;
+  color: var(--ui-text-3);
+}
+
+.prepare__code {
+  flex: 1 1 200px;
+  min-width: 0;
+  padding: 7px 10px;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+  background: var(--ui-field);
+  border: 1px solid var(--ui-border);
+  border-radius: 8px;
+  user-select: all;
+}
+
+.prepare__actions {
+  align-self: stretch;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 10px;
+}

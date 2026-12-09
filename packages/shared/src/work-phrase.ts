@@ -191,6 +191,14 @@ export const OFFICE_TOOL_PHRASES: Readonly<Record<string, OfficeToolPhrase>> = {
   resolve_task: row("✅", "decidir tarefa do projeto", "Decidindo uma tarefa do projeto", "Decidiu uma tarefa do projeto"),
   get_project: row("🗺️", "ver projeto", "Conferindo o projeto", "Conferiu o projeto"),
   update_project: row("🗺️", "ajustar projeto", "Ajustando o projeto", "Ajustou o projeto"),
+  update_task: row("✏️", "ajustar tarefa", "Ajustando uma tarefa do projeto", "Ajustou uma tarefa do projeto"),
+  delete_task: row("🗑️", "apagar tarefa", "Apagando um item do projeto", "Apagou um item do projeto"),
+  delete_project: row("🗑️", "apagar projeto", "Apagando um projeto", "Apagou um projeto"),
+  release_work: row("▶️", "liberar trabalho", "Liberando trabalho do projeto", "Liberou trabalho do projeto"),
+  hold_work: row("⏸️", "segurar trabalho", "Segurando trabalho do projeto", "Segurou trabalho do projeto"),
+  set_release_pace: row("📅", "liberação diária", "Ajustando a liberação diária", "Ajustou a liberação diária"),
+  set_project_status: row("🗺️", "mudar status do projeto", "Mudando o status do projeto", "Mudou o status do projeto"),
+  set_plan_approval_rule: row("⚙️", "regra de aprovação", "Mudando a regra de aprovação", "Mudou a regra de aprovação"),
   list_projects: row("🗺️", "listar projetos", "Listando os projetos", "Listou os projetos"),
   add_sprint: row("🏁", "criar sprint", "Criando uma sprint", "Criou uma sprint"),
   update_sprint: row("🏁", "ajustar sprint", "Ajustando uma sprint", "Ajustou uma sprint"),
@@ -218,6 +226,10 @@ export const OFFICE_TOOL_PHRASES: Readonly<Record<string, OfficeToolPhrase>> = {
   get_catalog: row("📚", "ver catálogo", "Vendo o que existe para montar o workspace", "Consultou o que existe para montar o workspace"),
   create_workspace: row("🏢", "criar workspace", "Criando um workspace", "Criou um workspace"),
   rename_workspace: row("🏢", "renomear workspace", "Renomeando um workspace", "Renomeou um workspace"),
+  attachment_to_workspace: row("📎", "anexo para o workspace", "Entregando um anexo ao workspace", "Entregou um anexo ao workspace"),
+  app_guide: row("📖", "guias do aplicativo", "Consultando os guias do aplicativo", "Consultou os guias do aplicativo"),
+  get_settings: row("⚙️", "configurações gerais", "Lendo as configurações gerais", "Leu as configurações gerais"),
+  update_settings: row("⚙️", "configurações gerais", "Mudando as configurações gerais", "Mudou as configurações gerais"),
   set_workspace_models: row("🧩", "modelos do workspace", "Mudando os modelos do workspace", "Mudou os modelos padrão de um workspace"),
   propose_workspace: row("🏢", "propor workspace", "Montando a proposta de um workspace", "Montou a proposta de um workspace"),
   update_room: row("🏠", "ajustar sala", "Ajustando uma sala", "Ajustou uma sala"),
@@ -240,11 +252,6 @@ export const OFFICE_TOOL_PHRASES: Readonly<Record<string, OfficeToolPhrase>> = {
   read_note: row("🧠", "ler nota", "Lendo uma nota do Cérebro", "Leu uma nota do Cérebro"),
   save_note: row("🧠", "salvar nota", "Anotando no Cérebro", "Salvou uma nota no Cérebro"),
   save_agent_rule: row("🧠", "salvar regra do agente", "Anotando uma regra de agente", "Salvou uma regra de agente"),
-  // Scripts demorados rodados pelo servidor
-  start_script: row("⚙️", "lançar script", "Lançando um script", "Lançou um script"),
-  check_script: row("⚙️", "acompanhar script", "Acompanhando um script", "Acompanhou um script"),
-  stop_script: row("🛑", "parar script", "Parando um script", "Parou um script"),
-  list_scripts: row("⚙️", "listar scripts", "Conferindo os scripts", "Conferiu os scripts"),
   // Navegador compartilhado
   browser_open: row("🧭", "abrir site", "Abrindo um site", "Abriu um site"),
   browser_tabs: row("🧭", "ver abas", "Conferindo as abas do navegador", "Conferiu as abas do navegador"),
@@ -318,6 +325,9 @@ export const OFFICE_TOOL_PHRASES: Readonly<Record<string, OfficeToolPhrase>> = {
   list_sent_requests: row("📨", "pedidos enviados", "Olhando os pedidos enviados", "Listou os pedidos enviados"),
   get_request_status: row("🔎", "ver pedido", "Conferindo um pedido", "Conferiu um pedido"),
   send_request: row("📨", "enviar pedido", "Mandando um pedido a um workspace", "Mandou um pedido a um workspace"),
+  workspace_tools: row("🧰", "ver ferramentas do Maestro", "Vendo o que o Maestro do workspace faz", "Consultou o que o Maestro do workspace faz"),
+  use_workspace_tool: row("🧩", "usar ferramenta do Maestro", "Usando uma ferramenta do Maestro", "Usou uma ferramenta do Maestro"),
+  show_workspace_media: row("🖼", "mostrar mídia no chat", "Trazendo um arquivo da Mídia", "Trouxe um arquivo da Mídia"),
   answer_maestro: row("💬", "responder ao Maestro", "Respondendo ao Maestro", "Respondeu ao Maestro"),
   ask_cyno: row("🧭", "falar com o Cyno", "Perguntando ao Cyno", "Perguntou ao Cyno"),
   send_joint_request: row("🤝", "pedido conjunto", "Mandando um pedido conjunto", "Mandou um pedido conjunto"),
@@ -372,7 +382,6 @@ export function officeToolDoneWith(tool: string, input?: Input): string {
   if (tool === "browser_open" && value("url")) return `Abriu ${hostOfInput(value("url"))}`;
   if (tool === "browser_type" && value("text")) return `Digitou “${clip(value("text"), 40)}”${input?.submit === true ? " e enviou" : ""}`;
   if (tool === "browser_press" && value("key")) return `Apertou ${value("key")}`;
-  if (tool === "start_script" && value("title")) return `Lançou um script: ${clip(value("title"), 60)}`;
   if (tool === "browser_scroll" && value("direction") === "up") return "Rolou a página para cima";
   return officeToolDone(tool);
 }
@@ -387,8 +396,6 @@ function describeOffice(tool: string, input: Input): WorkPhrase {
       return value("url") ? make(known.icon, `Abrindo ${hostOfInput(value("url"))}`, value("url")) : make(known.icon, known.doing);
     case "browser_type":
       return value("text") ? make(known.icon, `Digitando “${clip(value("text"), 28)}”`) : make(known.icon, known.doing);
-    case "start_script":
-      return value("title") ? make(known.icon, `Lançando um script: ${clip(value("title"), 26)}`, value("command")) : make(known.icon, known.doing, value("command"));
     case "browser_press":
       return value("key") ? make(known.icon, `Apertando ${value("key")}`) : make(known.icon, known.doing);
     case "send_to_colleague":
@@ -477,6 +484,17 @@ function describeCommand(command: string): WorkPhrase {
   if (/^(curl|wget)$/.test(prog)) return make("🌐", "Baixando da internet", full);
   if (/^(mkdir|cp|mv|rm|touch)$/.test(prog)) return make("🗂️", "Mexendo em arquivos", full);
   return make("💻", /^[A-Za-z][\w.+-]{0,23}$/.test(prog) ? `Rodando ${prog}` : "Rodando um comando no terminal", full);
+}
+
+/**
+ * O comando de terminal de uma chamada de ferramenta, ou undefined se a ferramenta não é o terminal do motor
+ * (Bash do Claude Code, `run_command` do Antigravity, `run_terminal_command` do Freebuff, `exec` do OpenClaw…).
+ * Texto cru do input: quem mostra mascara.
+ */
+export function shellCommandOf(rawName: string, rawInput?: unknown): string | undefined {
+  if (officeToolName(rawName) || canonicalToolName(rawName) !== "Bash") return undefined;
+  const input = (rawInput && typeof rawInput === "object" && !Array.isArray(rawInput) ? rawInput : {}) as Input;
+  return pick(input, ["command", "commandline", "cmd"]) || undefined;
 }
 
 // ------------------------------------------------------------ a função principal

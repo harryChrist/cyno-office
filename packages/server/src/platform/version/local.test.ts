@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { locateRoot, readLocalVersion } from "./local";
+import { locateRoot, readLocalVersion, readPackageVersion } from "./local";
 import { git, makeFixture, tempDir, type Fixture } from "./test-repo";
 import { rmSync } from "node:fs";
 
@@ -76,6 +76,27 @@ describe("readLocalVersion", () => {
     writeFileSync(path.join(dir, "package.json"), JSON.stringify({ version: "0.4.0" }));
     writeFileSync(path.join(dir, "version.json"), "{ não é json");
     expect((await readLocalVersion(dir)).info.source).toBe("package");
+    rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe("readPackageVersion", () => {
+  it("o app de Windows informa a versão em CYNO_APP_VERSION, que vale antes do package.json (que lá não existe)", () => {
+    const dir = tempDir();
+    expect(readPackageVersion(dir, { CYNO_APP_VERSION: "1.0.0" })).toBe("1.0.0");
+    expect(readPackageVersion(dir, { CYNO_APP_VERSION: " 1.2.3-rc.1 " })).toBe("1.2.3-rc.1");
+    writeFileSync(path.join(dir, "package.json"), JSON.stringify({ version: "0.4.0" }));
+    expect(readPackageVersion(dir, { CYNO_APP_VERSION: "2.0.0" })).toBe("2.0.0");
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("sem a variável (ou com valor que não é uma versão), lê o package.json; sem ele, 0.0.0", () => {
+    const dir = tempDir();
+    expect(readPackageVersion(dir, {})).toBe("0.0.0");
+    expect(readPackageVersion(dir, { CYNO_APP_VERSION: "latest" })).toBe("0.0.0");
+    writeFileSync(path.join(dir, "package.json"), JSON.stringify({ version: "0.4.0" }));
+    expect(readPackageVersion(dir, {})).toBe("0.4.0");
+    expect(readPackageVersion(dir, { CYNO_APP_VERSION: "latest" })).toBe("0.4.0");
     rmSync(dir, { recursive: true, force: true });
   });
 });

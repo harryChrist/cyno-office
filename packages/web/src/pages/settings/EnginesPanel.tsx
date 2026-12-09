@@ -15,6 +15,7 @@ import {
   engineTestLine,
   engineVersionLine,
   loginInstruction,
+  staleModelLines,
   type DefaultTarget,
 } from "./enginesView";
 import { engineSummary, engineToOpenFirst, type EngineSummary } from "./enginesSummary";
@@ -53,6 +54,7 @@ export function EngineCard({ engine, defaults, now, testing, anyTesting, testErr
   const pathLine = enginePathLine(engine);
   const lastTest = engine.lastTest ? engineTestLine(engine.lastTest, now) : null;
   const login = loginInstruction(engine);
+  const staleLines = staleModelLines(engine);
   const asDefault = canUseAsDefault(engine);
   const oneShot = isOneShotEngineId(engine.id);
   const current = engine.supported && (isSupportedEngineId(engine.id) || engine.id === "freebuff" || oneShot) ? engineDefaultFor(defaults, engine.id as SupportedEngineId | "freebuff" | "openclaw" | "hermes") : [];
@@ -84,6 +86,16 @@ export function EngineCard({ engine, defaults, now, testing, anyTesting, testErr
         <p className="engine-card__warn" data-testid="engine-login-needed">
           Sem login. Rode <code>{login}</code> no seu terminal.
         </p>
+      )}
+      {staleLines.length > 0 && (
+        <div className="engine-card__warn" role="alert" data-testid="engine-stale-models">
+          <p>Este motor não lista mais o modelo de alguns agentes, e eles vão falhar na próxima tarefa. Troque o modelo deles (peça ao Cyno ou edite o agente):</p>
+          <ul>
+            {staleLines.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </div>
       )}
       {lastTest && (
         <p className={`engine-card__test engine-card__test--${lastTest.ok ? "ok" : "bad"}`} data-testid="engine-last-test">
@@ -279,7 +291,17 @@ function PathForm({ engine, onSaved }: { engine: EngineStatus; onSaved: (engines
  * Antigravity têm Testar (um pedido mínimo), Configurar (caminho do executável; o modelo e o esforço
  * padrão são os de Modelos padrão) e Usar como padrão; Freebuff, OpenClaw e Hermes têm o passo a passo próprio (horas, conta, modelo, Verificar).
  */
-export function EnginesPanel({ onLoaded, onOpenModels }: { onLoaded?: (engines: EngineInfo[]) => void; onOpenModels?: () => void }) {
+export function EnginesPanel({
+  onLoaded,
+  onStatuses,
+  refreshTick = 0,
+  onOpenModels,
+}: {
+  onLoaded?: (engines: EngineInfo[]) => void;
+  onStatuses?: (statuses: EngineStatus[]) => void;
+  refreshTick?: number;
+  onOpenModels?: () => void;
+}) {
   const [engines, setEngines] = useState<EngineStatus[] | null>(null);
   const [defaults, setDefaults] = useState<ModelDefaults | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -294,11 +316,22 @@ export function EnginesPanel({ onLoaded, onOpenModels }: { onLoaded?: (engines: 
   const [selected, setSelected] = useState<string | null>(null);
   const autoOpened = useRef(false);
   const alive = useRef(true);
+  const onLoadedRef = useRef(onLoaded);
+  const onStatusesRef = useRef(onStatuses);
+
+  useEffect(() => {
+    onLoadedRef.current = onLoaded;
+    onStatusesRef.current = onStatuses;
+  });
+
+  useEffect(() => {
+    if (engines) onStatusesRef.current?.(engines);
+  }, [engines]);
 
   const fetchAll = useCallback((refresh: boolean) => {
     // O resumo do topo das Configurações usa a detecção antiga (EngineInfo): ela também é atualizada.
     void loadEngines(refresh).then(
-      (list) => alive.current && onLoaded?.(list),
+      (list) => alive.current && onLoadedRef.current?.(list),
       () => undefined,
     );
     api.getEngineStatus().then(
@@ -315,8 +348,6 @@ export function EnginesPanel({ onLoaded, onOpenModels }: { onLoaded?: (engines: 
         setBusy(false);
       },
     );
-    // O aviso ao resumo do topo não deve refazer a detecção.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -330,6 +361,10 @@ export function EnginesPanel({ onLoaded, onOpenModels }: { onLoaded?: (engines: 
       alive.current = false;
     };
   }, [fetchAll]);
+
+  useEffect(() => {
+    if (refreshTick > 0) fetchAll(true);
+  }, [refreshTick, fetchAll]);
 
   useEffect(() => {
     if (autoOpened.current || engines === null || defaults === null) return;

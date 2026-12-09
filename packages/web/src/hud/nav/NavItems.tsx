@@ -13,10 +13,8 @@ import { useAttentionCounter } from "../AttentionCounter";
 import { NavIcon } from "../navIcons";
 import { useNotificationsSummary } from "../NotificationsBell";
 import { useRunningCount } from "../hoje/TodayPanel";
-import { useScriptsStore } from "../../store/scriptsStore";
-import { runningCount } from "../../pages/scripts/scriptsView";
 import { useNavBadges } from "./navHooks";
-import { activeChild, childSub, counterParts, isGroupOpen, PAGE_HINTS, railGroupSub, visibleChildren, visibleParaVoce, visibleSections, type Badge, type NavChildDef, type NavCounterKind, type NavItemDef, type ParaVoceButtonDef, type ParaVoceId } from "./navItems";
+import { activeChild, childSub, counterParts, isGroupOpen, PAGE_HINTS, railGroupSub, visibleChildren, visibleParaVoce, visibleSections, type Badge, type NavChildDef, type NavCounterKind, type NavItemDef, type ParaVoceButtonDef, type ParaVoceId } from "./navItemsView";
 
 /** Selo de contagem: pílula ao lado do nome (aberta) ou bolinha no canto do ícone (recolhida). */
 function CountBadge({ badge }: { badge: Badge | undefined }) {
@@ -73,14 +71,13 @@ export function PageItem({ item, badge, onNavigate }: { item: NavItemDef; badge?
   );
 }
 
-/** Contagem à direita da linha (abas abertas do navegador, scripts rodando); nada quando é zero. Recolhida, só o número. */
+/** Contagem à direita da linha (abas abertas do navegador); nada quando é zero. Recolhida, só o número. */
 function RowCounter({ kind, testId }: { kind: NavCounterKind; testId: string }) {
   const tabs = useBrowserStore((state) => state.browser?.tabs.length ?? 0);
-  const running = useScriptsStore((state) => runningCount(state.runs ?? []));
-  const parts = counterParts(kind, kind === "tabs" ? tabs : running);
+  const parts = counterParts(kind, tabs);
   if (!parts) return null;
   return (
-    <span className={kind === "running" ? "navitem__badge navitem__badge--running" : "navitem__muted"} data-testid={testId}>
+    <span className="navitem__muted" data-testid={testId}>
       {parts.number}
       <span className="navitem__counter-word"> {parts.word}</span>
     </span>

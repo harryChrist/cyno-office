@@ -3,7 +3,8 @@ import type { Dictation } from "./useDictation";
 import "./dictation.css";
 
 /** Botão do microfone: clica para ditar, clica de novo para parar. Pulsa enquanto ouve. */
-export function MicButton({ dictation, testId }: { dictation: Dictation; testId?: string }) {
+/** `tooltip`: a dica vem em `data-tip` (a página desenha o balão dela) em vez do `title` do navegador. */
+export function MicButton({ dictation, testId, tooltip }: { dictation: Dictation; testId?: string; tooltip?: boolean }) {
   const { availability, state } = dictation;
   const listening = state === "listening";
   const reason = availability.ok ? null : UNAVAILABLE_MESSAGES[availability.reason];
@@ -16,7 +17,7 @@ export function MicButton({ dictation, testId }: { dictation: Dictation; testId?
       aria-disabled={reason ? true : undefined}
       aria-pressed={listening}
       aria-label={label}
-      title={reason ?? (listening ? "Parar o ditado (o texto fica no campo)" : "Ditar por voz (pt-BR). Você revisa antes de enviar.")}
+      {...(tooltip ? { "data-tip": reason ?? label } : { title: reason ?? (listening ? "Parar o ditado (o texto fica no campo)" : "Ditar por voz (pt-BR). Você revisa antes de enviar.") })}
       onClick={dictation.toggle}
       data-testid={testId}
       data-state={reason ? "unavailable" : state}

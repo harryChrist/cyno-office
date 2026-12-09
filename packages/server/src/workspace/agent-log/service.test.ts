@@ -246,4 +246,77 @@ describe("AgentLogService", () => {
     expect(texts(await second.service.recentForAgent("ana", 10))).toEqual(["um", "dois", "três"]);
     expect(await second.service.recentForAgent("ninguem", 10)).toEqual([]);
   });
+
+  it("olderForAgent: página do que veio antes de uma entrada, lida do disco em várias tarefas, com hasMore", async () => {
+    const otherTask = "99999999-2222-3333-4444-555555555555";
+    const tasks = [task(TASK_ID, "ana", "2026-11-08T09:00:00.000Z"), task(otherTask, "ana", "2026-11-08T09:30:00.000Z")];
+    const { service, queue, clock } = await setup({ tasks });
+    const say = (taskId: string, text: string, agentId = "ana") => {
+      service.append({ taskId, agentId }, { kind: "text", text });
+      clock.advance(10);
+    };
+    say(TASK_ID, "um");
+    say(TASK_ID, "dois");
+    say(otherTask, "de outra pessoa", "bia");
+    say(otherTask, "três");
+    say(otherTask, "quatro");
+    say(otherTask, "cinco");
+    await queue.idle();
+    const texts = (entries: AgentLogEntry[]) => entries.map((entry) => entry.kind === "text" && entry.text);
+    const all = await service.recentForAgent("ana", 10);
+    const idOf = (text: string) => all.find((entry) => entry.kind === "text" && entry.text === text)!.id;
+
+    // Antes de "cinco": as duas mais novas (três e quatro), e ainda há mais atrás.
+    const first = await service.olderForAgent("ana", idOf("cinco"), 2);
+    expect(texts(first.entries)).toEqual(["três", "quatro"]);
+    expect(first.hasMore).toBe(true);
+    // Antes de "três": o resto, atravessando para o arquivo da outra tarefa; nada de outro agente; acabou.
+    const rest = await service.olderForAgent("ana", idOf("três"), 10);
+    expect(texts(rest.entries)).toEqual(["um", "dois"]);
+    expect(rest.hasMore).toBe(false);
+    // Antes da primeira: vazio e sem mais.
+    expect(await service.olderForAgent("ana", idOf("um"), 10)).toEqual({ entries: [], hasMore: false });
+    expect(await service.olderForAgent("ninguem", idOf("cinco"), 10)).toEqual({ entries: [], hasMore: false });
+  });
+
+  it("recentCommands: junta os comandos de terminal de todas as tarefas, os mais novos primeiro, com nome, saída mascarada e filtro por agente", async () => {
+    const otherTask = "99999999-2222-3333-4444-555555555555";
+    const tasks = [task(TASK_ID, "ana", "2026-11-08T09:00:00.000Z"), task(otherTask, "bia", "2026-11-08T09:30:00.000Z")];
+    const { service, queue, clock } = await setup({ tasks });
+    const run = (taskId: string, agentId: string, toolUseId: string, name: string, input: Record<string, unknown>, output?: string, thread?: string) => {
+      const entry = service.append({ taskId, agentId, ...(thread ? { thread } : {}) }, { kind: "tool", toolUseId, name, summary: "", input, status: "running" });
+      clock.advance(10);
+      if (output !== undefined) service.toolResult(taskId, toolUseId, { status: output.startsWith("erro") ? "error" : "ok", output });
+      clock.advance(10);
+      return entry;
+    };
+    run(TASK_ID, "ana", "t1", "Bash", { command: "npm test" }, "12 passed");
+    run(TASK_ID, "ana", "t2", "Read", { file_path: "a.ts" }, "x");
+    run(otherTask, "bia", "t3", "run_command", { CommandLine: "ls -la" }, "erro: sem acesso");
+    run(otherTask, "bia", "t4", "mcp__office__get_team", { command: "sleep 60" }, "ok");
+    run(otherTask, "bia", "t5", "Bash", { command: "curl -H 'Authorization: Bearer sk-ant-api03-abcdefghijklmnopqrstuvwxyz' x" }, "ok", "sub1");
+    run(otherTask, "bia", "t6", "Bash", { command: "sleep 5" });
+    await queue.idle();
+    const names = (id: string) => (id === "ana" ? "Ana" : id === "bia" ? "Bia" : id);
+
+    const all = await service.recentCommands(50, names);
+    expect(all.map((command) => command.command.slice(0, 12))).toEqual(["sleep 5", "curl -H 'Aut", "ls -la", "npm test"]);
+    expect(all.map((command) => [command.agentName, command.status, command.subagent])).toEqual([
+      ["Bia", "running", false],
+      ["Bia", "ok", true],
+      ["Bia", "error", false],
+      ["Ana", "ok", false],
+    ]);
+    expect(all[3]).toMatchObject({ command: "npm test", output: "12 passed", durationMs: 10, taskId: TASK_ID });
+    expect(all[2]).toMatchObject({ command: "ls -la", output: "erro: sem acesso" });
+    expect(JSON.stringify(all)).not.toContain("sk-ant-api03-abcdefghijklmnopqrstuvwxyz");
+    expect((await service.recentCommands(2, names)).map((command) => command.command)).toHaveLength(2);
+    expect((await service.recentCommands(50, names, "ana")).map((command) => command.command)).toEqual(["npm test"]);
+    expect(await service.recentCommands(50, names, "ninguem")).toEqual([]);
+  });
+
+  it("recentCommands: sem pasta de logs, lista vazia", async () => {
+    const { service } = await setup();
+    expect(await service.recentCommands(10, (id) => id)).toEqual([]);
+  });
 });

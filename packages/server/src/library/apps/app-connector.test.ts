@@ -96,7 +96,8 @@ async function setup() {
 }
 
 describe("conector kind:app na Biblioteca", () => {
-  it("nasce sem liberação, o mini teste passa, e a ferramenta só aparece para quem recebeu", async () => {
+  // A ferramenta falsa é um script com #!; os Apps ainda não rodam no Windows.
+  it.skipIf(process.platform === "win32")("nasce sem liberação, o mini teste passa, e a ferramenta só aparece para quem recebeu", async () => {
     const { library, agentDir, saved } = await setup();
     const id = await library.appPort().upsertAppConnector({ appId: "fake", kind: "app", name: "Fake", description: "App de mentira", env: {}, warnings: ["cuidado"] });
     expect(library.get(id)).toMatchObject({ kind: "app", origin: "app", appId: "fake", enabled: true, grants: {}, warnings: ["cuidado"] });

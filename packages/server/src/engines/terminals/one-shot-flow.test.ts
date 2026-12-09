@@ -1,4 +1,4 @@
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -35,15 +35,6 @@ async function setup(): Promise<TestApp & { runLog: string }> {
   await mkdir(dataDir, { recursive: true });
   const { seedDataDir } = await import("../../workspace/office/seed");
   await seedDataDir(dataDir);
-  await mkdir(path.join(dir, "bin"), { recursive: true });
-  const bin = async (name: string, script: string) => {
-    const file = path.join(dir, "bin", name);
-    await writeFile(file, `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`);
-    await chmod(file, 0o755);
-    return file;
-  };
-  const openclaw = await bin("openclaw", FAKE_OPENCLAW);
-  const hermes = await bin("hermes", FAKE_HERMES);
   const testApp = await setupApp({
     dataDir,
     terminals: {
@@ -54,8 +45,8 @@ async function setup(): Promise<TestApp & { runLog: string }> {
       stopGraceMs: 500,
       claude: { command: "/nao-existe/claude" },
       gemini: { command: "/nao-existe/agy" },
-      openclaw: { command: openclaw, homeDir: path.join(dataDir, "platform", "engines", "openclaw"), openrouterKey: () => "sk-or-v1-CHAVE-DE-TESTE-9876", defaultModel: "deepseek/deepseek-chat" },
-      hermes: { command: hermes, homeDir: path.join(dataDir, "platform", "engines", "hermes"), openrouterKey: () => "sk-or-v1-CHAVE-DE-TESTE-9876", defaultModel: "deepseek/deepseek-chat" },
+      openclaw: { command: process.execPath, prefixArgs: [FAKE_OPENCLAW], homeDir: path.join(dataDir, "platform", "engines", "openclaw"), openrouterKey: () => "sk-or-v1-CHAVE-DE-TESTE-9876", defaultModel: "deepseek/deepseek-chat" },
+      hermes: { command: process.execPath, prefixArgs: [FAKE_HERMES], homeDir: path.join(dataDir, "platform", "engines", "hermes"), openrouterKey: () => "sk-or-v1-CHAVE-DE-TESTE-9876", defaultModel: "deepseek/deepseek-chat" },
       env: { ...process.env, FAKE_CLI_STATE: path.join(dir, "fake-state"), FAKE_CLI_LOG: runLog, ANTHROPIC_API_KEY: "sk-ant-NAO-PODE" },
     },
   });

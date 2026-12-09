@@ -1,6 +1,6 @@
-import { isConversationLogId, parseJointMarker, parseAskMarker, parseConfirmationMarker, parseProposalMarker, parseRequestMarker, type AgentLogEntry } from "@cyno/shared";
+import { isConversationLogId, parseJointMarker, parseAskMarker, parseConfirmationMarker, parseProposalMarker, parseRequestMarker, type AgentLogEntry, type CynoAttachment } from "@cyno/shared";
 import { type StatusTone } from "../ui/format";
-import { entryToActivity } from "./maestroActivity";
+import { entryToActivity } from "./maestroActivityView";
 
 /**
  * A conversa com o Cyno como um chat: as falas do dono, as respostas do Cyno, os avisos (motor sem
@@ -19,7 +19,7 @@ export type CynoWorkStep = {
 };
 
 export type CynoChatItem =
-  | { kind: "message"; id: string; at: string; from: "user" | "agent"; text: string }
+  | { kind: "message"; id: string; at: string; from: "user" | "agent"; text: string; attachments?: CynoAttachment[] }
   | { kind: "notice"; id: string; at: string; text: string; tone: "info" | "attention" | "danger" }
   /** O Cyno enviou um pedido a um Maestro: cartão compacto, com o estado ao vivo (vem da lista de pedidos). */
   | { kind: "request"; id: string; at: string; workspace: string; projectId: string; title: string }
@@ -65,7 +65,7 @@ export function cynoChatItems(entries: readonly AgentLogEntry[], working: boolea
     if (!isConversationLogId(entry.taskId) || entry.thread !== undefined) continue;
     if (entry.kind === "chat") {
       flush(entry.from === "agent" ? entry.text : undefined, false);
-      items.push({ kind: "message", id: entry.id, at: entry.at, from: entry.from, text: entry.text });
+      items.push({ kind: "message", id: entry.id, at: entry.at, from: entry.from, text: entry.text, ...(entry.attachments ? { attachments: entry.attachments } : {}) });
     } else if (entry.kind === "status" && parseRequestMarker(entry.message)) {
       flush(undefined, false);
       const request = parseRequestMarker(entry.message)!;
@@ -98,6 +98,23 @@ export function cynoChatItems(entries: readonly AgentLogEntry[], working: boolea
   }
   flush(undefined, working);
   return items.slice(-limit);
+}
+
+/**
+ * O que o Cyno está fazendo agora, para o indicador ao vivo do chat. `since`: quando o dono falou (para contar os segundos).
+ * `streaming`: há saída do terminal chegando, então o indicador fica mesmo com a lista de trabalho aberta.
+ * - "waking": a CLI está subindo;
+ * - "thinking": o dono falou e ainda não veio nada;
+ * - "writing": o trabalho acabou e a resposta ainda não chegou.
+ */
+export type CynoLivePhase = { phase: "waking" | "thinking" | "writing"; since?: string };
+
+export function cynoLivePhase(items: readonly CynoChatItem[], working: boolean, waking: boolean, streaming = false): CynoLivePhase | null {
+  if (!cynoThinking(items, working, waking) && !(working && streaming)) return null;
+  const last = items.at(-1);
+  const since = [...items].reverse().find((item) => item.kind === "message" && item.from === "user")?.at;
+  const phase = waking ? "waking" : last?.kind === "work" ? "writing" : "thinking";
+  return { phase, ...(since ? { since } : {}) };
 }
 
 /** O Cyno está respondendo e ainda não mostrou nada além da fala do dono? (o "pensando…") */

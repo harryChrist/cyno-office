@@ -98,10 +98,10 @@ describe("PushStore: chaves e aparelhos", () => {
     const file = path.join(dir, "push.json");
     const first = await openStore(file);
     expect(first.publicKey().length).toBeGreaterThan(40);
-    expect((await stat(file)).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect((await stat(file)).mode & 0o777).toBe(0o600);
     first.add(sub(1), "2026-11-12T09:00:00.000Z");
     await first.flush();
-    expect((await stat(file)).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect((await stat(file)).mode & 0o777).toBe(0o600);
     const second = await openStore(file);
     expect(second.publicKey()).toBe(first.publicKey());
     expect(second.list()).toHaveLength(1);

@@ -30,7 +30,7 @@ import {
 import { rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { resolveClientIp } from "./client-ip";
+import { isLoopback, resolveClientIp } from "./client-ip";
 import { IpGuard } from "./ip-guard";
 import { SESSION_TTL_MS, type AuthStore } from "./store";
 
@@ -46,6 +46,8 @@ export function isAuthExempt(method: string, pathname: string): boolean {
   if (pathname === "/api/health" && (method === "GET" || method === "HEAD")) return true;
   // Link público de um Quadro: só GET/HEAD; o token é conferido dentro da rota (veja routes/board-share.ts).
   if ((method === "GET" || method === "HEAD") && /^\/api\/share\/[^/]{1,128}$/.test(pathname)) return true;
+  // Link temporário de um anexo do Cyno: a assinatura, o prazo e "só nesta máquina" são conferidos dentro da rota.
+  if ((method === "GET" || method === "HEAD") && /^\/api\/cyno\/shared\/[a-f0-9]{12}$/.test(pathname)) return true;
   // O MCP continua só com o token do agente (e só de 127.0.0.1): veja mcp/route.ts.
   return pathname === OFFICE_MCP_PATH;
 }
@@ -119,13 +121,46 @@ export type AuthOptions = {
   blocksFile?: string | null;
   /** Mostra o código de configuração de forma bem visível (o index.ts escreve um quadro no terminal). */
   announce?: (lines: string[]) => void;
+  /**
+   * Aplicativo desktop (servidor só em loopback): a senha se cria direto na tela, sem código de configuração.
+   * Em troca, o pedido precisa vir de um endereço de loopback (Host e Origin), o que barra páginas de
+   * outros sites (DNS rebinding) tentando criar a senha antes do dono.
+   */
+  setupWithoutCode?: boolean;
 };
+
+const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "localhost", "[::1]"]);
+
+function hostnameOfHostHeader(value: string): string {
+  const host = value.trim().toLowerCase();
+  return host.startsWith("[") ? host.slice(0, host.indexOf("]") + 1) : (host.split(":")[0] ?? "");
+}
+
+/** O pedido de criar a senha veio de um endereço de loopback (e de uma página de loopback, quando há Origin)? */
+function fromLoopback(request: FastifyRequest): boolean {
+  const forwarded = request.headers["x-forwarded-host"];
+  const hostHeader = (Array.isArray(forwarded) ? forwarded[0] : forwarded) || request.headers.host;
+  if (!hostHeader || !LOOPBACK_HOSTNAMES.has(hostnameOfHostHeader(hostHeader))) return false;
+  const origin = request.headers.origin;
+  if (origin === undefined) return true; // clientes que não são navegador (curl, o próprio app nativo) não mandam Origin
+  try {
+    return LOOPBACK_HOSTNAMES.has(new URL(origin).hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+/** O pedido é desta máquina: endereço de loopback na barra, na página e em quem de fato conectou (o proxy não esconde um aparelho da rede). */
+export function fromThisMachine(request: FastifyRequest): boolean {
+  return fromLoopback(request) && isLoopback(clientIp(request));
+}
 
 /**
  * Senha única de acesso. Com `DATA_DIR/auth.json` presente, um hook onRequest barra TUDO (rotas
  * HTTP e o upgrade dos WebSockets) sem sessão válida, menos as exceções de `isAuthExempt`.
  * SEM senha o app também fica fechado (só status, configuração inicial e health respondem), até alguém
- * criar a senha com o código que o server escreve no log; `open: true` (CYNO_AUTH=off) mantém o app aberto.
+ * criar a senha: nesta máquina, direto na tela; de outro aparelho, com o código que o server escreve no log.
+ * `open: true` (CYNO_AUTH=off) mantém o app aberto.
  */
 export function registerAuth(app: FastifyInstance, auth: AuthStore, dataDir: string, options: AuthOptions = {}): void {
   const now = options.now ?? Date.now;
@@ -136,6 +171,8 @@ export function registerAuth(app: FastifyInstance, auth: AuthStore, dataDir: str
   );
   const failDelayMs = options.failDelayMs ?? 400;
   const open = options.open ?? false;
+  /** Desktop: a senha se cria sem código (só vale com o app fechado, isto é, fora de CYNO_AUTH=off). */
+  const codeless = (options.setupWithoutCode ?? false) && !open;
 
   let setupCode: string | null = null;
   let setupDone = false;
@@ -143,6 +180,10 @@ export function registerAuth(app: FastifyInstance, auth: AuthStore, dataDir: str
   const forgetSetupCodeFile = () => rm(setupCodeFile, { force: true }).catch(() => undefined);
   /** Gera (uma vez por subida sem senha) o código de configuração e o escreve no log. */
   const ensureSetupCode = async (): Promise<void> => {
+    if (codeless) {
+      await forgetSetupCodeFile(); // sobra de uma versão anterior, que ainda gerava o código
+      return;
+    }
     if (open || setupCode || setupDone) return;
     if (await auth.enabled()) {
       await forgetSetupCodeFile();
@@ -157,7 +198,8 @@ export function registerAuth(app: FastifyInstance, auth: AuthStore, dataDir: str
       "══════════════════════════════════════════════════════════════",
       "  CYNO: falta criar a senha de acesso",
       "",
-      `  Abra o Cyno e use o código  ${setupCode}  para criar a senha.`,
+      "  Nesta máquina, abra o Cyno e crie a senha: não precisa de código.",
+      `  De outro aparelho da rede, use o código  ${setupCode}`,
       "",
       "  Para ver o código de novo:  npm run auth:code",
       "  (Alternativa no terminal: npm run auth:set-password -w @cyno/server)",
@@ -210,12 +252,12 @@ export function registerAuth(app: FastifyInstance, auth: AuthStore, dataDir: str
     const enabled = await auth.enabled();
     if (!enabled && !open) {
       await ensureSetupCode();
-      return { enabled: false, authenticated: false, setupRequired: true };
+      return { enabled: false, authenticated: false, setupRequired: true, ...(codeless || fromThisMachine(request) ? { setupCodeRequired: false } : {}) };
     }
     return { enabled, authenticated: enabled ? await authenticated(request) : true };
   });
 
-  // Configuração inicial: o código do log + a senha nova criam o auth.json e já abrem a sessão.
+  // Configuração inicial: a senha nova cria o auth.json e já abre a sessão. De fora desta máquina, só com o código do log.
   app.post(AUTH_SETUP_PATH, async (request, reply) => {
     reply.header("cache-control", "no-store");
     const body = setupBodySchema.parse(request.body ?? {});
@@ -227,16 +269,30 @@ export function registerAuth(app: FastifyInstance, auth: AuthStore, dataDir: str
     await ensureSetupCode();
     // Outra requisição acabou de usar o código enquanto esta esperava.
     if (setupDone) return reply.code(409).send({ error: "A senha já foi criada" });
-    const expected = Buffer.from(setupCode ?? "");
-    const given = Buffer.from(normalizeSetupCode(body.code).replace(/(.{4})(?=.)/g, "$1-"));
-    if (!setupCode || given.length !== expected.length || !timingSafeEqual(given, expected)) {
-      return failed(ip, "configuracao", reply, 403, "Código de configuração incorreto");
+    if (codeless || fromThisMachine(request)) {
+      if (!fromLoopback(request)) return failed(ip, "configuracao", reply, 403, "A senha só pode ser criada pelo próprio aplicativo");
+      // Vale uma vez: fecha antes de qualquer espera, para duas requisições juntas não criarem duas senhas.
+      setupDone = true;
+      setupCode = null;
+      try {
+        await forgetSetupCodeFile();
+        await auth.setPassword(body.password);
+      } catch (error) {
+        setupDone = false; // não gravou: o dono ainda pode tentar de novo
+        throw error;
+      }
+    } else {
+      const expected = Buffer.from(setupCode ?? "");
+      const given = Buffer.from(normalizeSetupCode(body.code ?? "").replace(/(.{4})(?=.)/g, "$1-"));
+      if (!setupCode || given.length !== expected.length || !timingSafeEqual(given, expected)) {
+        return failed(ip, "configuracao", reply, 403, "Código de configuração incorreto");
+      }
+      // O código vale uma vez: invalida antes de qualquer espera, para duas requisições juntas não criarem duas senhas.
+      setupCode = null;
+      setupDone = true;
+      await forgetSetupCodeFile();
+      await auth.setPassword(body.password);
     }
-    // O código vale uma vez: invalida antes de qualquer espera, para duas requisições juntas não criarem duas senhas.
-    setupCode = null;
-    setupDone = true;
-    await forgetSetupCodeFile();
-    await auth.setPassword(body.password);
     guard.success(ip);
     app.log.warn({ ip }, "senha de acesso criada pela configuração inicial");
     return startSession(request, reply);

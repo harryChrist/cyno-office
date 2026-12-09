@@ -115,6 +115,9 @@ export type TestAppOptions = {
   auth?: AppDeps["auth"];
   /** Ociosidade do Cyno em ms antes de dormir (padrão do servidor: 10 min). */
   cynoIdleMs?: number;
+  /** "Mostrar na pasta". Padrão nos testes: um falso que não faz nada (nunca abre janela no computador). */
+  reveal?: AppDeps["reveal"];
+  components?: AppDeps["components"];
   /** Quem manda o Web Push. Padrão nos testes: um falso que não faz nada (nunca fala com um serviço de push de verdade). */
   pushSender?: AppDeps["pushSender"];
   pushBatchMs?: number;
@@ -130,6 +133,16 @@ export type TestAppOptions = {
   version?: AppDeps["version"];
   /** Freebuff: nos testes, nunca o de verdade (executável que não existe e uma pasta de dados vazia); os testes do motor passam a TUI falsa. */
   freebuff?: AppDeps["freebuff"];
+  /** Armazenamento dos motores: pastas temporárias do Antigravity e do Freebuff (padrão nos testes: nenhuma, nunca as de verdade). */
+  engineStorage?: AppDeps["engineStorage"];
+  /** Contas extras dos motores: HOME falso nos testes (padrão: `fake-home` dentro do DATA_DIR; nunca o HOME real). */
+  engineAccounts?: AppDeps["engineAccounts"];
+  /** Sessão de login pelo PTY nos testes. */
+  engineLogin?: AppDeps["engineLogin"];
+  /** Receita falsa de instalação para testes de `claude`/`gemini`/`openclaw`/`hermes`. */
+  installRecipe?: AppDeps["installRecipe"];
+  /** Opções internas de teste para clone de repositórios git. */
+  git?: AppDeps["git"];
 };
 
 /** Padrões dos testes: Maestro e agentes simulados (workspace novo não cria agente de CLI de verdade). */
@@ -180,6 +193,10 @@ export function useTestApp(): (options?: TestAppOptions) => Promise<TestApp> {
       initialModelDefaults: options.initialModelDefaults ?? TEST_MODEL_DEFAULTS,
       auth: { failDelayMs: 0, open: true, blocksFile: null, ...options.auth },
       ...(options.cynoIdleMs ? { cynoIdleMs: options.cynoIdleMs } : {}),
+      reveal: options.reveal ?? (async () => undefined),
+      downloadsDir: path.join(dataDir, "downloads"),
+      // Nenhum componente nos testes: o navegador (quando um teste o usa de verdade) é o da instalação do Playwright.
+      components: options.components ?? { defs: [] },
       ...(options.now ? { now: options.now } : {}),
       pushSender: options.pushSender ?? (async () => undefined),
       ...(options.pushBatchMs !== undefined ? { pushBatchMs: options.pushBatchMs } : {}),
@@ -187,6 +204,11 @@ export function useTestApp(): (options?: TestAppOptions) => Promise<TestApp> {
       ...(options.oneShot ? { oneShot: options.oneShot } : {}),
       ...(options.version ? { version: options.version } : {}),
       ...(options.activity ? { activity: options.activity } : {}),
+      ...(options.engineStorage ? { engineStorage: options.engineStorage } : {}),
+      engineAccounts: options.engineAccounts ?? { realHomeDir: path.join(dataDir, "fake-home") },
+      ...(options.engineLogin ? { engineLogin: options.engineLogin } : {}),
+      ...(options.installRecipe ? { installRecipe: options.installRecipe } : {}),
+      ...(options.git ? { git: options.git } : {}),
       freebuff: { command: "/nao-existe/freebuff-nunca-nos-testes", manicodeDir: path.join(dataDir, "fake-manicode"), ...options.freebuff },
       terminals: {
         // Os testes nunca sobem o OpenClaw nem o Hermes de verdade (o OpenClaw está instalado na máquina do dono).

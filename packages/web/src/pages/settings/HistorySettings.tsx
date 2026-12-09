@@ -1,10 +1,10 @@
-import type { DiskUsage, RetentionResponse, RetentionSettings } from "@cyno/shared";
+import { DEFAULT_DELETED_WORKSPACES_DAYS, type DiskUsage, type RetentionResponse, type RetentionSettings } from "@cyno/shared";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { api, describeError } from "../../api/client";
 import { countLabel, formatDateTime } from "../../ui/format";
 import { ConfirmDialog, ErrorText } from "../../ui/widgets";
 import { OptionHead, StateBadge } from "./SettingsOption";
-import { formatBytes, retentionLabel, retentionOptions } from "./settingsView";
+import { avulsasDaysBadge, avulsasDaysLabel, avulsasDaysOptions, formatBytes, retentionLabel, retentionOptions } from "./settingsView";
 
 type State = { data: RetentionResponse | null; error: string | null; saving: boolean };
 
@@ -89,6 +89,71 @@ function ApprovalsCard({ value, disabled, onChange }: { value: number; disabled:
   );
 }
 
+/** As avulsas terminadas: apagar sozinho depois de N dias (vem em Nunca). Apaga também as do arquivo; a Atividade fica. */
+function AvulsasCard({ value, disabled, onChange }: { value: number; disabled: boolean; onChange: (days: number) => void }) {
+  const selectId = useId();
+  const testId = "settings-history-avulsas";
+  return (
+    <section className="settings__card" data-testid={testId}>
+      <OptionHead
+        title="Tarefas avulsas terminadas"
+        line="Vem em Nunca. Apaga as avulsas terminadas e as do arquivo; o histórico da Atividade fica."
+        seal="plataforma"
+        state={<StateBadge tone="value">{avulsasDaysBadge(value)}</StateBadge>}
+      />
+      <div className="settings__retention-row">
+        <label htmlFor={selectId} className="settings__retention-label">
+          Apagar sozinho depois de
+        </label>
+        <select id={selectId} className="ui-input ui-input--compact" value={value} disabled={disabled} onChange={(event) => onChange(Number(event.currentTarget.value))} data-testid={`${testId}-days`}>
+          {avulsasDaysOptions(value).map((days) => (
+            <option key={days} value={days}>
+              {avulsasDaysLabel(days)}
+            </option>
+          ))}
+        </select>
+      </div>
+    </section>
+  );
+}
+
+/** A lixeira dos workspaces excluídos: a pasta fica guardada por N dias (7 por padrão) e depois é apagada de vez. */
+function DeletedWorkspacesCard({ value, usage, disabled, onChange }: { value: number; usage: DiskUsage; disabled: boolean; onChange: (days: number) => void }) {
+  const selectId = useId();
+  const testId = "settings-history-deleted";
+  return (
+    <section className="settings__card" data-testid={testId}>
+      <OptionHead
+        title="Workspaces excluídos"
+        line="A pasta de um workspace excluído fica guardada e é apagada de vez depois do prazo. Antes disso dá para recuperar copiando de volta."
+        seal="plataforma"
+        state={<StateBadge tone="value">{value <= 0 ? "Nunca apaga" : `Guarda ${retentionLabel(value)}`}</StateBadge>}
+      />
+      <div className="settings__retention-row">
+        <label htmlFor={selectId} className="settings__retention-label">
+          Guardar por
+        </label>
+        <select id={selectId} className="ui-input ui-input--compact" value={value} disabled={disabled} onChange={(event) => onChange(Number(event.currentTarget.value))} data-testid={`${testId}-days`}>
+          {retentionOptions("deletedWorkspaces", value).map((days) => (
+            <option key={days} value={days}>
+              {retentionLabel(days)}
+            </option>
+          ))}
+        </select>
+        <span className="settings__retention-usage" data-testid={`${testId}-usage`}>
+          {usageText(usage)}
+        </span>
+      </div>
+      <details className="settings__more">
+        <summary>Saiba mais</summary>
+        <p>
+          Ao excluir um workspace, a pasta dele vai para <code>excluidos/workspaces</code> nos dados do servidor. A contagem do prazo começa na exclusão. Depois de apagada, não há como recuperar.
+        </p>
+      </details>
+    </section>
+  );
+}
+
 /**
  * Seção "Histórico": quanto tempo o server guarda as conversas internas das CLIs dos agentes e os
  * logs das tarefas (configuração do server, para todos os navegadores), o uso de disco de cada
@@ -133,7 +198,8 @@ export function HistorySettings() {
   }
 
   const last = data.lastCleanup;
-  const freed = last ? last.transcripts.files + last.logs.files : 0;
+  const freed = last ? last.transcripts.files + last.logs.files + (last.deletedWorkspaces?.files ?? 0) : 0;
+  const freedBytes = last ? last.transcripts.bytes + last.logs.bytes + (last.deletedWorkspaces?.bytes ?? 0) : 0;
   return (
     <div className="settings__groups" data-testid="settings-history">
       <div className="settings__toolbar">
@@ -171,6 +237,13 @@ export function HistorySettings() {
         testId="settings-history-logs"
       />
       <ApprovalsCard value={data.settings.approvalsLiveDays} disabled={saving} onChange={(days) => change({ approvalsLiveDays: days })} />
+      <AvulsasCard value={data.settings.avulsasDays ?? 0} disabled={saving} onChange={(days) => change({ avulsasDays: days })} />
+      <DeletedWorkspacesCard
+        value={data.settings.deletedWorkspacesDays ?? DEFAULT_DELETED_WORKSPACES_DAYS}
+        usage={data.usage.deletedWorkspaces}
+        disabled={saving}
+        onChange={(days) => change({ deletedWorkspacesDays: days })}
+      />
       <section className="settings__card" data-testid="settings-history-kept">
         <OptionHead title="Guardados para sempre" seal="plataforma" state={<StateBadge tone="on">Nunca são apagados</StateBadge>} />
         <ul className="settings__retention-kept">
@@ -184,7 +257,7 @@ export function HistorySettings() {
       </section>
       <p className="settings__card-hint" role="status" data-testid="settings-history-last">
         {last
-          ? `Última limpeza: ${formatDateTime(last.at)} · ${freed === 0 ? "nada para apagar" : `${countLabel(freed, "arquivo apagado", "arquivos apagados")} (${formatBytes(last.transcripts.bytes + last.logs.bytes)})`}`
+          ? `Última limpeza: ${formatDateTime(last.at)} · ${freed === 0 ? "nada para apagar" : `${countLabel(freed, "arquivo apagado", "arquivos apagados")} (${formatBytes(freedBytes)})`}`
           : "Nenhuma limpeza ainda."}
       </p>
       {confirming && (
@@ -193,7 +266,10 @@ export function HistorySettings() {
           message={
             <p>
               Apaga as conversas das CLIs com mais de {retentionLabel(data.settings.transcriptsDays).toLowerCase()} e os logs de tarefas com mais de{" "}
-              {retentionLabel(data.settings.logsDays).toLowerCase()} (o que estiver em &quot;Nunca apagar&quot; fica). Não dá para desfazer.
+              {retentionLabel(data.settings.logsDays).toLowerCase()}
+              {(data.settings.deletedWorkspacesDays ?? DEFAULT_DELETED_WORKSPACES_DAYS) > 0 &&
+                ` e as pastas de workspaces excluídos há mais de ${retentionLabel(data.settings.deletedWorkspacesDays ?? DEFAULT_DELETED_WORKSPACES_DAYS).toLowerCase()}`}{" "}
+              (o que estiver em &quot;Nunca apagar&quot; fica). Não dá para desfazer.
             </p>
           }
           confirmLabel="Limpar agora"

@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileCountPath, fileCreatePath, fileDeletePath, fileListPath, fileRawPath, fileRenamePath, fileUploadPath, fileWritePath, fileReadPath, fileRootsPath, fileSearchPath, FILE_LIMITS, FILE_ROOT_DATA, type FileListResponse, type FileReadResponse, type FileRootsResponse, type FileSearchResponse } from "@cyno/shared";
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterEach, describe, expect, it } from "vitest";
-import { useTempDirs } from "../dev/test-utils";
+import { canSymlink, useTempDirs } from "../dev/test-utils";
 import { installErrorHandlers } from "../platform/http/errors";
 import { FilesService } from "../workspace/files/service";
 import { registerFileRoutes } from "./files";
@@ -74,12 +74,12 @@ describe("rotas de arquivos", () => {
   it("404, 403 e travessia 400", async () => {
     const { app, work, base } = await setup();
     await mkdir(path.join(base, "fora"));
-    await symlink(path.join(base, "fora"), path.join(work, "saida"));
+    if (canSymlink) await symlink(path.join(base, "fora"), path.join(work, "saida"));
     await writeFile(path.join(work, ".env"), "A=1");
     const get = async (url: string) => app.inject({ method: "GET", url });
     expect((await get(fileReadPath("w", "projeto", "nada.txt"))).statusCode).toBe(404);
     expect((await get(fileReadPath("w", "desconhecida", ""))).statusCode).toBe(404);
-    expect((await get(fileListPath("w", "projeto", "saida"))).statusCode).toBe(403);
+    if (canSymlink) expect((await get(fileListPath("w", "projeto", "saida"))).statusCode).toBe(403);
     expect((await get(fileRawPath("w", "projeto", ".env"))).statusCode).toBe(403);
     expect((await get(fileReadPath("w", "projeto", "../x"))).statusCode).toBe(400);
     expect((await get(fileRawPath("w", "projeto", "/etc/passwd"))).statusCode).toBe(400);

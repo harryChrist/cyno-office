@@ -8,12 +8,12 @@ Material que morava no README e foi movido para cá para o README ficar curto. O
 A segurança está no próprio app (nada depende de Cloudflare, nginx ou outro proxy) e **o app nunca fica aberto por esquecimento**. Cada instalação tem uma senha única (sem contas), criada no primeiro acesso:
 
 1. Sem `auth.json`, o server gera um **código de configuração** (`XXXX-XXXX-XXXX`, alfabeto sem 0/O/1/I/L) a cada subida e o escreve no log, num quadro bem visível: `Abra o Cyno e use o código XXXX-XXXX-XXXX para criar a senha`. Até a senha existir, todas as rotas e WebSockets respondem 401, menos `GET /api/auth/status`, `POST /api/auth/setup` e `/api/health`.
-2. A tela "Criar a senha" pede o código, a senha (mínimo 8 caracteres) e a confirmação. Acertar grava `DATA_DIR/auth.json` (0600), invalida o código e já abre a sessão. O código errado conta no bloqueio por IP.
+2. A tela "Criar a senha" pede o código, a senha e a confirmação. Acertar grava `DATA_DIR/auth.json` (0600), invalida o código e já abre a sessão. O código errado conta no bloqueio por IP.
 3. Alternativa pelo terminal do servidor: `npm run auth:set-password -w @cyno/server`.
 
 | Comando | O que faz |
 |---|---|
-| `npm run auth:set-password -w @cyno/server` | pede a senha duas vezes (sem eco, mínimo 8 caracteres) e grava o hash scrypt em `DATA_DIR/auth.json`; trocar a senha derruba todas as sessões e **mantém** o 2FA |
+| `npm run auth:set-password -w @cyno/server` | pede a senha duas vezes (sem eco) e grava o hash scrypt em `DATA_DIR/auth.json`; trocar a senha derruba todas as sessões e **mantém** o 2FA |
 | `npm run auth:clear -w @cyno/server` | remove a senha (com confirmação): o app volta ao estado de primeira instalação (código no log ao reiniciar) |
 | `npm run auth:reset-2fa -w @cyno/server` | desliga a verificação em duas etapas (quem perdeu o celular e os códigos de recuperação) |
 
@@ -208,7 +208,7 @@ Regras das portas:
 - **Docker:** a imagem não leva a pasta `.git`; o commit vem do `version.json` gravado por `npm run docker:up`. Construir a imagem com `docker compose up --build` direto, sem esse passo, deixa a tela só com a versão do package.json e a verificação como "não foi possível verificar".
 
 ## Limitações conhecidas
-- **Pastas de trabalho: "só leitura" nem sempre é trava.** Vale como trava nas ferramentas de arquivo do Claude Code e do Antigravity, e no Hermes e no OpenClaw só com a cerca de arquivos (Landlock) ligada. Com o terminal do agente ligado, um comando ainda pode alterar a pasta (nos motores sem cerca), e no Freebuff é só orientação nas instruções. O OpenClaw só alcança as pastas com a cerca ligada e sem terminal. O caminho das pastas é digitado (não há navegador de pastas) e não pode ter `, * ? [ ] { } ( )`. Veja "Pastas de trabalho" em `docs/usando-o-escritorio.md` e `docs/arquitetura.md`.
+- **Pastas de trabalho: "só leitura" nem sempre é trava.** Vale como trava nas ferramentas de arquivo do Claude Code e do Antigravity, e no Hermes e no OpenClaw só com a cerca de arquivos (Landlock) ligada. Com o terminal do agente ligado, um comando ainda pode alterar a pasta (nos motores sem cerca), e no Freebuff é só orientação nas instruções. O OpenClaw só alcança as pastas com a cerca ligada e sem terminal. O caminho das pastas não pode ter `, * ? [ ] { } ( )`. Veja "Pastas de trabalho" em `docs/usando-o-escritorio.md` e `docs/arquitetura.md`.
 - **Motores:** os agentes reais rodam no Claude Code (`engine: "claude"`) e no Google Antigravity (`engine: "gemini"`). Codex e OpenCode ainda não têm adaptador. O `MockRunner` só simula narração, ferramentas, subagentes, progresso, aprovação e um resultado de exemplo (agentes sem motor real).
 - **O app só abre com senha** (veja "Senha de acesso"): na primeira instalação ele fica fechado até alguém criar a senha com o código do log. Só `CYNO_AUTH=off` (desenvolvimento/testes) o deixa aberto.
 - **Cada aba tem a sua simulação** (a menos que o servidor rode com `CYNO_SCENE_LIVE=1`: aí o mapa mostra a cena do servidor e todas as telas veem o mesmo). O status é o mesmo em todas, mas a posição de um agente ocioso, as conversas e o caminho podem ser diferentes entre duas abas. Recarregar a página reposiciona todo mundo.

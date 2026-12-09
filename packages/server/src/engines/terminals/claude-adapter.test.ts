@@ -1,3 +1,4 @@
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { CLAUDE_SUBAGENT_TOOL, ClaudeCliAdapter, ClaudeStreamParser, DEFAULT_AGENT_TOOLS, parseClaudeRateLimit } from "./claude-adapter";
 import { isStrippedEnvName, sanitizeChildEnv } from "./env";
@@ -263,7 +264,8 @@ describe("ClaudeCliAdapter", () => {
     expect(value("--allowedTools")).toBe("Read,Write,Edit,Glob,Grep,mcp__office");
     expect(value("--permission-mode")).toBe("dontAsk");
     expect(value("--permission-prompts")).toBe("none");
-    expect(value("--append-system-prompt")).toBe("Você é o Redator.");
+    expect(args).not.toContain("--append-system-prompt");
+    expect(value("--append-system-prompt-file")).toBe(path.join(spec.cwd, "CLAUDE.md"));
     expect(value("--system-prompt-snapshot")).toBe("off");
     expect(value("--session-id")).toBe("uuid-1");
     expect(args).not.toContain("--resume");
@@ -271,6 +273,16 @@ describe("ClaudeCliAdapter", () => {
     expect(value("--effort")).toBe("low");
     expect(value("--disallowedTools")).toBe("Bash");
     expect(args.some((arg) => /webfetch|websearch/i.test(arg))).toBe(false);
+  });
+
+  it("prompt de 33 KB não entra na linha de comando (o Windows recusa acima de 32.767 caracteres)", () => {
+    const big = { ...spec, systemPrompt: "x".repeat(33_000) };
+    const adapter = new ClaudeCliAdapter();
+    for (const { args } of [adapter.command(big, { sessionId: "s", resume: false }), adapter.interactiveCommand(big, { sessionId: "s", resume: false })]) {
+      expect(args).not.toContain("--append-system-prompt");
+      expect(args[args.indexOf("--append-system-prompt-file") + 1]).toBe(path.join(big.cwd, "CLAUDE.md"));
+      expect(args.join(" ").length).toBeLessThan(2_000);
+    }
   });
 
   it("contextTokens = prompt da última chamada do agente principal no turno (não a soma do turno nem os subagentes)", () => {

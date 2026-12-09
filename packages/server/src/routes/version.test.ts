@@ -52,7 +52,8 @@ describe("API: baixar a atualização", () => {
 
     const started = await call<VersionResponse>(test.app, "POST", "/api/version/update", undefined, 200);
     expect(started.update.job?.state).toMatch(/running|done/);
-    await vi.waitFor(async () => expect((await call<VersionResponse>(test.app, "GET", "/api/version")).update.job?.state).toBe("done"));
+    // O git é lento no Windows: o prazo padrão de 1 s não basta.
+    await vi.waitFor(async () => expect((await call<VersionResponse>(test.app, "GET", "/api/version")).update.job?.state).toBe("done"), { timeout: 15_000 });
     const done = await call<VersionResponse>(test.app, "GET", "/api/version");
     expect(done.update).toMatchObject({ restartNeeded: true, diskCommit: { hash: remote }, canDownload: false });
     expect(npm).not.toHaveBeenCalled();

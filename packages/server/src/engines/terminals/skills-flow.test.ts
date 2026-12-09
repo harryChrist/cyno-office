@@ -9,7 +9,7 @@ import { API, useTestApp, type TestApp } from "../../dev/test-app";
 import { useTempDirs } from "../../dev/test-utils";
 import type { McpTool } from "../../mcp/protocol";
 import type { TerminalsConfig } from "./manager";
-import { FAKE_CLI } from "./process-terminal.test";
+import { FAKE_CLI } from "./fake-cli-path";
 
 const FAKE_AGY = fileURLToPath(new URL("./fake-agy.mjs", import.meta.url));
 const setupApp = useTestApp();
@@ -87,9 +87,9 @@ describe("skills da Biblioteca chegam ao agente (CLI falsa)", () => {
     expect(claudeMd).toContain("- Cyno selftest (cyno-selftest): Use quando pedirem a frase secreta do Cyno. -> skills/cyno-selftest/SKILL.md");
     expect(claudeMd).not.toContain("(outra)");
     expect(await readdir(agentFile(testApp, first.agentId!, "skills"))).toContain("cyno-selftest");
-    // O mesmo texto foi no --append-system-prompt da CLI.
+    // A CLI lê o mesmo texto desse CLAUDE.md, por --append-system-prompt-file.
     const spawn = JSON.parse((await readFile(testApp.spawnLog, "utf8")).split("\n")[0]!) as { argv: string[] };
-    expect(spawn.argv.some((arg) => arg.includes("skills/cyno-selftest/SKILL.md"))).toBe(true);
+    expect(spawn.argv[spawn.argv.indexOf("--append-system-prompt-file") + 1]).toBe(agentFile(testApp, first.agentId!, "CLAUDE.md"));
 
     // Antigravity: os dois trocados para o agy recebem o índice no GEMINI.md (a cópia continua a mesma).
     await patchAgent(testApp, "beto", { engine: "gemini", model: "gemini-3.8-flash-medium" });

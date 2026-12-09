@@ -1,13 +1,20 @@
 import {
+  ACTIVITY_MAESTRO,
   ACTIVITY_USER,
   agentEngine,
   DAY_MS,
+  DEFAULT_PLAN_APPROVAL,
   dispatchSettings,
   METRICS_MEDIAN_DAYS,
   MODEL_SAVING_DAYS,
   gestaoSettings,
+  PLAN_APPROVAL_LABELS,
+  releaseHold,
   taskRankInput,
   workRank,
+  type PlanApprovalNote,
+  type PlanApprovalRule,
+  type PlanApprovalSettings,
   type ReportKind,
   type DispatchSettings,
   type MetricsReport,
@@ -61,8 +68,8 @@ import { AgentLogService } from "./agent-log/service";
 import { Brain } from "./brain/brain";
 import { BrowserService, type BrowserLauncher } from "./browser/service";
 import { UrlPolicy } from "./browser/url-policy";
+import { libraryDeliveries, type DeliveryLibrary } from "./files/deliveries";
 import { FilesService } from "./files/service";
-import { ScriptsService } from "./scripts/service";
 import { BrainAccess } from "./brain/access";
 import { AgentRules } from "./brain/agent-rules";
 import { AgentDiary } from "./brain/diary";
@@ -131,10 +138,13 @@ import type { TerminalEvent } from "../engines/terminals/types";
 import type { EngineAvailability } from "../engines/usage/availability";
 import type { SubscriptionUsageTracker } from "../engines/usage/subscription-usage";
 import { UsageHistory, usageDir } from "../engines/usage/usage-history";
+import { findOnPath } from "../platform/components/detect";
 
 /** O que todos os workspaces compartilham (o runner não guarda estado entre tarefas). */
 /** O que um workspace pede à plataforma (o Cyno): `ask_cyno`. Joga erro com o motivo quando um limite barra. */
 export type PlatformLink = {
+  /** A biblioteca do Cyno (a raiz "Entregas" de cada workspace a mostra ao lado). */
+  readonly library?: DeliveryLibrary;
   ask(workspaceId: string, input: { question: string; context?: string; requestId?: string }): string;
 };
 
@@ -160,6 +170,10 @@ export type RuntimeOptions = {
   workspaceDispatch?: (workspaceId: string) => Workspace["dispatch"];
   /** Cerimônias da Gestão do workspace (horário do resumo do dia e da revisão da semana, parágrafo de IA; ausente = os padrões). */
   workspaceGestao?: (workspaceId: string) => Workspace["gestao"];
+  /** Regra de aprovação de projetos do workspace (ausente = "maestro"). */
+  workspacePlanApproval?: (workspaceId: string) => PlanApprovalSettings;
+  /** Grava a regra de aprovação de projetos do workspace (usado por `set_plan_approval_rule`). */
+  setWorkspacePlanApproval?: (workspaceId: string, rule: PlanApprovalRule, note?: PlanApprovalNote) => Promise<PlanApprovalSettings>;
   /** A semana do workspace foi resolvida (relatório gerado, já existia ou sem movimento): a plataforma soma quando todos resolvem. */
   reportsWeekSettled?: (workspaceId: string, period: string) => void;
   /** Tempos do aviso de "tarefa parada" dos planos (testes). */
@@ -295,8 +309,6 @@ export class WorkspaceRuntime {
   private readonly workspaceLabel: () => string;
   /** Navegador compartilhado (undefined = desligado no server). */
   readonly browser: BrowserService | undefined;
-  /** Scripts dos agentes: comandos demorados que o servidor roda a pedido deles, com a saída gravada e ao vivo (`scripts/`). */
-  readonly scripts: ScriptsService;
   /** Arquivos do workspace (página "Arquivos"): navegar, ler e baixar, só leitura. */
   readonly files: FilesService;
   /** Política de acesso dos agentes (com os padrões aplicados; lida a cada uso). */
@@ -313,6 +325,9 @@ export class WorkspaceRuntime {
   private readonly usageInfo: Pick<RuntimeOptions, "usage" | "availability" | "now">;
   /** O limite de trabalho em paralelo de agora (as Configurações podem mudar, por isso é uma leitura). */
   private readonly dispatchNow: () => DispatchSettings;
+  /** Regra de aprovação de projetos deste workspace (lida a cada `create_project`). */
+  private readonly planApprovalNow: () => PlanApprovalSettings;
+  private readonly setPlanApprovalRule: ((rule: PlanApprovalRule, note?: PlanApprovalNote) => Promise<PlanApprovalSettings>) | undefined;
   private readonly platformLink: RuntimeOptions["platformLink"];
   private readonly agendaDeps: OfficeToolsDeps["agenda"];
   private readonly muralDeps: OfficeToolsDeps["mural"];
@@ -345,6 +360,8 @@ export class WorkspaceRuntime {
     this.simulated = options.runner !== undefined;
     this.usageInfo = { usage: options.usage, availability: options.availability, now: options.now };
     this.dispatchNow = () => dispatchSettings(options.workspaceDispatch?.(id));
+    this.planApprovalNow = () => options.workspacePlanApproval?.(id) ?? { rule: DEFAULT_PLAN_APPROVAL };
+    this.setPlanApprovalRule = options.setWorkspacePlanApproval ? (rule, note) => options.setWorkspacePlanApproval!(id, rule, note) : undefined;
     this.agendaDeps = options.agenda ? { service: options.agenda, workspaceId: id, now: options.now, ...(options.workspaceName ? { workspaceName: options.workspaceName } : {}) } : undefined;
     this.muralDeps = options.mural ? { service: options.mural, workspaceId: id, workspaceName: (workspaceId) => options.workspaceName?.(workspaceId) } : undefined;
     this.models = () => options.workspaceModels?.(id);
@@ -471,14 +488,17 @@ export class WorkspaceRuntime {
             log,
             ...(options.browser?.launch ? { launch: options.browser.launch } : {}),
           });
-    this.scripts = new ScriptsService({
-      dir: path.join(store.paths.root, "scripts"),
-      publish: (event) => this.state.publish(event),
-      agent: (agentId) => this.terminals.scriptContext(agentId),
-      log,
-      now: options.now,
+    this.files = new FilesService({
+      dataDir: store.paths.root,
+      folders: () => options.workspaceFolders?.(id) ?? [],
+      // "Entregas": a biblioteca deste workspace (por pasta ou projeto) e, ao lado, o que o Cyno criou.
+      deliveries: () => {
+        const projects = new Map(this.plans.list().map((project) => [project.id, project.title]));
+        const own = libraryDeliveries(this.media, "", (item) => item.folder || projects.get(item.rootTaskId ?? "") || "");
+        const cyno = options.platformLink?.()?.library;
+        return cyno ? [...own, ...libraryDeliveries(cyno, "Cyno", (item) => item.folder ?? "")] : own;
+      },
     });
-    this.files = new FilesService({ dataDir: store.paths.root, folders: () => options.workspaceFolders?.(id) ?? [] });
     this.agentChat = new AgentChat({ state: this.state, terminals: this.terminals, runner: this.cliRunner, agentLog: this.agentLog, log, now: options.now, simulated: options.runner !== undefined, publish: (event) => this.hub.publish(event) });
     // Nota que chegou depois da entrega: vira conversa com o agente (não se perde nem entra na próxima tarefa).
     this.cliRunner.onLateNotes = (agentId, taskId, notes) => void this.agentChat.lateNotes(agentId, taskId, notes);
@@ -684,11 +704,14 @@ export class WorkspaceRuntime {
         return this.cliMaestro.owns(state, request) ? this.cliMaestro : this.maestro;
       },
       settings: () => dispatchSettings(options.workspaceDispatch?.(id)),
+      planApproval: () => this.planApprovalNow(),
       availability: (agent) => options.availability?.block(agentEngine(agent), agent.model, { agentId: agent.id, workspaceId: id }),
       holdsHour: (agent) => agentEngine(agent) === "freebuff" && freebuffHoldsHour(options.usage?.get("freebuff")?.freebuff, { agentId: agent.id, workspaceId: id }, options.now().getTime()),
       typeNote: (typeId) => delegationTypeNote(this.forYouTypes.list(), typeId),
       brain: this.brain,
       archive: new AvulsasArchive(store.paths.projectsArchiveDir),
+      // Apagar de vez: os logs e a memória do log de trabalho (a limpeza é criada logo depois; só roda a pedido).
+      cleanup: { removeLeftovers: (leftovers) => this.cleanup.removeLeftovers(leftovers), countTaskLogs: (taskIds) => this.cleanup.countTaskLogs(taskIds) },
       // Modo Automático das rotinas: o teto do dia é da rotina (soma das execuções), não de cada projeto de execução.
       routineAuto: (routineId, input) => this.routines.autoReserve(routineId, input),
       remapRoutineRuns: (taskIds, projectId) => void this.routines.remapRunProject(taskIds, projectId),
@@ -702,7 +725,6 @@ export class WorkspaceRuntime {
       if (event.type === "agent:deleted") {
         void this.disposeTerminal(event.id);
         void this.browser?.closeOwner(event.id);
-        void this.scripts.stopForAgent(event.id);
       }
       else if (event.type === "agent:upserted") {
         this.terminals.sync(event.agent);
@@ -715,8 +737,6 @@ export class WorkspaceRuntime {
         }
       }
       else if (event.type === "task:upserted") this.routines.onTaskUpdate(event.task);
-      // Um script não sobrevive à tarefa que o lançou: terminou, falhou ou foi cancelada, os dela são parados.
-      if (event.type === "task:upserted" && !isActiveTaskStatus(event.task.status)) void this.scripts.stopForTask(event.task.id);
       // Diária: o relógio de estados relê o estado das tarefas quando algo que o muda acontece (um ouvinte só, por causa do hub).
       if (event.type === "task:upserted" || event.type === "project:upserted" || event.type === "project:deleted" || event.type === "agent:terminal" || event.type === "agent:deleted") this.stateClock.observe();
       // "Rever o dia": o gravador marca que mudou e guarda o que só o log sabe (o mesmo ouvinte, sem outra assinatura).
@@ -1168,7 +1188,8 @@ export class WorkspaceRuntime {
     for (const project of expandAvulsas(this.plans.list())) {
       if (project.status !== "ativo" || project.origin === "rotina") continue;
       project.tasks.forEach((task, index) => {
-        if (task.group === true || (task.status !== "a_fazer" && task.status !== "backlog")) return;
+        // A folha Planejada (ainda não liberada) não "vem a seguir": só entra no resumo quando for liberada.
+        if (task.group === true || (task.status !== "a_fazer" && task.status !== "backlog") || releaseHold(task)) return;
         const agentId = task.steps[0]?.agentId ?? (task.ownerId || undefined);
         rows.push({ title: task.title, project: project.kind === "projeto" ? project.title : "Avulsas", ...(agentId && names.get(agentId) ? { agent: names.get(agentId)! } : {}), rank: taskRankInput(project, task, index) });
       });
@@ -1287,6 +1308,24 @@ export class WorkspaceRuntime {
           }
         : {}),
       plans: this.plans,
+      planApproval: {
+        get: () => this.planApprovalNow(),
+        set: async (rule, ownerQuote) => {
+          const at = this.now().toISOString();
+          const quote = ownerQuote.trim();
+          const note: PlanApprovalNote = { quote, at, by: "maestro" };
+          const saved = this.setPlanApprovalRule ? await this.setPlanApprovalRule(rule, note) : { rule, note };
+          activeActivity()?.record({
+            workspaceId: this.id,
+            category: "plano",
+            action: "regra-aprovacao",
+            actor: ACTIVITY_MAESTRO,
+            summary: `O Maestro passou a regra de aprovação para «${PLAN_APPROVAL_LABELS[rule]}» a pedido do dono: «${quote}»`,
+            data: { rule, quote },
+          });
+          return saved;
+        },
+      },
       today: () => this.today(),
       dayStats: { dayStats: (day) => this.dayStats(day), now: () => this.now() },
       metrics: { metrics: (window) => this.metrics(window), now: () => this.now() },
@@ -1328,11 +1367,6 @@ export class WorkspaceRuntime {
         ...(this.usageInfo.availability ? { availability: (engine) => this.usageInfo.availability!.block(engine) } : {}),
         now: this.usageInfo.now,
       },
-      scripts: {
-        scripts: this.scripts,
-        access: this.access,
-        currentTaskId: (agentId) => this.runningTask(agentId)?.id,
-      },
       ...(this.browser ? { browser: { browser: this.browser, access: () => this.access(), approve: (agentId, question, onApproved, onDropped) => this.approveBrowserAction(agentId, question, onApproved, onDropped), media: { library: this.media, currentTask: (id) => this.runningTask(id) } } } : {}),
     });
   }
@@ -1363,10 +1397,10 @@ export class WorkspaceRuntime {
   }
 
   /** Tarefa que o agente de time está rodando agora (undefined = nenhuma, ou não é agente de time). */
-  /** ffmpeg que a plataforma baixou (data/platform/runtimes/ffmpeg), se já estiver instalado: serve aos quadros de vídeo da prévia. */
+  /** ffmpeg para os quadros de vídeo da prévia: o dos Apps (data/platform/runtimes/ffmpeg) ou o do PATH (do computador ou a cópia do Cyno). */
   private ffmpegPath(): string | undefined {
     const bin = path.join(this.store.paths.root, "..", "..", "platform", "runtimes", "ffmpeg", "bin", "ffmpeg");
-    return existsSync(bin) ? bin : undefined;
+    return existsSync(bin) ? bin : findOnPath("ffmpeg");
   }
 
   private runningTask(agentId: string): Task | undefined {
@@ -1436,7 +1470,6 @@ export class WorkspaceRuntime {
     this.unsubscribeTerminals();
     this.agentChat.close();
     this.unsubscribeAvailability();
-    await this.scripts.stopAll();
     await this.terminals.closeAll();
     await this.connectors.close();
     this.detachLibrary();

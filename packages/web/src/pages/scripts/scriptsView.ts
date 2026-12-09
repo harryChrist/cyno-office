@@ -1,97 +1,96 @@
-import { isScriptRunning, SCRIPT_STATUS_LABELS, SCRIPT_STOPPER_LABELS, scriptDurationLabel, type ScriptRun, type ScriptStatus } from "@cyno/shared";
+import type { AgentCommand } from "@cyno/shared";
 
-/** Colunas lógicas do terminal de leitura: as mesmas do PTY do script no servidor (nada se re-quebra). */
-export const SCRIPT_TERMINAL_COLS = 120;
-/** Linhas guardadas no xterm. */
-export const SCRIPT_SCROLLBACK = 50_000;
-/** De quanto em quanto tempo a saída é lida enquanto o script roda (ms). */
-export const SCRIPT_POLL_MS = 1000;
+/** De quanto em quanto tempo a lista de comandos é lida enquanto a página está aberta (ms). */
+export const COMMANDS_POLL_MS = 4000;
+/** Comandos de cada agente que o cartão mostra antes do "Ver mais". */
+export const COMMANDS_PER_CARD = 5;
 
-// ---------- Endereço ----------
+export type StatusTone = "live" | "ok" | "danger";
 
-/**
- * O script aberto vem no endereço: `#/<ws>/scripts/<id>` (a aba da página é o id). Sem id, a lista.
- * `sub` é o que o navStore guarda depois da página.
- */
-export function parseScriptSub(sub: string | undefined): string | null {
-  const first = (sub ?? "").split("?")[0]!.split("/")[0] ?? "";
-  let decoded = first;
-  try {
-    decoded = decodeURIComponent(first);
-  } catch {
-    // mantém o texto cru
+const COMMAND_TONES: Record<AgentCommand["status"], StatusTone> = { running: "live", ok: "ok", error: "danger" };
+export const commandTone = (status: AgentCommand["status"]): StatusTone => COMMAND_TONES[status];
+
+const COMMAND_LABELS: Record<AgentCommand["status"], string> = { running: "Rodando", ok: "Terminou", error: "Deu erro" };
+export const commandStatusText = (status: AgentCommand["status"]): string => COMMAND_LABELS[status];
+
+/** Duração curta de um comando já terminado ("120 ms", "3 s", "2 min"); vazio enquanto roda ou sem medida. */
+export function commandDurationText(command: Pick<AgentCommand, "status" | "durationMs">): string {
+  const ms = command.durationMs;
+  if (command.status === "running" || ms === undefined) return "";
+  if (ms < 1000) return `${ms} ms`;
+  if (ms < 60_000) return `${Math.round(ms / 1000)} s`;
+  const minutes = Math.floor(ms / 60_000);
+  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, "0")} min`;
+}
+
+/** "14:32" para hoje; "ontem 09:10" ou "12/11 09:10" para antes. */
+export function commandTimeText(at: string, now: number): string {
+  const date = new Date(at);
+  if (Number.isNaN(date.getTime())) return "";
+  const hour = date.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  const day = (value: Date) => new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime();
+  const diff = Math.round((day(new Date(now)) - day(date)) / 86_400_000);
+  if (diff === 0) return hour;
+  if (diff === 1) return `ontem ${hour}`;
+  return `${date.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })} ${hour}`;
+}
+
+/** "agora", "há 5 min", "há 3 h" ou o dia: para o "último comando" do cartão do agente. */
+export function sinceText(at: string, now: number): string {
+  const ms = now - Date.parse(at);
+  if (Number.isNaN(ms)) return "";
+  if (ms < 45_000) return "agora";
+  const minutes = Math.round(ms / 60_000);
+  if (minutes < 60) return `há ${minutes} min`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `há ${hours} h`;
+  return commandTimeText(at, now);
+}
+
+/** Primeira linha do comando, para a lista (o comando inteiro aparece ao abrir). */
+export function commandHeadline(command: string): string {
+  const first = command.split("\n").find((line) => line.trim()) ?? "";
+  return first.trim();
+}
+
+/** Um cartão por agente: os comandos dele (mais novos primeiro) e os números do cabeçalho. */
+export type AgentCommandGroup = {
+  agentId: string;
+  agentName: string;
+  commands: AgentCommand[];
+  running: number;
+  errors: number;
+  /** Quando o agente pediu o comando mais recente (ISO). */
+  lastAt: string;
+};
+
+/** Agrupa por agente; o agente com o comando mais recente vem primeiro. Entrada: mais novos primeiro (como a API devolve). */
+export function groupByAgent(commands: readonly AgentCommand[]): AgentCommandGroup[] {
+  const groups = new Map<string, AgentCommandGroup>();
+  for (const command of commands) {
+    let group = groups.get(command.agentId);
+    if (!group) {
+      group = { agentId: command.agentId, agentName: command.agentName, commands: [], running: 0, errors: 0, lastAt: command.at };
+      groups.set(command.agentId, group);
+    }
+    group.commands.push(command);
+    if (command.status === "running") group.running += 1;
+    if (command.status === "error") group.errors += 1;
+    if (command.at > group.lastAt) group.lastAt = command.at;
   }
-  return /^s\d{1,7}$/.test(decoded) ? decoded : null;
+  return [...groups.values()].sort((a, b) => (a.lastAt < b.lastAt ? 1 : a.lastAt > b.lastAt ? -1 : a.agentName.localeCompare(b.agentName, "pt-BR")));
 }
 
-// ---------- Lista ----------
+/** Sem acento e sem maiúsculas, para a busca. */
+const fold = (text: string): string => text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
-/** Mais novo primeiro (pelo início; o id desempata, já que "s10" é depois de "s9"). */
-export function byNewest(a: ScriptRun, b: ScriptRun): number {
-  const diff = Date.parse(b.startedAt) - Date.parse(a.startedAt);
-  if (diff !== 0 && !Number.isNaN(diff)) return diff;
-  return Number(b.id.slice(1)) - Number(a.id.slice(1));
-}
-
-/** "Rodando agora" primeiro e, depois, "Terminados" (os dois do mais novo para o mais velho). */
-export function groupRuns(runs: readonly ScriptRun[]): { running: ScriptRun[]; finished: ScriptRun[] } {
-  const sorted = [...runs].sort(byNewest);
-  return { running: sorted.filter(isScriptRunning), finished: sorted.filter((run) => !isScriptRunning(run)) };
-}
-
-export function runningCount(runs: readonly ScriptRun[]): number {
-  return runs.filter(isScriptRunning).length;
-}
-
-/** Os que rodam agora de um agente, do mais novo para o mais velho. */
-export function runningOfAgent(runs: readonly ScriptRun[], agentId: string): ScriptRun[] {
-  return runs.filter((run) => run.agentId === agentId && isScriptRunning(run)).sort(byNewest);
-}
-
-/** Troca (ou inclui) um script na lista; a lista segue ordenada do mais novo para o mais velho. */
-export function upsertRun(runs: readonly ScriptRun[], run: ScriptRun): ScriptRun[] {
-  return [...runs.filter((candidate) => candidate.id !== run.id), run].sort(byNewest);
-}
-
-export function removeRun(runs: readonly ScriptRun[], id: string): ScriptRun[] {
-  return runs.filter((run) => run.id !== id);
-}
-
-// ---------- Rótulos ----------
-
-export type StatusTone = "live" | "ok" | "danger" | "warn" | "muted";
-
-const STATUS_TONES: Record<ScriptStatus, StatusTone> = { running: "live", done: "ok", failed: "danger", stopped: "muted", timeout: "warn", lost: "warn" };
-export const statusTone = (status: ScriptStatus): StatusTone => STATUS_TONES[status];
-
-/** O texto do estado: "Rodando", "Parado por você", "Terminou com erro (código 2)". */
-export function statusText(run: Pick<ScriptRun, "status" | "stoppedBy" | "exitCode">): string {
-  if (run.status === "stopped" && run.stoppedBy) return SCRIPT_STOPPER_LABELS[run.stoppedBy];
-  if (run.status === "failed" && typeof run.exitCode === "number") return `${SCRIPT_STATUS_LABELS.failed} (código ${run.exitCode})`;
-  return SCRIPT_STATUS_LABELS[run.status];
-}
-
-export function durationText(run: Pick<ScriptRun, "startedAt" | "endedAt">, now: number): string {
-  return scriptDurationLabel(run.startedAt, run.endedAt, now);
-}
-
-/** Tamanho da saída ("0 B", "12 KB", "1,5 MB"). */
-export function sizeLabel(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  const format = (value: number) => (value >= 10 ? Math.round(value).toString() : value.toFixed(1).replace(".", ","));
-  if (bytes < 1024 * 1024) return `${format(bytes / 1024)} KB`;
-  return `${format(bytes / (1024 * 1024))} MB`;
-}
-
-export const TRUNCATED_NOTICE = "A saída passou do limite e o resto não foi guardado";
-export const LOST_NOTICE = "O Cyno reiniciou enquanto este script rodava";
-
-/** Avisos do cabeçalho do visualizador. */
-export function runNotices(run: Pick<ScriptRun, "truncated" | "status">): string[] {
-  return [...(run.truncated ? [TRUNCATED_NOTICE] : []), ...(run.status === "lost" ? [LOST_NOTICE] : [])];
-}
-
-/** O texto da contagem do chip do agente: "1 script rodando", "2 scripts rodando". */
-export function runningChipLabel(count: number): string {
-  return `${count} ${count === 1 ? "script rodando" : "scripts rodando"}`;
+/** Filtra pelo texto (no comando, na saída e no nome do agente, todas as palavras) e, se pedido, só os que deram erro. */
+export function filterCommands(commands: readonly AgentCommand[], filters: { text: string; onlyErrors: boolean }): AgentCommand[] {
+  const words = fold(filters.text).split(/\s+/).filter(Boolean);
+  return commands.filter((command) => {
+    if (filters.onlyErrors && command.status !== "error") return false;
+    if (words.length === 0) return true;
+    const haystack = fold(`${command.command}\n${command.output ?? ""}\n${command.agentName}`);
+    return words.every((word) => haystack.includes(word));
+  });
 }

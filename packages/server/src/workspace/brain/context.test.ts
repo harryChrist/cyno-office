@@ -3,6 +3,7 @@ import path from "node:path";
 import type { BrainContext, Room } from "@cyno/shared";
 import { describe, expect, it } from "vitest";
 import { useTestApp, type TestApp } from "../../dev/test-app";
+import { canSymlink } from "../../dev/test-utils";
 import { buildContext } from "./context";
 import { BRAIN_LIMITS } from "./limits";
 import { noteTitle, type StoredNote } from "./notes";
@@ -128,7 +129,7 @@ describe("buildContext: isolamento entre Cérebros", () => {
     const brainA = path.join(dir, "brains", a.id);
     await writeFile(path.join(brainA, "dados.txt"), MARKERS.c);
     await writeFile(path.join(brainA, ".oculta.md"), MARKERS.c);
-    await symlink(path.join(dir, "brains", c.id, "nota-c.md"), path.join(brainA, "atalho.md"));
+    if (canSymlink) await symlink(path.join(dir, "brains", c.id, "nota-c.md"), path.join(brainA, "atalho.md"));
     await mkdir(path.join(brainA, "sub.md"));
     const context = await getContext(app, a.id);
     expect(context.sources[0]!.omitted!.map((note) => note.file)).toEqual(["nota-a.md"]);

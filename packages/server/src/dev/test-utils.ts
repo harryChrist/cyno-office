@@ -1,7 +1,24 @@
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach } from "vitest";
+
+/** Indica se o ambiente atual permite criar links simbólicos (no Windows sem Modo de Desenvolvedor dá EPERM). */
+export const canSymlink: boolean = (() => {
+  let dir: string | undefined;
+  try {
+    dir = mkdtempSync(path.join(tmpdir(), "cyno-symlink-"));
+    const target = path.join(dir, "alvo");
+    writeFileSync(target, "");
+    symlinkSync(target, path.join(dir, "link"));
+    return true;
+  } catch {
+    return false;
+  } finally {
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  }
+})();
 
 /** Cria uma pasta temporária apagada automaticamente após cada teste. */
 export function useTempDirs(): () => Promise<string> {

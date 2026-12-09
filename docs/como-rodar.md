@@ -20,8 +20,8 @@ npm run dev
    CYNO: falta criar a senha de acesso
    Abra o Cyno e use o código  K7QM-4TXH-R9NB  para criar a senha.
    ```
-   Para ver só o código: `npm run auth:code` (no Docker: `docker compose exec cyno npm run auth:code`). Ele também aparece no terminal do `npm run dev`, em `pm2 logs maestri-server` e em `docker compose logs cyno`.
-2. Abra o Cyno no navegador: aparece **Criar a senha**. Digite o código, a senha (mínimo 8 caracteres) e a confirmação. O código vale uma vez e muda se o server reiniciar antes de você usá-lo (olhe o log de novo). Errar o código conta no bloqueio por IP.
+   Abrindo no próprio computador onde o Cyno roda, o código não é pedido: é só criar a senha. De outro aparelho, para ver só o código: `npm run auth:code` (no Docker: `docker compose exec cyno npm run auth:code`). Ele também aparece no terminal do `npm run dev`, em `pm2 logs maestri-server` e em `docker compose logs cyno`.
+2. Abra o Cyno no navegador: aparece **Criar a senha**. Digite o código, a senha e a confirmação. O código vale uma vez e muda se o server reiniciar antes de você usá-lo (olhe o log de novo). Errar o código conta no bloqueio por IP.
 3. Pronto: a senha fica em `DATA_DIR/auth.json` (0600) e você já entra. Alternativa sem a tela: `npm run auth:set-password -w @cyno/server` (no Docker: `docker compose exec cyno npm run auth:set-password -w @cyno/server`).
 - **Bloqueio por IP:** 5 senhas ou códigos errados bloqueiam o IP por 15 min; cada novo bloqueio em 24 h dobra o tempo (até 24 h). Sobrevive a reiniciar. Em Configurações > Acesso você vê os IPs bloqueados e as últimas tentativas, e pode desbloquear.
 - **Verificação em duas etapas (opcional):** Configurações > Acesso > "Ativar verificação em duas etapas" (QR para um app autenticador, mais 10 códigos de recuperação). Perdeu o celular e os códigos? No servidor: `npm run auth:reset-2fa -w @cyno/server` (Docker: `docker compose exec cyno npm run auth:reset-2fa -w @cyno/server`).
@@ -45,6 +45,8 @@ npm run dev
 O Cyno roda em Linux (e em macOS). No Windows há dois caminhos:
 - **Docker Desktop (recomendado):** `npm run docker:up` (ou `docker compose up -d --build`) e abra `http://localhost:3067`. Veja "Com Docker" abaixo.
 - **WSL2 com Ubuntu:** instale o Ubuntu (`wsl --install -d Ubuntu`), clone o projeto **dentro** do Ubuntu e rode os comandos desta página no terminal dele.
+
+Um aplicativo instalável para Windows (sem Docker, com ícone na bandeja) está em proposta: veja `docs/empacotamento-windows.md`.
 
 O `npm run dev`, o `npm start` e o pm2 **direto no Windows** (PowerShell ou CMD) não funcionam: o server abre terminais e CLIs de Linux para os agentes. O `npm run pm2:start` recusa o Windows com um aviso. Se uma versão anterior deixou o pm2 abrindo e fechando uma janela sem parar (erro `execvpe(/bin/bash) failed` do WSL), pare com `npx pm2 delete maestri-server maestri-web`.
 
@@ -71,9 +73,11 @@ docker compose up -d --build     # http://localhost:3067
 docker compose logs -f cyno
 docker compose ps                # STATUS "healthy" (HEALTHCHECK em /api/health do server)
 ```
-Sem Compose: `docker build -t cyno . && docker run -d --name cyno -p 3067:3067 -v cyno-data:/data -v cyno-home:/home/node cyno`.
+Sem Compose: `docker build -t cyno . && docker run -d --name cyno -p 3067:3067 -e PUID=$(id -u) -e PGID=$(id -g) -v /onde/quiser/data:/data -v /onde/quiser/home:/home/node cyno`.
 
-- **Dados:** com o Compose, a pasta `./data` do projeto é o `DATA_DIR=/data` (workspaces, projetos, `auth.json`) e `./data-home` é o `/home/node`; as duas ficam fora do git e da imagem. Reiniciar ou recriar o contêiner mantém tudo. Backup: copie as duas pastas com o contêiner parado. `./data` também é a pasta padrão do app rodando fora do Docker (`npm run dev`): não rode os dois ao mesmo tempo sobre ela.
+- **Dados (você escolhe onde):** tudo o que é seu fica FORA da imagem, em pastas do seu computador. No `.env` ao lado do `docker-compose.yml`: `CYNO_DATA_DIR` (padrão `./data`) vira o `DATA_DIR=/data` do contêiner (workspaces, projetos, `auth.json`, contas dos motores e os motores que o app instala) e `CYNO_HOME_DIR` (padrão `./data-home`) vira o `/home/node` (login da conta padrão do Claude e do Antigravity). Ex.: `CYNO_DATA_DIR=/mnt/disco/cyno/data`. Reiniciar, recriar ou atualizar o contêiner mantém tudo. Backup: copie as duas pastas com o contêiner parado. `./data` também é a pasta padrão do app rodando fora do Docker (`npm run dev`): não rode os dois ao mesmo tempo sobre ela.
+- **Dono das pastas (`PUID`/`PGID`):** o app nunca roda como root. O contêiner sobe, acerta o dono das pastas de dados (uma vez) e vira o usuário `PUID:PGID` do `.env` (padrão 1000:1000; rode `id -u` e `id -g` e ponha os seus). Assim a pasta que o Docker cria sozinho (como root) também funciona, e os arquivos ficam seus no computador.
+- **Mais volumes (seus projetos, vault, backups):** copie `docker-compose.override.example.yml` para `docker-compose.override.yml` (o Compose lê sozinho; fica fora do git) e ajuste os caminhos do lado esquerdo, por exemplo `/home/voce/projetos:/projects`. No app, adicione `/projects/meu-site` em Configurações > Pastas de trabalho. O dono dessas pastas é o seu: o Cyno não troca.
 - **Configuração:** um `.env` na raiz (opcional; veja `.env.example`) é lido pelo Compose. Domínio de túnel ou proxy reverso: `WEB_ALLOWED_HOSTS=app.exemplo.com`. Para trocar a porta, mude `WEB_PORT` no `.env` (o Compose publica a mesma porta).
 - **Senha:** no primeiro acesso, veja o código de configuração com `docker compose exec cyno npm run auth:code` (ele também aparece em `docker compose logs cyno`); abra `http://localhost:3067` e crie a senha pela tela. Alternativas: `docker compose exec cyno npm run auth:set-password -w @cyno/server` (sem eco; precisa de terminal), `... auth:clear ...` para voltar ao primeiro acesso e `... auth:reset-2fa ...` para desligar o 2FA. O server relê o arquivo sozinho. O app nunca fica aberto sem senha; `CYNO_AUTH=off` não é para o contêiner.
 - **Login das CLIs:** nada do seu `~/.claude` do host é montado. Entre uma vez no contêiner: `docker compose exec cyno claude` (siga o login da sua assinatura e saia). O login fica em `./data-home` (`/home/node`), então sobrevive a reinícios e atualizações. Confira com `docker compose exec cyno claude auth status`.
@@ -206,15 +210,18 @@ Todas são opcionais. Copie o `.env.example` para `.env` na raiz (`cp .env.examp
 | `CLAUDE_AUTOCOMPACT` | auto | `--autocompact` dos agentes `claude` (`auto`, `none` ou 100000-1000000 tokens) |
 | `CLAUDE_CONFIG_DIR` | `~/.claude` | pasta de config do Claude Code (a retenção limpa as conversas em `<ela>/projects`) |
 | `MAESTRO_TERMINAL` | pty | Maestro de Claude Code como terminal interativo (`pty`) ou `headless` (`claude -p`) |
-| `MAESTRO_REMOTE_CONTROL` | 1 | Remote Control do terminal do Maestro (`0` desliga) |
+| `MAESTRO_REMOTE_CONTROL` | 0 | Remote Control do terminal do Maestro, só no Claude Code (`1` liga). Em Configurações > Remote Control dá para ligar e desligar sem mexer no `.env`; o que você escolhe lá vale mais |
 | `MAESTRO_ROTATE_TOKENS` | 0 | renova a conversa do Maestro de CLI acima desse total de tokens (`0` = nunca) |
 | `ANTIGRAVITY_USAGE_POLL_MS` | 300000 (5 min) | intervalo da consulta da cota Google no Antigravity (`0` = desliga) |
 | `CONNECTORS_STDIO` | 0 | `1` libera conectores que rodam um comando local. É o **padrão**: o dono pode ligar ou desligar em Configurações > Conectores locais (grava em `data/platform/settings/connectors.json` e passa a valer sobre o `.env`; "Voltar ao padrão do servidor" apaga a escolha) |
+| `CYNO_REQUIRE_APPROVAL` | 0 | `1` faz as ações perigosas do Cyno (apagar, acesso, conectores, comando na máquina) e `propose_workspace` pedirem OK num cartão no chat; padrão `0`: executam na hora com registro na Atividade |
 | `CYNO_IDLE_MS` | (vazio) | **só para teste**: ociosidade do Cyno em ms antes de dormir; vazio = o que está em Configurações > Cyno (padrão 10 min) |
 | `CYNO_UPDATE_CHECK` | on | `off` ou `0` desliga a verificação automática de atualização (1 min depois da subida e a cada 6 h); o botão **Verificar agora** continua. Veja "Versão e atualizações" |
 | `CYNO_UPDATE_BRANCH` | main | ramo do `origin` com que a instalação é comparada |
 | `CYNO_UPDATE_APPLY` | on | `off` ou `0` desliga o botão **Baixar atualização** (o aviso e o **Verificar agora** continuam). O app nunca reinicia sozinho |
-| `RETENTION_AUTO` | 1 | limpeza automática do histórico (boot + diária); `0` desliga |
+| `RETENTION_AUTO` | 1 | limpeza automática do histórico (boot + diária); `0` desliga. Vale também para a limpeza do armazenamento dos motores (que só age no que o dono ligou) |
+| `ANTIGRAVITY_HOME` | `~/.gemini/antigravity-cli` | pasta de dados do Antigravity, lida pelo armazenamento dos motores (medir e limpar logs) |
+| `FREEBUFF_HOME` | `~/.config/manicode` | pasta de dados do Freebuff (chats `fb-*` dos agentes do Cyno) |
 | `BROWSER` / `BROWSER_IDLE_MS` | 1 / 600000 | navegador compartilhado dos agentes e ociosidade até fechar (`0` = nunca) |
 | `ROUTINE_TICK_MS` | 600000 (10 min) | **só para teste**: intervalo do vigia das rotinas (mínimo 1000); a primeira passada vem depois de um intervalo |
 | `BROWSER_BLOCKED_HOSTS` | (vazio) | domínios que o navegador nunca abre (vírgulas) |

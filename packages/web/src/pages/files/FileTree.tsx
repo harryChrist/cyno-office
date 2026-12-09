@@ -293,7 +293,7 @@ function RootSection({ root, activeKey, tabbableKey, onFileClick, onFileOpen }: 
   return (
     <section className={`files-root${root.error ? " files-root--error" : ""}`} data-testid="files-root" data-root={root.id} data-writable={root.writable ? "true" : "false"}>
       <h4 className={`files-root__head${dropping ? " files-root__head--drop" : ""}`} {...(root.error ? {} : drop)}>
-        <button type="button" className="files-root__toggle" aria-expanded={!closed && !root.error} disabled={Boolean(root.error)} onClick={() => store().toggleRoot(root.id)} title={root.path}>
+        <button type="button" className="files-root__toggle" aria-expanded={!closed && !root.error} disabled={Boolean(root.error)} onClick={() => store().toggleRoot(root.id)} title={root.kind === "deliveries" ? "O que os agentes e o Cyno entregaram" : root.path}>
           <span className={`files-node__chevron${closed || root.error ? "" : " files-node__chevron--open"}`} aria-hidden="true">
             <FilesIcon name="chevron" size={12} />
           </span>
@@ -303,7 +303,7 @@ function RootSection({ root, activeKey, tabbableKey, onFileClick, onFileOpen }: 
               só leitura
             </span>
           )}
-          <span className="files-root__path">{shortRootPath(root.path)}</span>
+          <span className="files-root__path">{root.kind === "deliveries" ? "o que foi entregue" : shortRootPath(root.path)}</span>
         </button>
         {writable && (
           <span className="files-root__actions">

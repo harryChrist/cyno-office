@@ -75,7 +75,7 @@ describe("migração dos conectores para a Biblioteca", () => {
     });
     expect(records.find((record) => record.id === "linkedin")).toMatchObject({ toolPrefix: "linkedin", grants: { a: { agentIds: ["clara"] } } });
     expect(records.find((record) => record.id === "linkedin-b")).toMatchObject({ toolPrefix: "linkedin-2", headers: { Authorization: "Bearer li-b" }, grants: { b: { agentIds: ["dora"] } } });
-    expect((await stat(library.file)).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect((await stat(library.file)).mode & 0o777).toBe(0o600);
     expect((await stat(library.iconFile("fake"))).isFile()).toBe(true);
     // Nada liberado a mais: 5 conectores antigos viram 4 (um deles em 2 workspaces).
     expect(result.report).toMatchObject({ before: { connectors: 5, distinct: 4 }, after: { connectors: 4, distinct: 4 } });

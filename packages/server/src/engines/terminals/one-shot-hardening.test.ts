@@ -60,7 +60,7 @@ describe("OpenClaw: arquivos só na pasta de trabalho e configuração fora dela
     const cwd = "/dados/workspaces/w1/agents/a1";
     const file = openclawAgentConfigPath("/dados/platform/engines/openclaw", cwd);
     expect(file.startsWith(`${cwd}${path.sep}`)).toBe(false);
-    expect(file).toMatch(/\/agent-configs\/[0-9a-f]{16}\/openclaw\.json$/);
+    expect(file).toMatch(/[\\/]agent-configs[\\/][0-9a-f]{16}[\\/]openclaw\.json$/);
     expect(openclawAgentConfigPath("/dados/platform/engines/openclaw", cwd)).toBe(file);
     expect(openclawAgentConfigPath("/dados/platform/engines/openclaw", `${cwd}-outro`)).not.toBe(file);
   });

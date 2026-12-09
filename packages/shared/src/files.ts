@@ -16,8 +16,10 @@ import { z } from "zod";
 
 /** Id fixo da raiz "Dados do workspace"; as pastas de trabalho usam o id delas (`WorkFolder.id`). */
 export const FILE_ROOT_DATA = "dados";
+/** A raiz "Entregas": a biblioteca do workspace (e a do Cyno) vista como pastas. Só leitura; não é uma pasta do disco. */
+export const FILE_ROOT_DELIVERIES = "entregas";
 
-export type FileRootKind = "data" | "folder";
+export type FileRootKind = "data" | "folder" | "deliveries";
 
 /** Uma raiz navegável. */
 export type FileRoot = {

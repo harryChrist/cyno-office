@@ -5,8 +5,8 @@ import { ASK_LIMITS, parseAskMarker, parseRequestMarker, type AgentLogEntry, typ
 import { describe, expect, it, vi } from "vitest";
 import { API, useTestApp, type TestApp } from "../../dev/test-app";
 import { useTempDirs } from "../../dev/test-utils";
-import { FAKE_CLI } from "../../engines/terminals/process-terminal.test";
-import { AskLedger, AskRefused } from "./asks";
+import { FAKE_CLI } from "../../engines/terminals/fake-cli-path";
+import { AskLedger } from "./asks";
 import { JsonRecords } from "./records";
 import { WriteQueue } from "../../store/write-queue";
 import { briefingMessage } from "./cyno-requests";
@@ -128,6 +128,33 @@ describe("Cyno: send_request", () => {
     expect((await until(async () => (await toCyno(ctx))[2]))!).not.toContain("is now DONE");
   });
 
+  it("com um próximo passo combinado (when_done), o fim do pedido acorda o Cyno com o resultado", async () => {
+    const ctx = await setup();
+    const send = ctx.app.cyno.tools().find((tool) => tool.name === "send_request")!;
+    await send.call({ workspace: "principal", title: "Post com sequência", brief: "Escrever um post curto sobre café para o LinkedIn com tom leve e revisão.", when_done: "mandar a arte para o Design" });
+    const woken = await until(async () => (await toCyno(ctx))[0]);
+    expect(woken).toContain("A request you sent has just ended");
+    expect(woken).toContain("mandar a arte para o Design");
+  });
+
+  it("o retorno volta para a conversa que enviou, mesmo com outra aberta, e ela fica marcada como novidade", async () => {
+    const ctx = await setup();
+    expect((await sayCyno(ctx, "primeira conversa")).statusCode).toBe(202);
+    await until(async () => (await cynoEntries(ctx)).find((entry) => entry.kind === "chat" && entry.from === "agent"));
+    const list = async () => (await ctx.app.inject({ method: "GET", url: "/api/cyno/conversations" })).json<{ conversations: { id: string; title: string; active: boolean; unread?: boolean }[] }>().conversations;
+    const first = (await list())[0]!.id;
+    expect((await ctx.app.inject({ method: "POST", url: "/api/cyno/new-conversation" })).statusCode).toBe(200);
+    // A ferramenta é chamada com o token da primeira conversa, com a nova aberta.
+    const send = ctx.app.cyno.tools("cyno").find((tool) => tool.name === "send_request")!;
+    await send.call({ workspace: "principal", title: "Post da primeira", brief: "Escrever um post curto sobre café para o LinkedIn com tom leve e revisão.", when_done: "avisar na primeira" });
+    await until(async () => (await toCyno(ctx)).find((text) => text.includes("avisar na primeira")));
+    expect(await cynoEntries(ctx)).toEqual([]);
+    expect((await list()).find((item) => item.id === first)!.unread).toBe(true);
+    const opened = await ctx.app.inject({ method: "POST", url: `/api/cyno/conversations/${first}/open` });
+    expect(opened.json<{ entries: AgentLogEntry[] }>().entries.some((entry) => entry.kind === "status" && parseRequestMarker(entry.message)?.title === "Post da primeira")).toBe(true);
+    expect((await list()).find((item) => item.id === first)!.unread).toBeUndefined();
+  });
+
   it("get_request_status lê o estado por código: não acorda o Maestro nem outro agente", async () => {
     const ctx = await setup();
     const id = await sendOne(ctx);
@@ -187,6 +214,55 @@ describe("Cyno: send_request", () => {
   });
 });
 
+describe("Cyno: criar o trabalho ele mesmo (mesmas ferramentas do Maestro)", () => {
+  const bridge = (ctx: Ctx) => {
+    const use = ctx.app.cyno.tools().find((tool) => tool.name === "use_workspace_tool")!;
+    return (tool: string, args: Record<string, unknown>) => use.call({ workspace: "principal", tool, args } as never);
+  };
+
+  it("abre o pedido sem acordar o Maestro, delega a um agente e o pedido fica acompanhado até concluir", async () => {
+    const ctx = await setup();
+    const call = bridge(ctx);
+    expect((await call("delegate_task", { agent_id: "clara", task: "sem pedido" })).text).toContain("Pass request_id");
+    const opened = await call("open_request", { title: "Post direto", description: "Escrever um post curto sobre café." });
+    const id = /Request ([0-9a-f-]{36}) opened/.exec(opened.text)![1]!;
+    expect(project(ctx, id)).toMatchObject({ origin: "cyno", title: "Post direto" });
+    expect(await toMaestro(ctx)).toHaveLength(0);
+    expect(await messages(ctx)).toHaveLength(0);
+    expect((await call("open_request", { title: "Post direto", description: "de novo" })).text).toContain("already exists");
+    const delegated = await call("delegate_task", { request_id: id, agent_id: "clara", task: "[entregar] o post" });
+    expect(delegated.isError).toBeUndefined();
+    await until(async () => (await requests(ctx)).find((item) => item.projectId === id && item.state === "concluido"), 20_000);
+  });
+
+  it("cria um projeto planejado para depois: ninguém é acionado", async () => {
+    const ctx = await setup();
+    const call = bridge(ctx);
+    const opened = await call("open_request", { title: "Campanha", description: "Planejar a campanha." });
+    const id = /Request ([0-9a-f-]{36}) opened/.exec(opened.text)![1]!;
+    const created = await call("create_project", { request_id: id, release: "later", approval: "skip", tasks: [{ ref: "T1", title: "Texto", briefing: "Escrever o texto", owner: "Clara" }] });
+    expect(created.isError).toBeUndefined();
+    expect(project(ctx, id)!.tasks.map((task) => task.title)).toEqual(["Texto"]);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(await messages(ctx)).toHaveLength(0);
+  });
+});
+
+describe("Cyno: cancel_request em trabalho que não saiu dele", () => {
+  it("com o workspace, lista o que está aberto e cancela um pedido que o dono abriu direto", async () => {
+    const ctx = await setup();
+    const runtime = ctx.app.workspaces.get("principal");
+    const task = runtime.cliMaestro.openExternalRequest({ title: "Pedido do dono", description: "feito direto no Maestro" });
+    const cancel = ctx.app.cyno.tools().find((tool) => tool.name === "cancel_request")!;
+    expect((await cancel.call({ request_id: task.id, reason: "teste" } as never)).text).toContain("Pass `workspace`");
+    const listed = await cancel.call({ workspace: "principal", reason: "teste" } as never);
+    expect(listed.text).toContain("Nothing cancelled");
+    expect(listed.text).toContain(`${task.id}: "Pedido do dono"`);
+    expect((await cancel.call({ workspace: "principal", request_id: task.id, reason: "desisti" } as never)).text).toContain("cancelled in");
+    expect(ctx.store.snapshot().tasks.find((item) => item.id === task.id)).toMatchObject({ status: "failed", outcome: "cancelled" });
+  });
+});
+
 describe("Cyno: message_agent", () => {
   it("fala com o Maestro (conversa, não pedido) e com um agente de time; deixa claro que veio do Cyno; não cria tarefa", async () => {
     const ctx = await setup();
@@ -213,7 +289,7 @@ describe("Cyno: ask_cyno", () => {
     expect(asked).toContain("answer_maestro");
     const answer = await until(async () => (await toMaestro(ctx)).find((text) => text.includes("[Resposta do Cyno à sua pergunta A-0001]")));
     expect(answer).toContain("Use a imagem M-0001 do workspace Design.");
-    expect(answer).toContain("abrir outra");
+    expect(answer).toContain("abra outra");
     // A gravação vai pela fila: espera o arquivo refletir a resposta.
     const savedAsks = async () => JSON.parse(await readFile(path.join(ctx.dataDir, "platform", "asks.json"), "utf8").catch(() => '{"items":[]}')) as { items: AskRecord[] };
     const saved = { items: (await until(async () => ((await savedAsks()).items[0]?.status === "respondido" ? (await savedAsks()).items : undefined)))! };
@@ -239,25 +315,13 @@ describe("Cyno: ask_cyno", () => {
     expect(answer).toContain("eco:");
   });
 
-  it("os limites do servidor chegam ao Maestro como erro com o motivo (e a pergunta barrada não acorda o Cyno)", async () => {
+  it("sem teto: o Maestro pergunta quantas vezes precisar na mesma hora", async () => {
     const ctx = await setup();
-    const runtime = ctx.app.workspaces.get("principal");
-    const maestroTools = runtime.officeTools("maestro");
-    const ask = maestroTools.find((tool) => tool.name === "ask_cyno")!;
-    // O Cyno falso responde cada pergunta pelo texto do turno; fecha-se uma de cada vez, e o teto por hora conta todas.
-    for (let index = 0; index < ASK_LIMITS.perWorkspaceHour; index += 1) {
-      const sent = await ask.call({ question: `pergunta ${index}` });
-      expect(sent.isError).toBeUndefined();
+    const ask = ctx.app.workspaces.get("principal").officeTools("maestro").find((tool) => tool.name === "ask_cyno")!;
+    for (let index = 0; index < 6; index += 1) {
+      expect((await ask.call({ question: `pergunta ${index}` })).isError).toBeUndefined();
       await until(async () => ctx.app.cyno.askList().find((item) => item.message === `pergunta ${index}`)?.status === "respondido");
     }
-    // O erro vira resultado com isError no protocolo MCP; aqui a chamada direta lança com o mesmo texto.
-    const refused = await Promise.resolve()
-      .then(() => ask.call({ question: "mais uma" }))
-      .catch((error: Error) => error);
-    expect(refused).toBeInstanceOf(Error);
-    expect((refused as Error).message).toContain("Limit reached");
-    expect((refused as Error).message).toContain("ask_user");
-    expect(ctx.app.cyno.askList()).toHaveLength(ASK_LIMITS.perWorkspaceHour);
   });
 });
 
@@ -292,33 +356,13 @@ describe("AskLedger", () => {
     return { ledger: new AskLedger(records, () => new Date(now)), advance: (ms: number) => (now += ms), idle: () => queue.idle() };
   }
 
-  it("no máximo N abertas por workspace; responder libera; só uma resposta por pergunta", async () => {
+  it("várias abertas ao mesmo tempo; uma resposta só por pergunta", async () => {
     const { ledger: asks, idle } = await ledger();
     const first = asks.open({ workspace: "a", question: "q1" });
-    asks.open({ workspace: "a", question: "q2" });
-    expect(() => asks.open({ workspace: "a", question: "q3" })).toThrow(AskRefused);
-    expect(() => asks.open({ workspace: "a", question: "q3" })).toThrow(/2 open questions/);
-    // Outro workspace não é afetado.
-    expect(asks.open({ workspace: "b", question: "q" }).id).toBe("A-0003");
+    for (let index = 0; index < 20; index += 1) asks.open({ workspace: "a", question: `q${index + 2}` });
+    expect(asks.list()).toHaveLength(21);
     expect(asks.answer(first.id, "ok")).toMatchObject({ status: "respondido", answer: "ok" });
     expect(asks.answer(first.id, "de novo")).toBeUndefined();
-    expect(asks.open({ workspace: "a", question: "q3" }).id).toBe("A-0004");
-    await idle();
-  });
-
-  it("teto por hora por workspace (continuar a conversa abrindo outra conta) e na plataforma; a hora seguinte libera", async () => {
-    const { ledger: asks, advance, idle } = await ledger();
-    for (let index = 0; index < ASK_LIMITS.perWorkspaceHour; index += 1) asks.answer(asks.open({ workspace: "a", question: `q${index}` }).id, "r");
-    expect(() => asks.open({ workspace: "a", question: "x" })).toThrow(/per hour for this workspace/);
-    // A plataforma toda tem um teto também.
-    let workspace = 0;
-    while (asks.list().filter((ask) => ask.status !== "aberto").length < ASK_LIMITS.perHour) {
-      const id = `w${workspace++}`;
-      asks.answer(asks.open({ workspace: id, question: "q" }).id, "r");
-    }
-    expect(() => asks.open({ workspace: "novo", question: "x" })).toThrow(/platform reached its limit/);
-    advance(61 * 60_000);
-    expect(asks.open({ workspace: "a", question: "depois de uma hora" }).status).toBe("aberto");
     await idle();
   });
 

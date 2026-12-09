@@ -232,6 +232,29 @@ describe("set_agent_model: só quando o usuário pede", () => {
     }
   });
 
+  it("modelo que não existe no motor: erro com as opções e nada muda; os que existem passam", async () => {
+    const withModels: EngineInfo[] = ENGINES.map((info) =>
+      info.engine === "claude" ? { ...info, freeModel: false, models: [{ id: "sonnet" }, { id: "opus" }] } : info,
+    );
+    const { call, read } = await setup({ engines: withModels });
+    const { teamId } = await teamWithAgents(call);
+    const bad = await call("set_agent_model", { team: teamId, model: "opus-9", user_confirmed: true });
+    expect(bad.isError).toBe(true);
+    expect(bad.text).toContain('"opus-9" does not exist');
+    expect(bad.text).toContain("sonnet, opus");
+    expect(read().agents.find((agent) => agent.name === "Bia")!.model).toBe("sonnet");
+    expect((await call("set_agent_model", { team: teamId, model: "opus", user_confirmed: true })).isError).toBeUndefined();
+    expect(read().agents.filter((agent) => agent.teamId === teamId).map((agent) => agent.model)).toEqual(["opus", "opus"]);
+  });
+
+  it("sem lista de modelos do motor (vazia ou texto livre) não bloqueia", async () => {
+    const emptyList: EngineInfo[] = ENGINES.map((info) => (info.engine === "claude" ? { ...info, freeModel: false, models: [] } : info));
+    const { call, read } = await setup({ engines: emptyList });
+    await teamWithAgents(call);
+    expect((await call("set_agent_model", { agent: "Bia", model: "qualquer-coisa", user_confirmed: true })).isError).toBeUndefined();
+    expect(read().agents.find((agent) => agent.name === "Bia")!.model).toBe("qualquer-coisa");
+  });
+
   it("sem user_confirmed, sem alvo, com dois alvos ou sem mudança: nada muda", async () => {
     const { call, tools, read } = await setup();
     await teamWithAgents(call);

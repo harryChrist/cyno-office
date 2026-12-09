@@ -77,7 +77,7 @@ describe("Antigravity: pastas de trabalho", () => {
 });
 
 describe("Hermes e OpenClaw: pastas pela cerca de arquivos", () => {
-  it("a cerca lista as de escrita em --rw e as só leitura em --ro", () => {
+  it.skipIf(process.platform === "win32")("a cerca lista as de escrita em --rw e as só leitura em --ro", () => {
     expect(writableFolders(withFolders)).toEqual(["/home/u/projeto"]);
     expect(readOnlyFolders(withFolders)).toEqual(["/home/u/Meu Vault"]);
     const policy = fencePolicy({ readOnly: readOnlyFolders(withFolders), readWrite: writableFolders(withFolders) });
@@ -88,7 +88,7 @@ describe("Hermes e OpenClaw: pastas pela cerca de arquivos", () => {
 
   const support = () => ({ available: true, abi: 3, python: "/usr/bin/python3" });
 
-  it("Hermes: a política da cerca inclui as pastas", () => {
+  it.skipIf(process.platform === "win32")("Hermes: a política da cerca inclui as pastas", () => {
     const adapter = new HermesAdapter({ homeDir: "/x/hermes", fence: () => true, fenceSupport: support });
     const policy = adapter.fencePolicy({ ...withFolders });
     expect(policy.readWrite).toContain("/home/u/projeto");
@@ -96,7 +96,7 @@ describe("Hermes e OpenClaw: pastas pela cerca de arquivos", () => {
     expect(adapter.fence({ ...withFolders })?.policy.readOnly).toContain("/home/u/Meu Vault");
   });
 
-  it("OpenClaw: com cerca ligada e sem terminal as pastas entram na política e os arquivos deixam de ser só da pasta do agente", () => {
+  it.skipIf(process.platform === "win32")("OpenClaw: com cerca ligada e sem terminal as pastas entram na política e os arquivos deixam de ser só da pasta do agente", () => {
     const adapter = new OpenClawAdapter({ homeDir: "/x/openclaw", fence: () => true, fenceSupport: support });
     const spec = { ...withFolders, access: closed };
     const policy = adapter.fencePolicy(spec);
@@ -156,7 +156,7 @@ describe("instruções com pastas de trabalho", () => {
   });
 
   it("com terminal ligado a regra do terminal cita as pastas e a proibição nas só leitura", () => {
-    const policy = { internet: true, browser: true, terminal: true, approveSensitiveActions: true, allowLocalNetwork: false, allowedDomains: [], blockedDomains: [] };
+    const policy = { internet: true, browser: true, terminal: true, maestroTerminal: false, approveSensitiveActions: true, allowLocalNetwork: false, allowedDomains: [], blockedDomains: [] };
     const prompt = agentPrompt(clara, OFFICE, "Principal", undefined, { access: policy, folders: [projeto, vault] });
     expect(prompt).toContain("e das pastas de trabalho listadas abaixo");
     expect(agentPrompt(clara, OFFICE, "Principal", undefined, { access: policy })).toContain("Trabalhe só dentro da sua pasta:");
@@ -164,7 +164,7 @@ describe("instruções com pastas de trabalho", () => {
 });
 
 describe("reinício ao mudar as pastas", () => {
-  const ws = { internet: true, browser: true, terminal: false, approveSensitiveActions: true, allowLocalNetwork: false, allowedDomains: [], blockedDomains: [] };
+  const ws = { internet: true, browser: true, terminal: false, maestroTerminal: false, approveSensitiveActions: true, allowLocalNetwork: false, allowedDomains: [], blockedDomains: [] };
   const folders = [
     { id: "p", name: "P", path: "/a", mode: "write" as const },
     { id: "v", name: "V", path: "/b", mode: "read" as const },

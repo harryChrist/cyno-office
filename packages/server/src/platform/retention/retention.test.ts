@@ -3,8 +3,8 @@ import path from "node:path";
 import { DEFAULT_RETENTION, RETENTION_CLEANUP_PATH, RETENTION_PATH, type RetentionResponse } from "@cyno/shared";
 import { describe, expect, it } from "vitest";
 import { useTestApp } from "../../dev/test-app";
-import { useTempDirs } from "../../dev/test-utils";
-import { claudeProjectDirName, RetentionService } from "./retention";
+import { canSymlink, useTempDirs } from "../../dev/test-utils";
+import { claudeProjectDirName, deletedWorkspaceDate, RetentionService } from "./retention";
 
 const tempDir = useTempDirs();
 const setupApp = useTestApp();
@@ -64,7 +64,7 @@ async function setup() {
   const outsideFile = await file(path.join(outside, `${OLD}.jsonl`), "fora", 400);
   const linkedAgent = path.join(dataDir, "workspaces", "lab", "agents", "ligado");
   await mkdir(linkedAgent, { recursive: true });
-  await symlink(outside, path.join(projects, claudeProjectDirName(linkedAgent)!));
+  if (canSymlink) await symlink(outside, path.join(projects, claudeProjectDirName(linkedAgent)!));
   const forgotten: string[] = [];
   // A pasta da conversa velha (subagentes) também é velha (o mtime da pasta conta).
   for (const dir of [path.join(ours, OLD_DIR, "subagents"), path.join(ours, OLD_DIR)]) {
@@ -85,9 +85,10 @@ async function setup() {
 
 describe("retenção do histórico", () => {
   it("nome da pasta do Claude Code: o caminho com tudo que não é letra/dígito trocado por '-'", () => {
-    expect(claudeProjectDirName("/home/usuario/cyno/data/workspaces/laboratorio/agents/maestro")).toBe("-home-usuario-cyno-data-workspaces-laboratorio-agents-maestro");
-    expect(claudeProjectDirName("/a/b.c_d e")).toBe("-a-b-c-d-e");
-    expect(claudeProjectDirName(`/${"x".repeat(300)}`)).toBeUndefined();
+    const rootPrefix = path.resolve("/").replace(/[^a-zA-Z0-9]/g, "-");
+    expect(claudeProjectDirName(path.resolve("/home/usuario/cyno/data/workspaces/laboratorio/agents/maestro"))).toBe(`${rootPrefix}home-usuario-cyno-data-workspaces-laboratorio-agents-maestro`);
+    expect(claudeProjectDirName(path.resolve("/a/b.c_d e"))).toBe(`${rootPrefix}a-b-c-d-e`);
+    expect(claudeProjectDirName(path.resolve(`/${"x".repeat(300)}`))).toBeUndefined();
   });
 
   it("apaga só conversas velhas das pastas dos nossos agentes (nunca a sessão atual) e logs velhos de tarefas inativas", async () => {
@@ -162,10 +163,10 @@ describe("retenção do histórico", () => {
     expect(service.settings()).toEqual(DEFAULT_RETENTION);
     await service.update({ logsDays: 30 });
     const saved = JSON.parse(await readFile(path.join(dataDir, "settings.json"), "utf8")) as { retention: unknown };
-    expect(saved.retention).toEqual({ transcriptsDays: 7, logsDays: 30, approvalsLiveDays: 7 });
+    expect(saved.retention).toEqual({ transcriptsDays: 7, logsDays: 30, approvalsLiveDays: 7, avulsasDays: 0, deletedWorkspacesDays: 7 });
     const reloaded = make();
     await reloaded.load();
-    expect(reloaded.settings()).toEqual({ transcriptsDays: 7, logsDays: 30, approvalsLiveDays: 7 });
+    expect(reloaded.settings()).toEqual({ transcriptsDays: 7, logsDays: 30, approvalsLiveDays: 7, avulsasDays: 0, deletedWorkspacesDays: 7 });
     await expect(reloaded.update({ logsDays: -1 })).rejects.toThrow();
 
     const snapshot = await reloaded.snapshot();
@@ -180,7 +181,7 @@ describe("retenção do histórico", () => {
     await writeFile(path.join(dataDir, "settings.json"), JSON.stringify({ retention: { transcriptsDays: 3, logsDays: 30 } }), "utf8");
     const service = make();
     await service.load();
-    expect(service.settings()).toEqual({ transcriptsDays: 3, logsDays: 30, approvalsLiveDays: 7 });
+    expect(service.settings()).toEqual({ transcriptsDays: 3, logsDays: 30, approvalsLiveDays: 7, avulsasDays: 0, deletedWorkspacesDays: 7 });
     const changes: [number, number][] = [];
     service.onChange((settings, before) => changes.push([before.approvalsLiveDays, settings.approvalsLiveDays]));
     await service.update({ approvalsLiveDays: 30 });
@@ -189,6 +190,121 @@ describe("retenção do histórico", () => {
     const saved = JSON.parse(await readFile(path.join(dataDir, "settings.json"), "utf8")) as { retention: { approvalsLiveDays: number } };
     expect(saved.retention.approvalsLiveDays).toBe(0);
     await expect(service.update({ approvalsLiveDays: -1 })).rejects.toThrow();
+  });
+});
+
+describe("tarefas avulsas terminadas (ajuste avulsasDays)", () => {
+  it("0 (o padrão) não chama a limpeza; maior que 0 chama uma vez por workspace com o prazo; falha de um não trava os outros", async () => {
+    const { dataDir } = await setup();
+    await mkdir(path.join(dataDir, "workspaces", "outro"), { recursive: true });
+    const calls: [string, number][] = [];
+    const make = () =>
+      new RetentionService({
+        dataDir,
+        activeTaskIds: () => new Set(),
+        cleanAvulsas: async (ws, days) => {
+          calls.push([ws, days]);
+          if (ws === "lab") throw new Error("disco cheio");
+          return { deleted: 2, archivedDeleted: 1 };
+        },
+        now: () => NOW,
+        log: silent,
+      });
+    const service = make();
+    await service.load();
+    expect(service.settings().avulsasDays).toBe(0);
+    await service.cleanup();
+    expect(calls).toEqual([]);
+
+    await service.update({ avulsasDays: 30 });
+    await service.cleanup();
+    expect(calls.sort()).toEqual([["lab", 30], ["outro", 30]]);
+    // O ajuste fica gravado e volta ao reabrir; valor inválido é recusado.
+    const reloaded = make();
+    await reloaded.load();
+    expect(reloaded.settings().avulsasDays).toBe(30);
+    await expect(reloaded.update({ avulsasDays: -1 })).rejects.toThrow();
+    await expect(reloaded.update({ avulsasDays: 400 })).rejects.toThrow();
+    await reloaded.update({ avulsasDays: 0 });
+    calls.length = 0;
+    await reloaded.cleanup();
+    expect(calls).toEqual([]);
+  });
+});
+
+describe("workspaces excluídos (ajuste deletedWorkspacesDays)", () => {
+  /** Pastas na lixeira: uma de 14 dias, uma de 3, e coisas que NUNCA podem ser apagadas (nome fora do padrão, arquivo solto). */
+  async function trash() {
+    const dataDir = path.join(await tempDir(), "data");
+    await mkdir(dataDir, { recursive: true });
+    const make = () => new RetentionService({ dataDir, activeTaskIds: () => new Set(), now: () => NOW, log: silent });
+    const dir = path.join(dataDir, "excluidos", "workspaces");
+    const folders = {
+      old: path.join(dir, "velho-2026-10-25T12-00-00-000Z"),
+      recent: path.join(dir, "novo-2026-11-05T12-00-00-000Z"),
+      stray: path.join(dir, "sem-carimbo"),
+      loose: path.join(dir, "solto-2020-01-01T00-00-00-000Z.txt"),
+    };
+    // A data de modificação é nova de propósito: quem vale é o carimbo no nome (a cópia do Windows zera o mtime).
+    await file(path.join(folders.old, "office.json"), "{}", 0);
+    await file(path.join(folders.old, "tasks", "a.json"), "{}", 0);
+    await file(path.join(folders.recent, "office.json"), "{}", 0);
+    await file(path.join(folders.stray, "x.json"), "{}", 400);
+    await file(folders.loose, "x", 400);
+    return { dataDir, make, folders };
+  }
+
+  it("o padrão são 7 dias: apaga a pasta mais velha pelo carimbo do nome e conta o que saiu; o resto fica", async () => {
+    const { make, folders } = await trash();
+    const service = make();
+    await service.load();
+    expect(service.settings().deletedWorkspacesDays).toBe(7);
+    expect((await service.snapshot()).usage.deletedWorkspaces.files).toBe(3);
+    const result = await service.cleanup();
+    expect(result.deletedWorkspaces).toEqual({ bytes: 4, files: 2 });
+    expect(await exists(folders.old)).toBe(false);
+    expect(await exists(folders.recent)).toBe(true);
+    expect(await exists(folders.stray)).toBe(true);
+    expect(await exists(folders.loose)).toBe(true);
+    expect((await service.snapshot()).usage.deletedWorkspaces.files).toBe(1);
+  });
+
+  it("0 = nunca apaga; o prazo muda a limpeza, fica gravado e valor fora da faixa é recusado", async () => {
+    const { make, folders } = await trash();
+    const service = make();
+    await service.load();
+    await service.update({ deletedWorkspacesDays: 0 });
+    await service.cleanup();
+    expect(await exists(folders.old)).toBe(true);
+
+    await service.update({ deletedWorkspacesDays: 2 });
+    const reloaded = make();
+    await reloaded.load();
+    expect(reloaded.settings().deletedWorkspacesDays).toBe(2);
+    await reloaded.cleanup();
+    expect(await exists(folders.old)).toBe(false);
+    expect(await exists(folders.recent)).toBe(false);
+    expect(await exists(folders.stray)).toBe(true);
+    await expect(reloaded.update({ deletedWorkspacesDays: -1 })).rejects.toThrow();
+    await expect(reloaded.update({ deletedWorkspacesDays: 4000 })).rejects.toThrow();
+  });
+
+  it("sem a pasta excluidos a limpeza segue normal", async () => {
+    const dataDir = path.join(await tempDir(), "data");
+    await mkdir(dataDir, { recursive: true });
+    const service = new RetentionService({ dataDir, activeTaskIds: () => new Set(), now: () => NOW, log: silent });
+    await service.load();
+    expect((await service.cleanup()).deletedWorkspaces).toEqual({ bytes: 0, files: 0 });
+  });
+});
+
+describe("deletedWorkspaceDate", () => {
+  it("lê o carimbo que o gerenciador põe no nome e ignora nomes fora do padrão", () => {
+    expect(deletedWorkspaceDate("instagram-2026-11-29T12-34-56-789Z")).toBe(Date.parse("2026-11-29T12:34:56.789Z"));
+    expect(deletedWorkspaceDate("meu-workspace-com-hifen-2026-01-02T00-00-00-000Z")).toBe(Date.parse("2026-01-02T00:00:00.000Z"));
+    expect(deletedWorkspaceDate("instagram")).toBeUndefined();
+    expect(deletedWorkspaceDate("2026-11-29T12-34-56-789Z")).toBeUndefined();
+    expect(deletedWorkspaceDate("instagram-2026-13-45T99-99-99-999Z")).toBeUndefined();
   });
 });
 
@@ -201,9 +317,13 @@ describe("API /api/settings/retention", () => {
 
     expect((await app.inject({ method: "PATCH", url: RETENTION_PATH, payload: { logsDays: "muito" } })).statusCode).toBe(400);
     expect((await app.inject({ method: "PATCH", url: RETENTION_PATH, payload: { outra: 1 } })).statusCode).toBe(400);
+    expect((await app.inject({ method: "PATCH", url: RETENTION_PATH, payload: { avulsasDays: -5 } })).statusCode).toBe(400);
+    const avulsas = await app.inject({ method: "PATCH", url: RETENTION_PATH, payload: { avulsasDays: 90 } });
+    expect(avulsas.json<RetentionResponse>().settings.avulsasDays).toBe(90);
+    await app.inject({ method: "PATCH", url: RETENTION_PATH, payload: { avulsasDays: 0 } });
     const patched = await app.inject({ method: "PATCH", url: RETENTION_PATH, payload: { transcriptsDays: 3 } });
     expect(patched.statusCode).toBe(200);
-    expect(patched.json<RetentionResponse>().settings).toEqual({ transcriptsDays: 3, logsDays: 90, approvalsLiveDays: 7 });
+    expect(patched.json<RetentionResponse>().settings).toEqual({ transcriptsDays: 3, logsDays: 90, approvalsLiveDays: 7, avulsasDays: 0, deletedWorkspacesDays: 7 });
 
     const cleaned = await app.inject({ method: "POST", url: RETENTION_CLEANUP_PATH });
     expect(cleaned.statusCode).toBe(200);

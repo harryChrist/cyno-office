@@ -1,3 +1,5 @@
+import type { MediaService } from "../workspace/media/media-service";
+import { PLAN_APPROVAL_SETTINGS_PATH, updatePlanApprovalBodySchema, type PlanApprovalSettings } from "@cyno/shared";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { Services } from "../workspace/office";
 import type { WorkspaceManager } from "../platform/workspaces/manager";
@@ -9,7 +11,7 @@ import { registerAgentRoutes } from "./agents";
 import { registerAgentRulesRoutes, registerBrainOrganizeRoute, registerBrainRoutes } from "./brains";
 import { registerBrowserRoutes } from "./browser";
 import { registerFileRoutes } from "./files";
-import { registerScriptRoutes } from "./scripts";
+import { registerCommandRoutes } from "./commands";
 import { registerCalendarRoutes } from "./calendar";
 import { registerConnectorRoutes } from "./connectors";
 import { registerForYouRoutes, registerForYouTypeRoutes } from "./for-you";
@@ -44,7 +46,7 @@ export const WORKSPACE_PREFIX = "/api/w/:ws";
  * Todas as rotas de um workspace ficam em /api/w/:ws/... Um hook resolve o workspace antes de
  * qualquer validação: workspace inexistente -> 404 { error: 'Workspace "x" não encontrado' }.
  */
-export function registerWorkspaceScopedRoutes(app: FastifyInstance, manager: WorkspaceManager, now: () => Date = () => new Date()): void {
+export function registerWorkspaceScopedRoutes(app: FastifyInstance, manager: WorkspaceManager, now: () => Date = () => new Date(), cynoLibrary?: MediaService): void {
   registerPlatformRoutineRoutes(app, manager);
   // Medidor de espaço em disco: cache em memória, só mede quando a tela pede.
   const diskMeter = new DiskMeter();
@@ -72,6 +74,11 @@ export function registerWorkspaceScopedRoutes(app: FastifyInstance, manager: Wor
       registerForYouRoutes(scope, servicesOf);
       registerForYouTypeRoutes(scope, (request) => runtimeOf(request).forYouTypes);
       registerPlanRoutes(scope, (request) => runtimeOf(request).plans);
+      scope.get(PLAN_APPROVAL_SETTINGS_PATH, async (request): Promise<PlanApprovalSettings> => manager.planApproval(runtimeOf(request).id));
+      scope.put(PLAN_APPROVAL_SETTINGS_PATH, async (request): Promise<PlanApprovalSettings> => {
+        const { rule } = updatePlanApprovalBodySchema.parse(request.body ?? {});
+        return manager.setPlanApproval(runtimeOf(request).id, rule);
+      });
       registerBrainRoutes(scope, (request) => runtimeOf(request).brain);
       registerAgentRulesRoutes(scope, runtimeOf);
       registerBrainOrganizeRoute(scope, runtimeOf);
@@ -83,7 +90,7 @@ export function registerWorkspaceScopedRoutes(app: FastifyInstance, manager: Wor
       registerWorkspaceReportRoutes(scope, runtimeOf);
       registerWorkspaceRetroRoutes(scope, runtimeOf);
       registerWorkspaceTimelineRoutes(scope, runtimeOf);
-      registerMediaRoutes(scope, runtimeOf, manager);
+      registerMediaRoutes(scope, runtimeOf, manager, cynoLibrary);
       registerBoardRoutes(scope, runtimeOf, () => app.boardShares);
       registerBoardShareRoutes(scope, runtimeOf, () => app.boardShares);
       registerStorageRoutes(scope, runtimeOf, manager, diskMeter);
@@ -104,7 +111,7 @@ export function registerWorkspaceScopedRoutes(app: FastifyInstance, manager: Wor
       registerActivityRoutes(scope, (request) => path.join(runtimeOf(request).store.paths.root, "activity"));
       registerConnectorRoutes(scope, (request) => runtimeOf(request).connectors);
       registerBrowserRoutes(scope, (request) => runtimeOf(request).browser);
-      registerScriptRoutes(scope, (request) => runtimeOf(request).scripts);
+      registerCommandRoutes(scope, runtimeOf);
       registerFileRoutes(scope, (request) => runtimeOf(request).files);
     },
     { prefix: WORKSPACE_PREFIX },

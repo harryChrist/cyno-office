@@ -150,7 +150,8 @@ export async function runEngineTest(options: EngineTestOptions): Promise<EngineT
   } catch (error) {
     return finish({ ok: false, error: describeTestFailure(errorMessage(error), options.engine) });
   } finally {
-    await rm(cwd, { recursive: true, force: true }).catch(() => undefined);
+    // No Windows a pasta fica presa até o processo terminar de sair: insiste antes de desistir.
+    await rm(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }).catch(() => undefined);
   }
 }
 

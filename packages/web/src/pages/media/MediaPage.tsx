@@ -1,4 +1,4 @@
-import type { AppRun, Avatar, MediaItem } from "@cyno/shared";
+import { CYNO_LIBRARY_ID, type AppRun, type Avatar, type MediaItem } from "@cyno/shared";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import { describeError } from "../../api/client";
 import { useLibraryAppsStore } from "../../store/libraryAppsStore";
@@ -84,7 +84,11 @@ const SCOPE_OPTIONS = [
   { id: "este", long: "Este workspace", short: "Este" },
   { id: "outro", long: "Outro workspace", short: "Outro" },
   { id: "todos", long: "Todos", short: "Todos" },
+  { id: "cyno", long: "Cyno", short: "Cyno" },
 ] as const;
+
+/** "Outro" e "Todos" precisam de outro workspace; "Este" e "Cyno" sempre existem. */
+const needsOthers = (scope: Scope) => scope === "outro" || scope === "todos";
 
 function MediaView() {
   const items = useMediaStore((state) => state.items);
@@ -99,15 +103,15 @@ function MediaView() {
   const projects = useWorkStore((state) => state.projects);
 
   const names = useMemo(() => new Map(workspaces?.map((workspace) => [workspace.id, workspace.name]) ?? []), [workspaces]);
-  const workspaceName = (id: string) => names.get(id) ?? id;
+  const workspaceName = (id: string) => (id === CYNO_LIBRARY_ID ? "Cyno" : (names.get(id) ?? id));
   const currentName = workspaceName(currentId);
   const others = useMemo(() => (workspaces ?? []).filter((workspace) => workspace.id !== currentId), [workspaces, currentId]);
 
   const [saved] = useState(loadScope);
   const [scopeRaw, setScopeRaw] = useState<Scope>(saved.scope);
   const [otherRaw, setOtherRaw] = useState<string | null>(saved.other);
-  // Sem outro workspace, só existe "Este workspace"; o "outro" salvo que sumiu cai no primeiro que existe.
-  const scope: Scope = others.length === 0 ? "este" : scopeRaw;
+  // Sem outro workspace, "Outro" e "Todos" não existem; o "outro" salvo que sumiu cai no primeiro que existe.
+  const scope: Scope = others.length === 0 && needsOthers(scopeRaw) ? "este" : scopeRaw;
   const otherId = (otherRaw && others.some((workspace) => workspace.id === otherRaw) ? otherRaw : others[0]?.id) ?? null;
   // O escopo responde na hora ao clique (a escolha é guardada já); a lista só troca quando a nova chegou.
   const setScope = (next: Scope, other: string | null = otherId) => {
@@ -143,7 +147,9 @@ function MediaView() {
     if (!useLibraryAppsStore.getState().listing) void useLibraryAppsStore.getState().load();
   }, []);
 
-  const remoteIds = useMemo(() => (scope === "outro" && otherId ? [otherId] : scope === "todos" ? others.map((workspace) => workspace.id) : []), [scope, otherId, others]);
+  const remoteIds = useMemo(() => (scope === "cyno" ? [CYNO_LIBRARY_ID] : scope === "outro" && otherId ? [otherId] : scope === "todos" ? others.map((workspace) => workspace.id) : []), [scope, otherId, others]);
+  // Só "Este" e "Todos" mostram a biblioteca deste workspace.
+  const withOwn = scope === "este" || scope === "todos";
   const remote = useRemoteMedia(remoteIds);
 
   // Esquenta os outros workspaces (poucos e leves: só a lista de metadados) para "Outro" e "Todos" abrirem na hora.
@@ -157,13 +163,13 @@ function MediaView() {
   }, [othersKey]);
 
   // O que a tela mostra: o escopo pedido quando já está pronto; senão, o último que ficou pronto (esmaecido) até o novo chegar.
-  const ownLoading = scope !== "outro" && items === null && error === null;
+  const ownLoading = withOwn && items === null && error === null;
   const ready = !remote.pending && !ownLoading;
   const current = useMemo<View>(() => {
-    const own = scope === "outro" ? [] : (items ?? []).map((item) => ({ ws: currentId, item }));
+    const own = withOwn ? (items ?? []).map((item) => ({ ws: currentId, item })) : [];
     const other = Object.entries(remote.items).flatMap(([ws, list]) => list.map((item) => ({ ws, item })));
     return { key: scopeKey(scope, otherId), scope, located: [...own, ...other], agents: remote.agents, avatars: remote.avatars };
-  }, [scope, otherId, items, currentId, remote.items, remote.agents, remote.avatars]);
+  }, [scope, withOwn, otherId, items, currentId, remote.items, remote.agents, remote.avatars]);
   const [held, setHeld] = useState<View | null>(null);
   if (ready && held !== current) setHeld(current);
   const view = ready ? current : (held ?? current);
@@ -423,7 +429,7 @@ function MediaView() {
   // ---------- Cabeçalho e conteúdo ----------
   const visible = shown.length;
   const showToolbar = !(scope === "este" && ownEmpty);
-  const heading = scope === "este" ? currentName : scope === "outro" ? (otherId ? workspaceName(otherId) : "Outro workspace") : "Todos";
+  const heading = scope === "este" ? currentName : scope === "cyno" ? "Cyno" : scope === "outro" ? (otherId ? workspaceName(otherId) : "Outro workspace") : "Todos";
 
   const onScopeKey = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
@@ -431,7 +437,7 @@ function MediaView() {
     const step = event.key === "ArrowRight" ? 1 : -1;
     for (let i = 1; i <= SCOPE_OPTIONS.length; i++) {
       const option = SCOPE_OPTIONS[(index + step * i + SCOPE_OPTIONS.length * 2) % SCOPE_OPTIONS.length]!;
-      if (option.id !== "este" && others.length === 0) continue;
+      if (needsOthers(option.id) && others.length === 0) continue;
       chooseScope(option.id);
       root.current?.querySelector<HTMLElement>(`[data-testid="media-scope-${option.id === "este" ? "este" : option.id}"]`)?.focus();
       return;
@@ -500,8 +506,8 @@ function MediaView() {
       return (
         <div className="md-empty" data-testid="media-empty-remote">
           <MIcon name="image" size={30} />
-          <h3>{view.scope === "outro" ? `${workspaceName(otherId ?? "")} ainda não tem mídia` : "Ainda não há mídia nos outros workspaces"}</h3>
-          <p>Quando os agentes de lá guardarem imagens e vídeos, eles aparecem aqui para você ver e trazer.</p>
+          <h3>{view.scope === "cyno" ? "O Cyno ainda não criou arquivos" : view.scope === "outro" ? `${workspaceName(otherId ?? "")} ainda não tem mídia` : "Ainda não há mídia nos outros workspaces"}</h3>
+          <p>{view.scope === "cyno" ? "Peça um documento, uma imagem ou uma planilha no chat dele: aparece aqui para você ver e trazer." : "Quando os agentes de lá guardarem imagens e vídeos, eles aparecem aqui para você ver e trazer."}</p>
         </div>
       );
     }
@@ -606,11 +612,11 @@ function MediaView() {
                 aria-checked={scope === option.id}
                 tabIndex={scope === option.id ? 0 : -1}
                 className="md-scope__opt"
-                disabled={option.id !== "este" && others.length === 0}
+                disabled={needsOthers(option.id) && others.length === 0}
                 onClick={() => chooseScope(option.id)}
                 onKeyDown={(event) => onScopeKey(event, index)}
                 data-testid={`media-scope-${option.id}`}
-                title={option.id === "este" ? currentName : others.length === 0 ? "Só existe este workspace" : undefined}
+                title={option.id === "este" ? currentName : option.id === "cyno" ? "O que o Cyno criou" : others.length === 0 ? "Só existe este workspace" : undefined}
               >
                 <span className="md-scope__long">{option.long}</span>
                 <span className="md-scope__short">{option.short}</span>

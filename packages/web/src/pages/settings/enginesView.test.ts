@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { EngineCard, type EngineCardProps } from "./EnginesPanel";
-import { canUseAsDefault, defaultsWithEngine, engineDefaultFor, enginePathLine, engineStateBadge, engineTestLine, engineVersionLine, loginInstruction } from "./enginesView";
+import { canUseAsDefault, defaultsWithEngine, engineDefaultFor, enginePathLine, engineStateBadge, engineTestLine, engineVersionLine, loginInstruction, staleModelLines } from "./enginesView";
 
 const NOW = Date.parse("2026-11-12T15:00:00Z");
 
@@ -119,5 +119,23 @@ describe("cartão de motor", () => {
     expect(html).toContain("Editar em Modelos padrão");
     expect(html).toContain("Como entrar");
     expect(html).toContain("O Cyno nunca toca na sua senha");
+  });
+});
+
+describe("staleModelLines", () => {
+  it("sem modelo sumido, nada", () => {
+    expect(staleModelLines({})).toEqual([]);
+    expect(staleModelLines({ staleModels: [] })).toEqual([]);
+  });
+
+  it("uma linha por agente, com a sugestão, e o resto resumido", () => {
+    const item = (agent: string, suggestion?: string) => ({ agent, workspace: "Principal", model: "gemini-3.8-flash-medium", ...(suggestion ? { suggestion } : {}) });
+    expect(staleModelLines({ staleModels: [item("Bia", "gemini-3.9-flash-medium"), item("Leo")] })).toEqual([
+      "Bia (Principal) usa gemini-3.8-flash-medium; o parecido que existe agora é gemini-3.9-flash-medium.",
+      "Leo (Principal) usa gemini-3.8-flash-medium; não há um parecido na lista.",
+    ]);
+    const many = staleModelLines({ staleModels: ["A", "B", "C", "D", "E"].map((name) => item(name)) });
+    expect(many).toHaveLength(4);
+    expect(many[3]).toBe("E mais 2.");
   });
 });

@@ -1,6 +1,9 @@
 import { execFile } from "node:child_process";
-import { ENGINE_LABELS, type EngineInfo, type EngineModel, type FreebuffModel } from "@cyno/shared";
+import { accessSync, constants as fsConstants, statSync } from "node:fs";
+import { ENGINE_LABELS, type EngineInfo, type EngineModel, type FreebuffModel, type SupportedEngineId } from "@cyno/shared";
+import { executableCandidates, isWindows, readPathEnv } from "../../platform/os";
 import { errorMessage } from "../../util/text";
+import { privateBinaryCandidates } from "../install/recipes";
 import { sanitizeChildEnv } from "./env";
 import { findExecutable, npmPackageVersion } from "./engine-status";
 
@@ -14,16 +17,66 @@ import { findExecutable, npmPackageVersion } from "./engine-status";
 /** Roda um comando curto e devolve a saída (nunca lança). */
 export type EngineProbe = (command: string, args: string[], timeoutMs: number, env?: Record<string, string>) => Promise<{ ok: boolean; stdout: string; error?: string; timedOut?: boolean }>;
 
+export type EngineBinary = { command: string; prefixArgs?: string[] | undefined };
+
 export type EngineBinaries = {
-  claude: { command: string; prefixArgs?: string[] };
-  gemini: { command: string; prefixArgs?: string[] };
+  claude: EngineBinary;
+  gemini: EngineBinary;
 };
+
+function isExecutableSync(file: string, platform: NodeJS.Platform = process.platform): boolean {
+  try {
+    if (!statSync(file).isFile()) return false;
+    accessSync(file, isWindows(platform) ? fsConstants.F_OK : fsConstants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Cópia privada instalada pelo Cyno em `DATA_DIR/platform/engines/<motor>/`, se existir e for executável. */
+export function findPrivateEngineBinary(
+  dataDir: string,
+  engine: SupportedEngineId,
+  candidates?: readonly string[],
+  options: { platform?: NodeJS.Platform; env?: NodeJS.ProcessEnv } = {},
+): string | undefined {
+  const platform = options.platform ?? process.platform;
+  const env = options.env ?? process.env;
+  for (const candidate of candidates ?? privateBinaryCandidates(dataDir, engine, platform)) {
+    for (const variant of executableCandidates(candidate, env, platform)) {
+      if (isExecutableSync(variant, platform)) return variant;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Ponto único de resolução do binário de `claude` e `gemini` (usado por detecção de versão,
+ * adaptadores, poller de cota e login):
+ * 1. caminho explicitamente salvo na tela (`configured`), se houver;
+ * 2. cópia privada instalada pelo Cyno (`DATA_DIR/platform/engines/<motor>/`), se existir;
+ * 3. comando base (variável de ambiente `CLAUDE_BIN`/`AGY_BIN` ou padrão da máquina).
+ */
+export function resolveEngineBinary(
+  engine: SupportedEngineId,
+  options: { dataDir: string; base: EngineBinary; configured?: string; privateCandidates?: readonly string[]; platform?: NodeJS.Platform; env?: NodeJS.ProcessEnv },
+): EngineBinary {
+  if (options.configured) return { command: options.configured };
+  const privateBin = findPrivateEngineBinary(options.dataDir, engine, options.privateCandidates, {
+    ...(options.platform ? { platform: options.platform } : {}),
+    ...(options.env ? { env: options.env } : {}),
+  });
+  if (privateBin) return { command: privateBin };
+  return options.base;
+}
 
 /** Apelidos do Claude Code para o seletor (o campo aceita qualquer modelo/alias da CLI). */
 export const CLAUDE_MODEL_ALIASES: EngineModel[] = [
   { id: "haiku", label: "Haiku" },
   { id: "sonnet", label: "Sonnet" },
   { id: "opus", label: "Opus" },
+  { id: "fable", label: "Fable" },
 ];
 
 const VERSION_TIMEOUT_MS = 5000;
@@ -32,7 +85,7 @@ const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:[\]-]*$/;
 
 export const defaultProbe: EngineProbe = (command, args, timeoutMs, env) =>
   new Promise((resolve) => {
-    execFile(command, args, { timeout: timeoutMs, env: sanitizeChildEnv(process.env, env), maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
+    execFile(command, args, { timeout: timeoutMs, env: sanitizeChildEnv(process.env, env), maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (error, stdout) => {
       if (error) resolve({ ok: false, stdout: String(stdout ?? ""), error: (error as NodeJS.ErrnoException).code === "ENOENT" ? `comando ${command} não encontrado` : errorMessage(error), ...((error as { killed?: boolean }).killed === true ? { timedOut: true } : {}) });
       else resolve({ ok: true, stdout: String(stdout) });
     });
@@ -74,7 +127,7 @@ export async function detectEngines(binaries: EngineBinaries, probe: EngineProbe
   const agyVersion = version(agy);
   const freebuffInfo: EngineInfo[] = [];
   if (freebuff) {
-    const found = await findExecutable(freebuff.command, freebuff.pathEnv ?? process.env.PATH ?? "", freebuff.homeDir);
+    const found = await findExecutable(freebuff.command, freebuff.pathEnv ?? readPathEnv(process.env), freebuff.homeDir);
     const freebuffVersion = found ? await npmPackageVersion(found, "freebuff") : undefined;
     freebuffInfo.push({
       engine: "freebuff",

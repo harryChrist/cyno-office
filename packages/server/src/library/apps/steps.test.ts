@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { isInside, resolveInside } from "./paths";
+import { availMemMB, whichInPath } from "./requirements";
 import { appEnvironment, defaultExecutors, isForbiddenBinary, NeedsOwnerError, realExec, stepEnvironment, type ExecFn, type StepContext } from "./steps";
 
 const dirs: string[] = [];
@@ -99,7 +100,7 @@ describe("passos da receita", () => {
       await defaultExecutors["download-runtime"]({ run: "download-runtime", runtime: "uv" }, ctx);
       expect(calls[0]!.file).toBe("tar");
       expect(calls[0]!.args).toEqual(["-xf", path.join(runtimesRoot, "uv", "uv.tar.gz.download"), "--strip-components=1", "-C", path.join(runtimesRoot, "uv", "bin")]);
-      expect((await stat(path.join(runtimesRoot, "uv", "bin", "uv"))).mode & 0o111).not.toBe(0);
+      if (process.platform !== "win32") expect((await stat(path.join(runtimesRoot, "uv", "bin", "uv"))).mode & 0o111).not.toBe(0);
       expect((await readFile(path.join(runtimesRoot, "uv", "VERSION"), "utf8")).trim()).toBe(RUNTIMES.uv.version);
       expect(ctx.createdRuntimes.has("uv")).toBe(true);
       // Segunda vez: o binário já existe, não baixa de novo.
@@ -120,7 +121,7 @@ describe("passos da receita", () => {
 
 describe("guardas de caminho e do exec real", () => {
   it("resolveInside recusa absoluto, '..' e vazio; isInside compara por pasta inteira", () => {
-    expect(resolveInside("/a/b", "c/d")).toBe("/a/b/c/d");
+    expect(resolveInside("/a/b", "c/d")).toBe(path.resolve("/a/b", "c/d"));
     for (const bad of ["/etc", "../x", "c/../../x", "", "a\0b"]) expect(() => resolveInside("/a/b", bad)).toThrow();
     expect(isInside("/a/b/c", ["/a/b"])).toBe(true);
     expect(isInside("/a/bc", ["/a/b"])).toBe(false);
@@ -154,7 +155,17 @@ describe("guardas de caminho e do exec real", () => {
     const env = stepEnvironment("/d/apps/x", "/d/runtimes", { PATH: "/usr/bin", OPENAI_API_KEY: "k", GEMINI_API_KEY: "k", HOME: "/home/dono" });
     expect(env.OPENAI_API_KEY).toBeUndefined();
     expect(env.GEMINI_API_KEY).toBeUndefined();
-    expect(env.HOME).toBe("/d/apps/x/.cache/home");
-    expect(appEnvironment("/d/apps/x", "/d/runtimes", { PATH: "/usr/bin" }).PATH).toBe("/d/apps/x/.venv/bin:/d/runtimes/uv/bin:/d/runtimes/ffmpeg/bin:/usr/bin");
+    expect(env.HOME).toBe(path.join("/d/apps/x", ".cache", "home"));
+    expect(appEnvironment("/d/apps/x", "/d/runtimes", { PATH: "/usr/bin" }).PATH).toBe(
+      [path.join("/d/apps/x", ".venv", "bin"), path.join("/d/runtimes", "uv", "bin"), path.join("/d/runtimes", "ffmpeg", "bin"), "/usr/bin"].join(path.delimiter),
+    );
+  });
+
+  it("requirements no Windows (win32): availMemMB usa os.freemem e whichInPath respeita `;` e PATHEXT", async () => {
+    const dir = await temp();
+    await writeFile(path.join(dir, "ffmpeg.exe"), "fake-pe");
+    expect(availMemMB("win32")).toBeGreaterThan(0);
+    expect(whichInPath("ffmpeg", `C:\\nao-existe;${dir}`, { platform: "win32", env: { PATHEXT: ".EXE;.CMD" } })).toBe(path.join(dir, "ffmpeg.exe"));
+    expect(whichInPath("ffmpeg", dir, { platform: "linux" })).toBeUndefined();
   });
 });

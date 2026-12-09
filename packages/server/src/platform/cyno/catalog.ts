@@ -1,6 +1,7 @@
 import { ENGINE_FALLBACK_MODELS, ENGINE_LABELS, isCliEngine, type EngineInfo } from "@cyno/shared";
 import { ROOM_PURPOSE_INPUTS, ROOM_SIZE_INPUTS } from "../../mcp/structure-tools";
 import type { WorkspaceManager } from "../workspaces/manager";
+import { collectModelUses, findStaleModels } from "./stale-models";
 
 /**
  * O catálogo do que existe para montar um workspace (`get_catalog`): motores instalados com os modelos, os
@@ -18,6 +19,15 @@ export function catalogText(input: { engines: readonly EngineInfo[]; simulated: 
     );
   }
   lines.push("", "Owner's defaults: Claude = sonnet (effort medium); Antigravity (engine gemini) = gemini-3.8-flash-medium. Use opus or other models only when the owner asks. Efforts: low, medium, high, xhigh, max (Claude only; the Gemini level is part of the model name).");
+
+  const stale = findStaleModels(input.engines, collectModelUses(input.workspaces));
+  if (stale.length > 0) {
+    lines.push("", "## Models that no longer exist (the engine does not list them any more: these agents will fail on their next task)");
+    for (const item of stale) {
+      lines.push(`- ${item.agent} (agent id ${item.agentId}) in workspace "${item.workspace}" uses ${item.engine} model "${item.model}"${item.suggestion ? `; closest available: "${item.suggestion}"` : "; no similar model in the list"}.`);
+    }
+    lines.push("Tell the owner and, only if they agree, change them with set_agent_model (use_workspace_tool). Never swap models on your own.");
+  }
 
   lines.push("", "## Connectors (external MCP servers) already registered, per workspace");
   let any = false;

@@ -12,7 +12,7 @@ const toChoice = (values: EngineValues): ModelChoice => ({
 });
 
 /**
- * Seletor de motor e modelo do Cyno (o botão mostra o atual; abre um painel com Motor, Modelo e
+ * Seletor de motor e modelo do Cyno, na caixa de mensagem (o botão mostra o atual; abre um painel com Motor, Modelo e
  * Esforço). Vale na próxima vez que ele acordar; com ele no meio de um turno, reinicia quando livre.
  */
 export function CynoModelPicker({ choice }: { choice: ModelChoice }) {
@@ -33,6 +33,8 @@ export function CynoModelPicker({ choice }: { choice: ModelChoice }) {
     if (ok) setOpen(false);
   };
 
+  const [engine, ...detail] = describeModelChoice(choice).split(" · ");
+
   return (
     <div className="cyno-model" ref={rootRef}>
       <button ref={buttonRef} type="button" className="cyno-chip cyno-chip--button" aria-expanded={open} aria-haspopup="dialog" onClick={() => {
@@ -40,13 +42,18 @@ export function CynoModelPicker({ choice }: { choice: ModelChoice }) {
           if (!open) setValues(toValues(choice));
           setOpen((value) => !value);
         }} title="Motor · modelo · esforço do Cyno" data-testid="cyno-model">
-        <span className="cyno-chip__label">{describeModelChoice(choice)}</span>
+        <span className="cyno-chip__label">
+          {/* Em tela estreita o nome do motor sai e ficam o modelo e o esforço. */}
+          {detail.length > 0 ? <span className="cyno-chip__engine">{engine} · </span> : engine}
+          {detail.join(" · ")}
+        </span>
         <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
           <path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       </button>
+      {/* O seletor mora dentro do formulário da mensagem: Enter num campo daqui não pode enviar o que está escrito. */}
       {open && (
-        <div className="cyno-model__pop" role="dialog" aria-label="Motor e modelo do Cyno" data-testid="cyno-model-pop">
+        <div className="cyno-model__pop" role="dialog" aria-label="Motor e modelo do Cyno" data-testid="cyno-model-pop" onKeyDown={(event) => event.key === "Enter" && (event.target as HTMLElement).tagName !== "BUTTON" && event.preventDefault()}>
           <EngineFields values={values} onChange={setValues} locked={false} testIdPrefix="cyno-model" />
           <p className="cyno-model__hint">Vale na próxima vez que o Cyno acordar. Trocar de motor começa uma conversa nova (cada CLI guarda a sua).</p>
           <div className="cyno-model__actions">

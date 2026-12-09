@@ -131,6 +131,26 @@ export class ProcessTerminal implements TerminalAgent {
     }
   }
 
+  /**
+   * Troca a conversa da CLI (o Cyno com várias conversas): a próxima mensagem retoma `sessionId`, ou abre uma sessão
+   * nova se não vier id. Só com o terminal livre; o processo vivo para (com calma) e sobe de novo na próxima mensagem.
+   */
+  async adoptSession(sessionId: string | undefined): Promise<void> {
+    if (this.disposed) return;
+    if (this.status_ === "busy" || this.inflight || this.queue.length > 0) throw new Error("O terminal está trabalhando");
+    await this.loadSession();
+    if (sessionId) this.saveSession({ sessionId, started: true, key: undefined });
+    else this.saveSession({ sessionId: this.options.adapter.newSessionId(), started: false, key: undefined });
+    const child = this.child;
+    if (!child) return;
+    this.stopReason = "Trocando de conversa";
+    this.clearIdle();
+    this.stopping ??= this.kill(child).finally(() => {
+      this.stopping = undefined;
+    });
+    await this.stopping;
+  }
+
   lastError(): string | undefined {
     return this.error_;
   }
@@ -401,7 +421,9 @@ export class ProcessTerminal implements TerminalAgent {
     }
     // Saiu sozinho: queda (ou a sessão a retomar não existe mais).
     const stderr = this.stderrTail.join("\n");
-    if (this.resumed && !this.sawEvent && (this.options.adapter.isMissingSession?.(stderr) || code !== 0)) {
+    // Uma opção que esta versão da CLI não conhece: a próxima subida vai sem ela, e a conversa continua a mesma.
+    const refused = this.options.adapter.dropRefusedOptions?.(stderr) === true;
+    if (!refused && this.resumed && !this.sawEvent && (this.options.adapter.isMissingSession?.(stderr) || code !== 0)) {
       this.session = undefined;
       this.sessionLoaded = true;
       this.emit({ type: "raw", stream: "stderr", text: "Sessão anterior não encontrada: começando uma conversa nova." });

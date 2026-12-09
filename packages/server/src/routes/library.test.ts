@@ -56,7 +56,7 @@ describe("API: Biblioteca (conectores da plataforma)", () => {
     const everything = JSON.stringify([created, tested, list, test.log.events]);
     expect(everything).not.toMatch(/tok-biblioteca|segredo-na-url/);
     // Os conectores moram na plataforma, com 0600.
-    expect((await stat(path.join(test.dataDir, "platform", "library", "connectors.json"))).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect((await stat(path.join(test.dataDir, "platform", "library", "connectors.json"))).mode & 0o777).toBe(0o600);
     await call(test.app, "POST", `${LIB}/nao-existe/test`, undefined, 404);
   });
 

@@ -1,4 +1,4 @@
-import { readFile, rm, stat } from "node:fs/promises";
+import { readFile, rm, stat, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { AUTH_2FA_DISABLE_PATH, AUTH_2FA_ENABLE_PATH, AUTH_2FA_SETUP_PATH, AUTH_COOKIE, AUTH_LOGIN_2FA_PATH, AUTH_SECURITY_PATH, AUTH_SETUP_PATH, AUTH_UNBLOCK_PATH, OFFICE_MCP_PATH, type AuthStatus, type LoginResult, type SecurityState, type TwoFactorEnabled, type TwoFactorSetup } from "@cyno/shared";
@@ -167,7 +167,7 @@ describe("portão com senha", () => {
     const other = cookieOf(await login(app, PASSWORD));
     const wrong = await app.inject({ method: "POST", url: "/api/auth/password", headers: { cookie: mine }, payload: { current: "errada", next: "nova-senha-123" } });
     expect(wrong.statusCode).toBe(403);
-    expect((await app.inject({ method: "POST", url: "/api/auth/password", headers: { cookie: mine }, payload: { current: PASSWORD, next: "curta" } })).statusCode).toBe(400);
+    expect((await app.inject({ method: "POST", url: "/api/auth/password", headers: { cookie: mine }, payload: { current: PASSWORD, next: "" } })).statusCode).toBe(400);
     const changed = await app.inject({ method: "POST", url: "/api/auth/password", headers: { cookie: mine }, payload: { current: PASSWORD, next: "nova-senha-123" } });
     expect(changed.statusCode).toBe(204);
     expect((await app.inject({ url: "/api/workspaces", headers: { cookie: other } })).statusCode).toBe(401);
@@ -238,10 +238,107 @@ async function freshInstall(extra: { now?: () => Date } = {}) {
   return { ...test, code, lines };
 }
 
+/** App fechado, sem senha, como o aplicativo desktop: a senha se cria direto, sem código. */
+async function desktopInstall() {
+  const lines: string[] = [];
+  const test = await setupApp({ auth: { open: false, setupWithoutCode: true, announce: (banner) => lines.push(...banner) } });
+  return { ...test, lines };
+}
+
+describe("desktop: criar a senha sem código de configuração", () => {
+  it("o status avisa que não há código, nenhum código é gerado e o app continua fechado", async () => {
+    const { app, lines, dataDir } = await desktopInstall();
+    await app.ready();
+    expect((await app.inject({ url: "/api/auth/status" })).json<AuthStatus>()).toEqual({ enabled: false, authenticated: false, setupRequired: true, setupCodeRequired: false });
+    expect(lines).toEqual([]);
+    await expect(stat(path.join(dataDir, SETUP_CODE_FILE))).rejects.toThrow();
+    expect((await app.inject({ url: "/api/workspaces" })).statusCode).toBe(401);
+  });
+
+  it("apaga o arquivo de código que uma versão anterior deixou", async () => {
+    const { app, dataDir } = await desktopInstall(); // o app já subiu (ready) quando o arquivo aparece
+    await writeFile(path.join(dataDir, SETUP_CODE_FILE), "ABCD-EFGH-JKMN\n");
+    await app.inject({ url: "/api/auth/status" });
+    await expect(stat(path.join(dataDir, SETUP_CODE_FILE))).rejects.toThrow();
+  });
+
+  it("só a senha cria o auth.json (0600), já abre a sessão e vale uma vez", async () => {
+    const { app, dataDir } = await desktopInstall();
+    await app.ready();
+    const done = await app.inject({ method: "POST", url: AUTH_SETUP_PATH, payload: { password: PASSWORD } });
+    expect(done.statusCode).toBe(200);
+    expect(done.json()).toEqual({ enabled: true, authenticated: true });
+    if (process.platform !== "win32") expect((await stat(path.join(dataDir, "auth.json"))).mode & 0o777).toBe(0o600); // o Windows não tem modo de arquivo
+    expect((await app.inject({ url: "/api/workspaces", headers: { cookie: cookieOf(done) } })).statusCode).toBe(200);
+    expect((await login(app, PASSWORD)).statusCode).toBe(200);
+    const again = await app.inject({ method: "POST", url: AUTH_SETUP_PATH, payload: { password: "outra-senha-99" } });
+    expect(again.statusCode).toBe(409);
+    expect((await login(app, "outra-senha-99")).statusCode).toBe(401);
+  });
+
+  it("não exige tamanho mínimo, só que a senha não seja vazia", async () => {
+    const { app } = await desktopInstall();
+    await app.ready();
+    expect((await app.inject({ method: "POST", url: AUTH_SETUP_PATH, payload: { password: "" } })).statusCode).toBeGreaterThanOrEqual(400);
+    expect((await app.inject({ url: "/api/auth/status" })).json<AuthStatus>().setupRequired).toBe(true);
+    expect((await app.inject({ method: "POST", url: AUTH_SETUP_PATH, payload: { password: "123" } })).statusCode).toBe(200);
+    expect((await login(app, "123")).statusCode).toBe(200);
+  });
+
+  it("aceita a página do próprio app (Origin e host em loopback, também pelo gateway)", async () => {
+    const { app } = await desktopInstall();
+    await app.ready();
+    const done = await app.inject({
+      method: "POST",
+      url: AUTH_SETUP_PATH,
+      payload: { password: PASSWORD },
+      headers: { origin: "http://localhost:3067", "x-forwarded-host": "localhost:3067", host: "127.0.0.1:3068" },
+    });
+    expect(done.statusCode).toBe(200);
+  });
+
+  it("recusa páginas de outros sites (DNS rebinding): Origin ou host fora do loopback", async () => {
+    const { app } = await desktopInstall();
+    await app.ready();
+    const attempts: Record<string, string>[] = [
+      { origin: "http://evil.example:3067", "x-forwarded-host": "localhost:3067" },
+      { origin: "null" },
+      { origin: "http://localhost:3067", "x-forwarded-host": "evil.example:3067" },
+      { origin: "http://localhost:3067", host: "evil.example:3067" },
+    ];
+    for (const headers of attempts) {
+      const response = await app.inject({ method: "POST", url: AUTH_SETUP_PATH, payload: { password: PASSWORD }, headers: { ...headers, "x-forwarded-for": "198.51.100.7" } });
+      expect(response.statusCode, JSON.stringify(headers)).toBe(403);
+    }
+    // Nada foi criado: o dono ainda consegue.
+    expect((await app.inject({ url: "/api/auth/status" })).json<AuthStatus>().setupRequired).toBe(true);
+    expect((await app.inject({ method: "POST", url: AUTH_SETUP_PATH, payload: { password: PASSWORD }, headers: { origin: "http://127.0.0.1:3067" } })).statusCode).toBe(200);
+  });
+
+  it("fora do desktop, de outro aparelho o código continua obrigatório", async () => {
+    const { app, code } = await freshInstall();
+    await app.ready();
+    const lan = from("192.168.1.20");
+    expect((await app.inject({ url: "/api/auth/status", headers: lan })).json<AuthStatus>()).toEqual({ enabled: false, authenticated: false, setupRequired: true });
+    expect((await app.inject({ method: "POST", url: AUTH_SETUP_PATH, headers: lan, payload: { password: PASSWORD } })).statusCode).toBe(403);
+    expect((await app.inject({ method: "POST", url: AUTH_SETUP_PATH, headers: lan, payload: { code: code(), password: PASSWORD } })).statusCode).toBe(200);
+  });
+
+  it("fora do desktop, nesta máquina basta a senha; página de outro site não conta como desta máquina", async () => {
+    const { app, dataDir } = await freshInstall();
+    await app.ready();
+    expect((await app.inject({ url: "/api/auth/status" })).json<AuthStatus>()).toEqual({ enabled: false, authenticated: false, setupRequired: true, setupCodeRequired: false });
+    expect((await app.inject({ method: "POST", url: AUTH_SETUP_PATH, headers: { origin: "http://evil.example" }, payload: { password: PASSWORD } })).statusCode).toBe(403);
+    expect((await app.inject({ method: "POST", url: AUTH_SETUP_PATH, headers: { origin: "http://127.0.0.1:3067" }, payload: { password: PASSWORD } })).statusCode).toBe(200);
+    await expect(stat(path.join(dataDir, SETUP_CODE_FILE))).rejects.toThrow();
+    expect((await login(app, PASSWORD)).statusCode).toBe(200);
+  });
+});
+
 describe("seguro desde a instalação (sem auth.json)", () => {
   it("o app não fica aberto: tudo responde 401 menos status, configuração inicial e health", async () => {
     const { app } = await freshInstall();
-    expect((await app.inject({ url: "/api/auth/status" })).json<AuthStatus>()).toEqual({ enabled: false, authenticated: false, setupRequired: true });
+    expect((await app.inject({ url: "/api/auth/status" })).json<AuthStatus>()).toMatchObject({ enabled: false, authenticated: false, setupRequired: true });
     for (const url of ["/api/workspaces", "/api/w/principal/office", "/api/engines", "/api/auth/security", "/api/nao-existe"]) {
       const response = await app.inject({ url });
       expect(response.statusCode, url).toBe(401);
@@ -288,12 +385,12 @@ describe("seguro desde a instalação (sem auth.json)", () => {
     // O código também fica num arquivo 0600, para o `npm run auth:code` mostrar sem caçar no log.
     const codeFile = path.join(dataDir, SETUP_CODE_FILE);
     expect((await readFile(codeFile, "utf8")).trim()).toBe(code());
-    expect((await stat(codeFile)).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect((await stat(codeFile)).mode & 0o777).toBe(0o600);
     const done = await app.inject({ method: "POST", url: AUTH_SETUP_PATH, payload: { code: code(), password: PASSWORD } });
     expect(done.statusCode).toBe(200);
     expect(done.json()).toEqual({ enabled: true, authenticated: true });
     await expect(stat(codeFile)).rejects.toThrow();
-    expect((await stat(path.join(dataDir, "auth.json"))).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect((await stat(path.join(dataDir, "auth.json"))).mode & 0o777).toBe(0o600);
     const cookie = cookieOf(done);
     expect((await app.inject({ url: "/api/workspaces", headers: { cookie } })).statusCode).toBe(200);
     expect((await login(app, PASSWORD)).statusCode).toBe(200);
@@ -328,10 +425,10 @@ describe("seguro desde a instalação (sem auth.json)", () => {
     expect((await setup(code()!, "8.8.8.8")).statusCode).toBe(200);
   });
 
-  it("senha curta é recusada sem gastar o código", async () => {
+  it("senha vazia é recusada sem gastar o código", async () => {
     const { app, code } = await freshInstall();
     await app.ready();
-    expect((await app.inject({ method: "POST", url: AUTH_SETUP_PATH, payload: { code: code(), password: "curta" } })).statusCode).toBe(400);
+    expect((await app.inject({ method: "POST", url: AUTH_SETUP_PATH, payload: { code: code(), password: "" } })).statusCode).toBe(400);
     expect((await app.inject({ method: "POST", url: AUTH_SETUP_PATH, payload: { code: code(), password: PASSWORD } })).statusCode).toBe(200);
   });
 
@@ -471,7 +568,7 @@ describe("verificação em duas etapas (TOTP)", () => {
     expect(file?.totp?.recovery).toEqual(recoveryCodes.map(hashRecoveryCode));
     const raw = await readFile(path.join(ctx.dataDir, "auth.json"), "utf8");
     for (const code of recoveryCodes) expect(raw).not.toContain(code);
-    expect((await stat(path.join(ctx.dataDir, "auth.json"))).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect((await stat(path.join(ctx.dataDir, "auth.json"))).mode & 0o777).toBe(0o600);
     const state = (await ctx.app.inject({ url: AUTH_SECURITY_PATH, headers: { cookie: ctx.cookie } })).json<SecurityState>();
     expect(state).toMatchObject({ twoFactor: true, recoveryRemaining: 10 });
     // Ligar de novo: já está ligado.

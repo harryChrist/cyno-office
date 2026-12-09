@@ -12,8 +12,8 @@ export function useWorkspaceAccess(): WorkspaceAccess {
 }
 
 /** Acesso efetivo do agente no workspace aberto. */
-export function useAgentAccess(agent: Pick<Agent, "internet" | "browser" | "terminal">): EffectiveAccess {
-  return effectiveAccess(useWorkspaceAccess(), agent);
+export function useAgentAccess(agent: Pick<Agent, "internet" | "browser" | "terminal">, maestro = false): EffectiveAccess {
+  return effectiveAccess(useWorkspaceAccess(), agent, { maestro });
 }
 
 /** "Internet · Navegador" (o que está ligado) ou "Só o escritório". */

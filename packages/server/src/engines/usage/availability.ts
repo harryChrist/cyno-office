@@ -1,4 +1,4 @@
-import { engineBlock, isCliEngine, quotaBlock, type AgentEngine, type EngineBlock, type EngineInfo, type FreebuffAgentRef } from "@cyno/shared";
+import { engineBlock, freebuffHoldsHour, isCliEngine, quotaBlock, type AgentEngine, type EngineBlock, type EngineInfo, type FreebuffAgentRef } from "@cyno/shared";
 import type { SubscriptionUsageTracker } from "./subscription-usage";
 
 /** Maior espera de um setTimeout (~24,8 dias). */
@@ -31,7 +31,7 @@ export class EngineAvailability {
 
   constructor(private readonly deps: EngineAvailabilityDeps) {
     this.unsubscribe = deps.usage.hub.subscribe((event) => {
-      if (event.type !== "usage:updated") return;
+      if (event.type !== "usage:updated" || event.usage.accountId) return;
       this.retrying.delete(event.usage.provider);
       this.arm();
       this.notify();
@@ -48,7 +48,16 @@ export class EngineAvailability {
     const block = engineBlock(engine, { usage: this.deps.usage.snapshot(), engines: this.deps.engines?.(), now: this.deps.now().getTime() }, model, agent);
     const open = block?.reason === "quota" && engine && this.retrying.has(engine) ? undefined : block;
     // Sem outro motivo: a pausa por limite de uso do plano (o simulado nunca pausa; "Tentar agora" não a ignora, só o dono libera).
+    // Exceção do Freebuff: a pausa existe para não gastar MAIS horas, e a hora aberta de um agente já foi paga (conta inteira,
+    // desde a primeira mensagem). Barrar quem a tem jogaria fora uma hora que nada mais pode usar: ele trabalha até ela acabar.
+    if (open === undefined && engine === "freebuff" && agent && this.holdsFreebuffHour(agent)) return undefined;
     return open ?? (engine && isCliEngine(engine) ? this.deps.paused?.(engine, model) : undefined);
+  }
+
+  /** O agente tem uma hora do Freebuff aberta (e paga) agora? */
+  private holdsFreebuffHour(agent: FreebuffAgentRef): boolean {
+    const detail = this.deps.usage.snapshot().find((usage) => usage.provider === "freebuff" && !usage.accountId)?.freebuff;
+    return freebuffHoldsHour(detail, agent, this.deps.now().getTime());
   }
 
   /**
@@ -91,6 +100,7 @@ export class EngineAvailability {
     const now = this.deps.now().getTime();
     const resets = this.deps.usage
       .snapshot()
+      .filter((usage) => !usage.accountId)
       .map((usage) => quotaBlock(usage, now)?.resetsAt)
       .filter((iso): iso is string => iso !== undefined)
       .map((iso) => Date.parse(iso))

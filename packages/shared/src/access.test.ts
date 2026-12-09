@@ -7,6 +7,7 @@ describe("acesso dos agentes", () => {
       internet: true,
       browser: true,
       terminal: false,
+      maestroTerminal: false,
       approveSensitiveActions: true,
       allowLocalNetwork: false,
       allowedDomains: [],
@@ -26,6 +27,18 @@ describe("acesso dos agentes", () => {
     expect(effectiveAccess(workspaceAccess({ browser: false }), { browser: true }).browser).toBe(false);
   });
 
+  it("effectiveAccess do Maestro: o terminal dele vem da chave própria (maestroTerminal), e a dos times não vale para ele nem o contrário", () => {
+    const only = (fields: Parameters<typeof workspaceAccess>[0]) => workspaceAccess(fields);
+    expect(effectiveAccess(only({}), {}, { maestro: true }).terminal).toBe(false);
+    expect(effectiveAccess(only({ terminal: true }), {}, { maestro: true }).terminal).toBe(false);
+    expect(effectiveAccess(only({ maestroTerminal: true }), {}, { maestro: true }).terminal).toBe(true);
+    expect(effectiveAccess(only({ maestroTerminal: true }), {}).terminal).toBe(false);
+    expect(effectiveAccess(only({ terminal: true, maestroTerminal: true }), {}).terminal).toBe(true);
+    // O Maestro também pode ter o terminal desligado só para ele, e a internet segue a política de sempre.
+    expect(effectiveAccess(only({ maestroTerminal: true }), { terminal: false }, { maestro: true }).terminal).toBe(false);
+    expect(effectiveAccess(only({ maestroTerminal: true, internet: false }), {}, { maestro: true })).toMatchObject({ internet: false, browser: false, terminal: true });
+  });
+
   it("domínios: normaliza o que o usuário digita e confere host com subdomínios; bloqueado vence", () => {
     expect(normalizeDomain(" https://www.Exemplo.com.br/caminho?x=1 ")).toBe("www.exemplo.com.br");
     expect(normalizeDomain("*.gov.br")).toBe("gov.br");
@@ -43,6 +56,11 @@ describe("acesso dos agentes", () => {
   it("resumo: o que pode e o que não pode, na ordem das telas", () => {
     expect(accessSummary(effectiveAccess(workspaceAccess(), {}))).toEqual({ can: ["pesquisar na web", "navegar"], cannot: ["usar o terminal"] });
     expect(accessSummary({ internet: false, browser: false, terminal: true })).toEqual({ can: ["usar o terminal"], cannot: ["pesquisar na web", "navegar"] });
+  });
+
+  it("corpo do PUT aceita maestroTerminal sozinho", () => {
+    expect(updateWorkspaceAccessBodySchema.parse({ maestroTerminal: true })).toEqual({ maestroTerminal: true });
+    expect(updateWorkspaceAccessBodySchema.safeParse({ maestroTerminal: "sim" }).success).toBe(false);
   });
 
   it("corpo do PUT: normaliza e tira repetidos; inválido, vazio ou campo extra = erro", () => {

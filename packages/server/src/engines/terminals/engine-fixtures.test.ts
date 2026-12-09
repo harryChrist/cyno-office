@@ -136,7 +136,7 @@ describe("Hermes: amostras reais", () => {
 describe("Hermes: HERMES_HOME do agente, ambiente mínimo e travas no config.yaml", () => {
   it("o ambiente não leva chave de provedor, login nem pasta de configuração do dono; HOME e HERMES_HOME são do Cyno", () => {
     const env = hermesEnv({ PATH: "/bin", LANG: "pt_BR.UTF-8", HOME: "/home/dono", XAI_API_KEY: "k", GROQ_API_KEY: "k", CLAUDE_CONFIG_DIR: "/c", CODEX_HOME: "/x", CLAUDE_CODE_MESSAGING_TOKEN: "t", HTTPS_PROXY: "http://p" }, "/cyno/hermes", "/cyno/hermes/agent-homes/a", "sk-or-1");
-    expect(env).toEqual({ PATH: "/bin", LANG: "pt_BR.UTF-8", HTTPS_PROXY: "http://p", HERMES_HOME: "/cyno/hermes/agent-homes/a", HOME: "/cyno/hermes/userhome", NO_COLOR: "1", OPENROUTER_API_KEY: "sk-or-1" });
+    expect(env).toEqual({ PATH: "/bin", LANG: "pt_BR.UTF-8", HTTPS_PROXY: "http://p", HERMES_HOME: "/cyno/hermes/agent-homes/a", HOME: path.join("/cyno/hermes", "userhome"), NO_COLOR: "1", OPENROUTER_API_KEY: "sk-or-1" });
     expect(minimalChildEnv({ PATH: "/bin", SECRET_THING: "x", FAKE_CLI_LOG: "/l" })).toEqual({ PATH: "/bin", FAKE_CLI_LOG: "/l" });
   });
 
@@ -165,7 +165,8 @@ describe("Hermes: HERMES_HOME do agente, ambiente mínimo e travas no config.yam
     expect(yamlSetNested("a:\n  k: 1\n  z: 2\n", "a", "k", [[0, "k: 9"]])).toBe("a:\n  k: 9\n  z: 2\n");
   });
 
-  it("quando o config.yaml (token do MCP) ou a chave muda, o gateway velho do agente é encerrado antes do turno; igual, não", async () => {
+  // O Hermes só existe no Linux e no Mac, e o gateway dele é achado pelo /proc.
+  it.skipIf(process.platform === "win32")("quando o config.yaml (token do MCP) ou a chave muda, o gateway velho do agente é encerrado antes do turno; igual, não", async () => {
     const root = mkdtempSync(path.join(os.tmpdir(), "cyno-gw-"));
     const cwd = path.join(root, "agente");
     let key = "k1";

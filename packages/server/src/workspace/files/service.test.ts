@@ -3,7 +3,7 @@ import path from "node:path";
 import { stat } from "node:fs/promises";
 import { FILE_LIMITS, FILE_ROOT_DATA, type FileReadResponse, type WorkFolder } from "@cyno/shared";
 import { describe, expect, it } from "vitest";
-import { useTempDirs } from "../../dev/test-utils";
+import { canSymlink, useTempDirs } from "../../dev/test-utils";
 import { HttpError } from "../../platform/http/errors";
 import { FilesService } from "./service";
 
@@ -65,7 +65,7 @@ describe("FilesService: lista", () => {
     expect(filtered.entries.map((e) => e.name).slice(0, 3)).toEqual(["v0_i29.txt", "v0_i290.txt", "v0_i291.txt"]);
   });
 
-  it("link para fora vira trancado; link para dentro funciona", async () => {
+  it.skipIf(!canSymlink)("link para fora vira trancado; link para dentro funciona", async () => {
     const { service, work, outside } = await setup();
     await writeFile(path.join(outside, "segredo.txt"), "oi");
     await writeFile(path.join(work, "real.txt"), "dentro");
@@ -200,7 +200,7 @@ describe("FilesService: busca", () => {
     await writeFile(path.join(work, "src", "Alvo.ts"), "x");
     await writeFile(path.join(work, "alvo.env.key"), "x");
     await writeFile(path.join(outside, "alvo-fora.txt"), "x");
-    await symlink(outside, path.join(work, "alvo-link"));
+    if (canSymlink) await symlink(outside, path.join(work, "alvo-link"));
     const result = await service.search("projeto", "ALVO");
     expect(result.matches.map((m) => m.path)).toEqual(["src/Alvo.ts"]);
     expect(result.truncated).toBe(false);

@@ -1,0 +1,162 @@
+# Build e empacotamento da casca desktop Windows (Tauri 2) do Cyno Office.
+#
+# ATENÇÃO — SEGREDOS OBRIGATÓRIOS PARA ASSINAR O ATUALIZADOR:
+# Antes de rodar este workflow para gerar uma release utilizável pelo atualizador:
+#   1. Gere um par de chaves no Windows/Linux com:
+#        cd packages/desktop && npx tauri signer generate -w cyno-office.key
+#   2. Cole a chave PÚBLICA em `packages/desktop/src-tauri/tauri.conf.json`
+#      no campo `plugins.updater.pubkey` (substituindo `REPLACE_WITH_PUBLIC_KEY`).
+#   3. Crie os segredos no repositório (Settings -> Secrets and variables -> Actions):
+#        - TAURI_SIGNING_PRIVATE_KEY          (conteúdo do arquivo .key gerado)
+#        - TAURI_SIGNING_PRIVATE_KEY_PASSWORD (senha definida ao gerar a chave)
+#
+# Nada é publicado automaticamente: o workflow só roda por disparo manual
+# (`workflow_dispatch`) ou ao criar uma tag `desktop-v*`, e sempre gera uma
+# Release em RASCUNHO (`releaseDraft: true`). Publicar é decisão do dono.
+# Sem o segredo `TAURI_SIGNING_PRIVATE_KEY`, o passo de assinatura falha e
+# nenhum artefato é publicado.
+
+name: Desktop Windows (Tauri)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "desktop-v*"
+
+permissions:
+  contents: write
+
+env:
+  NODE_SIDECAR_VERSION: "22.15.0"
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Verificar segredo de assinatura do atualizador
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
+            Write-Error "Segredo TAURI_SIGNING_PRIVATE_KEY ausente. Crie o segredo no GitHub antes de gerar a release (veja packages/desktop/README.md)."
+            exit 1
+          }
+
+      - name: Instalar Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Instalar Rust estável
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache do Cargo
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./packages/desktop/src-tauri -> target"
+
+      - name: Instalar dependências do monorepo e compilar web e pacotes
+        shell: pwsh
+        run: |
+          npm ci
+          npm run build
+
+      - name: Empacotar recursos autônomos do servidor e web (Windows x64)
+        shell: pwsh
+        run: node packages/desktop/scripts/build-resources.mjs --platform win32-x64
+
+      - name: Baixar binário do Node.js Windows x64 (sidecar) e verificar SHA256
+        shell: pwsh
+        run: |
+          $dest = "packages/desktop/src-tauri/binaries/node-x86_64-pc-windows-msvc.exe"
+          $baseUrl = "https://nodejs.org/dist/v$($env:NODE_SIDECAR_VERSION)"
+          $url = "$baseUrl/win-x64/node.exe"
+          $shasumsUrl = "$baseUrl/SHASUMS256.txt"
+          New-Item -ItemType Directory -Force -Path (Split-Path $dest) | Out-Null
+          Invoke-WebRequest -Uri $url -OutFile $dest
+          if (-not (Test-Path $dest) -or (Get-Item $dest).Length -eq 0) {
+            Write-Error "Falha ao baixar sidecar do Node de $url"
+            exit 1
+          }
+          $shasums = (Invoke-WebRequest -Uri $shasumsUrl -UseBasicParsing).Content
+          $matchLine = ($shasums -split "`r?`n") | Where-Object { $_ -match '^\s*[0-9a-fA-F]{64}\s+\*?win-x64/node\.exe\s*$' } | Select-Object -First 1
+          if (-not $matchLine) {
+            Remove-Item -Force $dest -ErrorAction SilentlyContinue
+            Write-Error "Entrada win-x64/node.exe não encontrada em $shasumsUrl"
+            exit 1
+          }
+          $expectedHash = ($matchLine.Trim() -split '\s+')[0].ToLowerInvariant()
+          $actualHash = (Get-FileHash -Path $dest -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualHash -ne $expectedHash) {
+            Remove-Item -Force $dest -ErrorAction SilentlyContinue
+            Write-Error "SHA256 divergente para node.exe (esperado: $expectedHash, obtido: $actualHash)"
+            exit 1
+          }
+          Write-Host "SHA256 verificado para node.exe v$($env:NODE_SIDECAR_VERSION): $actualHash"
+
+      - name: Instalar CLI do Tauri em packages/desktop
+        shell: pwsh
+        working-directory: packages/desktop
+        run: npm install --no-audit --no-fund
+
+      - name: Compilar instaladores NSIS/MSI e gerar rascunho com latest.json
+        id: tauri
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: packages/desktop
+          tagName: desktop-v__VERSION__
+          releaseName: "Cyno Office v__VERSION__"
+          releaseBody: "Rascunho automático da casca desktop Windows (NSIS + MSI + latest.json). Revise e teste em uma máquina Windows limpa antes de publicar."
+          releaseDraft: true
+          prerelease: false
+          includeUpdaterJson: true
+          args: --target x86_64-pc-windows-msvc
+
+      # O Tauri nomeia o instalador CynoOffice_<versão>_x64-setup.exe, e o latest.json do atualizador aponta para esse nome
+      # (por isso ele não é renomeado). Aqui entra uma CÓPIA com nome fixo na mesma release, para o link de download
+      # (https://github.com/<repo>/releases/latest/download/CynoOffice-x64-setup.exe) nunca mudar de uma versão para outra.
+      - name: Anexar o instalador com nome fixo (CynoOffice-x64-setup.exe) à release
+        if: steps.tauri.outputs.releaseId != ''
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ARTIFACTS: ${{ steps.tauri.outputs.artifactPaths }}
+          RELEASE_ID: ${{ steps.tauri.outputs.releaseId }}
+          UPLOAD_URL: ${{ steps.tauri.outputs.releaseUploadUrl }}
+        run: |
+          $name = 'CynoOffice-x64-setup.exe'
+          $setup = ($env:ARTIFACTS | ConvertFrom-Json) | Where-Object { $_ -like '*-setup.exe' } | Select-Object -First 1
+          if (-not $setup) { throw 'Instalador NSIS (*-setup.exe) não encontrado nos artefatos do Tauri.' }
+          $headers = @{ Authorization = "Bearer $env:GITHUB_TOKEN"; Accept = 'application/vnd.github+json' }
+          # Reexecução: tira a cópia anterior, senão o GitHub recusa o nome repetido.
+          $assets = Invoke-RestMethod -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/$env:RELEASE_ID/assets?per_page=100" -Headers $headers
+          foreach ($asset in ($assets | Where-Object { $_.name -eq $name })) {
+            Invoke-RestMethod -Method Delete -Uri $asset.url -Headers $headers | Out-Null
+          }
+          $url = ($env:UPLOAD_URL -replace '\{.*$', '') + "?name=$name"
+          Invoke-RestMethod -Method Post -Uri $url -Headers ($headers + @{ 'Content-Type' = 'application/octet-stream' }) -InFile $setup | Out-Null
+          Write-Host "Anexado $name (cópia de $setup)."
+
+      - name: Publicar instaladores como artefato do workflow (para testes manuais)
+        uses: actions/upload-artifact@v4
+        with:
+          name: cyno-office-windows-x64
+          path: |
+            packages/desktop/src-tauri/target/release/bundle/nsis/*.exe
+            packages/desktop/src-tauri/target/release/bundle/msi/*.msi
+          retention-days: 14
+          if-no-files-found: error

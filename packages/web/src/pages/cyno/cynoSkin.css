@@ -1,0 +1,1799 @@
+/*
+ * O chat do Cyno na mesma família visual da tela de primeiro uso (firstUse.css): paleta roxa, caixa de mensagem em pílula
+ * com seta redonda, coluna de mensagens centralizada, sem fundo próprio (vale o fundo global do app).
+ * Tudo escopado em .page.cyno: nenhum token global nem outra página muda.
+ */
+.page.cyno {
+  /* O âmbar do Cyno vira o roxo da tela de primeiro uso, só aqui dentro. */
+  --cyno: #a58bff;
+  --cyno-solid: #6b47f5;
+  --cyno-bg: rgba(107, 71, 245, 0.16);
+  --cyno-border: rgba(155, 125, 255, 0.4);
+  --cyno-glow: rgba(155, 125, 255, 0.3);
+}
+
+/*
+ * A conversa deixa de ser um cartão e ocupa a largura toda da coluna: a barra de rolagem fica na borda da página
+ * (e não no meio), e o texto e a caixa de mensagem ficam numa coluna centralizada de 820 px por dentro, via padding.
+ */
+.page.cyno {
+  --cyno-col: 820px;
+  --cyno-gutter: max(8px, calc((100% - var(--cyno-col)) / 2));
+}
+
+.page.cyno .cyno-chat {
+  width: 100%;
+  max-width: none;
+  margin-inline: 0;
+  background: transparent;
+  backdrop-filter: none;
+  border: 0;
+  box-shadow: none;
+}
+
+.page.cyno .cyno-chat__scroll {
+  padding: 18px var(--cyno-gutter) 28px;
+  scrollbar-gutter: stable;
+  scrollbar-color: rgba(165, 139, 255, 0.32) transparent;
+  overscroll-behavior: contain;
+}
+
+.page.cyno .cyno-chat__scroll:focus-visible {
+  outline: none;
+}
+
+/* "Aguardando sua confirmação" acompanha a mesma coluna. */
+.page.cyno .cyno-chat > .pending {
+  width: min(100% - 16px, var(--cyno-col));
+  margin-inline: auto;
+  flex: none;
+}
+
+/*
+ * Só o que é seu fica em balão, à direita. O que é do Cyno (fala, trabalho e o "ao vivo") vai solto na conversa, como
+ * texto da página, usando a coluna inteira: assim se vê de longe quem falou.
+ */
+.page.cyno .mchat__msg--agent {
+  align-self: stretch;
+  max-width: 100%;
+}
+
+.page.cyno .mchat__msg--agent .mchat__bubble {
+  padding: 2px 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+
+.page.cyno .mchat__msg--user {
+  max-width: min(80%, 620px);
+}
+
+/* Respiro entre um turno e outro: a sua fala abre um novo bloco. */
+.page.cyno .cyno-list > .mchat__msg--user:not(:first-of-type) {
+  margin-top: 16px;
+}
+
+/*
+ * O texto do Cyno solto na página pede mais ar que dentro de um balão: letra um pouco maior, linhas mais afastadas e
+ * espaço de verdade entre parágrafos, itens e títulos.
+ */
+.page.cyno .mchat__md :is(p, li) {
+  margin: 0 0 12px;
+  font-size: 14.5px;
+  line-height: 1.7;
+}
+
+.page.cyno .mchat__md li {
+  margin-bottom: 7px;
+}
+
+.page.cyno .mchat__md :is(ul, ol) {
+  margin: 0 0 14px;
+}
+
+.page.cyno .mchat__md :is(h1, h2, h3, h4, h5, h6) {
+  margin: 20px 0 10px;
+  line-height: 1.35;
+}
+
+.page.cyno .mchat__md :is(pre, table, blockquote) {
+  margin: 4px 0 14px;
+}
+
+.page.cyno .mchat__md > :first-child {
+  margin-top: 0;
+}
+
+.page.cyno .mchat__md > :last-child {
+  margin-bottom: 0;
+}
+
+/* Uma quebra de linha simples (os motores escrevem assim) também separa as frases, com menos espaço que um parágrafo. */
+.page.cyno .mchat__md .md__gap {
+  display: block;
+  height: 8px;
+}
+
+/* Embaixo da fala: quem e a hora sempre à vista; a data e os botões aparecem com o mouse ou o foco, sem mexer no resto. */
+.page.cyno .cyno-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  align-items: center;
+  min-height: 26px;
+}
+
+.page.cyno .mchat__msg--user .cyno-meta {
+  flex-direction: row-reverse;
+}
+
+.cyno-meta__more {
+  /* Invisível até o mouse: não entra junto quando a pessoa seleciona e copia a conversa. */
+  user-select: none;
+  display: inline-flex;
+  gap: 2px;
+  align-items: center;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--ui-fast);
+}
+
+.page.cyno .mchat__msg--user .cyno-meta__more {
+  flex-direction: row-reverse;
+}
+
+.cyno-meta__date {
+  margin-inline: 0 6px;
+}
+
+.page.cyno .mchat__msg--user .cyno-meta__date {
+  margin-inline: 6px 0;
+}
+
+.page.cyno .mchat__msg:hover .cyno-meta__more,
+.page.cyno .mchat__msg:focus-within .cyno-meta__more,
+.page.cyno .cyno-meta__more[data-open="true"] {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* Sem mouse (celular), os botões ficam à vista e a data por extenso sai, para caber. */
+@media (hover: none) {
+  .page.cyno .cyno-meta__more {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .page.cyno .cyno-meta__date {
+    display: none;
+  }
+}
+
+/* Arquivos criados pelo Cyno: alinhados com a fala dele; o nome abre o visualizador. */
+.page.cyno .mchat__msg--agent .cyno-files--sent {
+  align-self: flex-start;
+  justify-content: flex-start;
+  margin-top: 8px;
+}
+
+.cyno-file__open {
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  background: none;
+  border: 0;
+}
+
+.cyno-file__open:hover {
+  text-decoration: underline;
+}
+
+.cyno-viewer__doc {
+  width: 100%;
+  max-width: 760px;
+  margin-inline: auto;
+  padding: 4px 8px 16px;
+  line-height: 1.7;
+  text-align: left;
+}
+
+/* A dica dos ícones (um balão só, no body). */
+.cyno-tip {
+  position: fixed;
+  z-index: 1000;
+  max-width: min(280px, calc(100vw - 16px));
+  padding: 5px 9px;
+  font-size: 12px;
+  line-height: 1.35;
+  color: #ffffff;
+  text-align: center;
+  background: #2a2160;
+  border: 1px solid rgba(165, 139, 255, 0.45);
+  border-radius: 8px;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
+  transform: translateY(-100%);
+  pointer-events: none;
+  width: max-content;
+}
+
+.cyno-tip--below {
+  transform: none;
+}
+
+.page.cyno .cyno-work {
+  max-width: 100%;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+
+.page.cyno .cyno-work__head {
+  padding: 4px 0;
+}
+
+.page.cyno .cyno-steps {
+  padding: 2px 0 6px 12px;
+  margin-left: 5px;
+  border-left: 2px solid rgba(155, 125, 255, 0.22);
+}
+
+.page.cyno .mchat__msg--user .mchat__bubble {
+  background: #2a2160;
+  border-color: rgba(155, 125, 255, 0.35);
+  color: #ece9ff;
+}
+
+/* Rodapé fixo da conversa: fica na largura toda, com a caixa na coluna central e um esmaecido sobre o que rola por baixo. */
+.page.cyno .cyno-compose {
+  padding: 6px var(--cyno-gutter) 2px;
+  gap: 2px;
+  border-top: 0;
+}
+
+/* A caixa fica rente ao pé da janela: pouca folga embaixo (a dica de teclas já ocupa uma linha). */
+.page.cyno:not(.cyno--first-use):not(.cyno--loading) {
+  padding-bottom: 6px;
+}
+
+/*
+ * Caixa de mensagem, cantos suaves (não pílula). Raios concêntricos: o botão tem raio 10 e a caixa o abraça com 6 px de
+ * folga, então o raio da caixa é 16 (10 + 6). O raio é fixo: com várias linhas a caixa só cresce e o botão desce para o canto.
+ */
+.page.cyno .cyno-compose__box {
+  --box-pad: 6px;
+  --send-size: 44px;
+  --send-radius: 10px;
+  --box-radius: calc(var(--send-radius) + var(--box-pad));
+  position: relative;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  padding: var(--box-pad);
+  background: linear-gradient(180deg, #1e1a44 0%, #181536 100%);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: var(--box-radius);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  transition:
+    border-color var(--ui-fast),
+    box-shadow var(--ui-med),
+    background var(--ui-med);
+  view-transition-name: cyno-composer;
+}
+
+.page.cyno .cyno-compose__box:hover {
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+.page.cyno .cyno-compose__box:focus-within {
+  border-color: rgba(165, 139, 255, 0.75);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 0 0 4px rgba(165, 139, 255, 0.14);
+}
+
+.page.cyno .cyno-compose__input {
+  min-height: 0;
+  flex: none;
+  width: 100%;
+  max-height: min(240px, 40vh);
+  padding: 8px 12px 4px;
+  font-size: 16px;
+  line-height: 24px;
+  color: #f1efff;
+  caret-color: #a58bff;
+  background: transparent;
+  border: 0;
+  outline: none;
+  resize: none;
+  field-sizing: content;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(165, 139, 255, 0.35) transparent;
+}
+
+.page.cyno .cyno-compose__input::placeholder {
+  color: rgba(214, 208, 255, 0.5);
+}
+
+.page.cyno .cyno-compose__send {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--send-size, 44px);
+  height: var(--send-size, 44px);
+  min-height: 0;
+  padding: 0;
+  color: #ffffff;
+  cursor: pointer;
+  background: linear-gradient(135deg, #8463ff 0%, #5e3bee 100%);
+  border: 0;
+  border-radius: var(--send-radius, 10px);
+  box-shadow: 0 4px 14px rgba(107, 71, 245, 0.45);
+  transition:
+    transform var(--ui-fast),
+    filter var(--ui-fast),
+    background var(--ui-fast),
+    color var(--ui-fast),
+    box-shadow var(--ui-fast);
+}
+
+.page.cyno .cyno-compose__send:hover:not(:disabled) {
+  filter: brightness(1.1);
+  transform: translateY(-1px);
+}
+
+.page.cyno .cyno-compose__send:active:not(:disabled) {
+  filter: brightness(0.95);
+  transform: translateY(0);
+}
+
+.page.cyno .cyno-compose__send:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+
+.page.cyno .cyno-compose__send:disabled {
+  color: rgba(255, 255, 255, 0.38);
+  cursor: default;
+  background: rgba(255, 255, 255, 0.07);
+  box-shadow: none;
+  opacity: 1;
+}
+
+/* Microfone dentro da caixa: fantasma, do mesmo tamanho e raio do botão de enviar; vermelho e pulsando ao gravar. */
+.page.cyno .cyno-compose__box .mic-button {
+  width: var(--send-size, 44px);
+  height: var(--send-size, 44px);
+  color: rgba(214, 208, 255, 0.7);
+  border-color: transparent;
+  border-radius: var(--send-radius, 10px);
+}
+
+.page.cyno .cyno-compose__box .mic-button:hover:not([aria-disabled="true"]) {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.08);
+  border-color: transparent;
+  transform: none;
+}
+
+.page.cyno .cyno-compose__box .mic-button:focus-visible {
+  outline: 2px solid #a58bff;
+  outline-offset: 1px;
+}
+
+.page.cyno .cyno-compose__dictation {
+  justify-content: center;
+  padding: 2px 0 0;
+  color: rgba(214, 208, 255, 0.8);
+}
+
+.page.cyno .cyno-compose__send-text {
+  display: none;
+}
+
+.page.cyno .cyno-compose__hint {
+  line-height: 1.2;
+  text-align: center;
+  color: rgba(214, 208, 255, 0.5);
+}
+
+.page.cyno .cyno-compose__hint kbd {
+  padding: 1px 6px;
+  color: rgba(214, 208, 255, 0.75);
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.1);
+  border-radius: 6px;
+}
+
+.page.cyno .cyno-compose__count[data-over="true"] {
+  color: var(--ui-danger);
+}
+
+/* Botão "ir para o fim": aparece quando a pessoa rolou para cima, logo acima da caixa. */
+.cyno-jump {
+  position: absolute;
+  right: 50%;
+  bottom: calc(100% + 10px);
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin-right: -18px;
+  padding: 0;
+  color: #ece9ff;
+  cursor: pointer;
+  background: #2a2160;
+  border: 1px solid rgba(155, 125, 255, 0.45);
+  border-radius: 50%;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  transition:
+    transform var(--ui-fast),
+    background var(--ui-fast);
+}
+
+.cyno-jump:hover {
+  background: #3a2e82;
+  transform: translateY(-1px);
+}
+
+.cyno-jump:focus-visible {
+  outline: 2px solid #a58bff;
+  outline-offset: 2px;
+}
+
+/* O painel que abre a Cidade sob demanda. */
+.cyno-city__veil {
+  position: fixed;
+  inset: 0;
+  z-index: 250;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(24px, env(safe-area-inset-top, 0px)) 24px;
+  background: rgba(5, 4, 16, 0.62);
+  backdrop-filter: blur(4px);
+}
+
+.cyno-city__dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(1100px, 100%);
+  max-height: min(86dvh, 100%);
+  overflow: auto;
+  background: #120f2b;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 20px;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.55);
+}
+
+.cyno-city__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px 0 22px;
+  color: #ece9ff;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.cyno-city__dialog .cidade {
+  border: 0;
+  background: transparent;
+}
+
+/* Na janela a cidade pode ser bem maior que a faixa da página; a linha de cima quebra em vez de estourar. */
+.cyno-city__dialog .cidade__corpo {
+  height: clamp(260px, 56dvh, 620px);
+}
+
+.cyno-city__dialog .cidade__cabeca {
+  flex-wrap: wrap;
+}
+
+/* Telas pequenas: a janela vira uma folha quase de tela cheia, com a cidade ocupando o espaço que sobra. */
+@media (max-width: 760px) {
+  .cyno-city__veil {
+    padding: 6px;
+  }
+
+  .cyno-city__dialog {
+    width: 100%;
+    height: calc(100dvh - 12px);
+    max-height: none;
+    border-radius: 16px;
+  }
+
+  .cyno-city__bar {
+    padding: 12px 12px 4px 16px;
+  }
+
+  .cyno-city__dialog .cidade {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+  }
+
+  .cyno-city__dialog .cidade__corpo {
+    flex: 1;
+    height: auto;
+    min-height: 240px;
+  }
+}
+
+/* Animação da passagem da tela de primeiro uso para o chat (e de volta): a caixa desce/sobe, o resto some e aparece. */
+::view-transition-group(cyno-composer) {
+  animation-duration: 420ms;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 260ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation-duration: 0.01ms;
+  }
+}
+
+/* A caixa da tela de primeiro uso e a do chat compartilham o nome: o navegador anima uma até a outra. */
+.first-use__prompt-box {
+  view-transition-name: cyno-composer;
+}
+
+/* Conversas do Cyno: o painel (lista + pré-visualização) que o botão do cabeçalho abre. */
+.cyno-convs__veil {
+  position: fixed;
+  inset: 0;
+  z-index: 250;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(5, 4, 16, 0.62);
+}
+
+.cyno-convs__panel {
+  display: grid;
+  grid-template-columns: minmax(240px, 300px) minmax(0, 1fr);
+  width: min(880px, 100%);
+  height: min(560px, 100%);
+  overflow: hidden;
+  color: #ece9ff;
+  background: #0f0d24;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 16px;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.55);
+  animation: cyno-convs-in 0.16s ease-out;
+}
+
+@keyframes cyno-convs-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.99);
+  }
+}
+
+.cyno-convs__side {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding: 14px;
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.cyno-convs__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.cyno-convs__heading {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.cyno-convs__input {
+  width: 100%;
+  min-height: 36px;
+  padding: 0 12px;
+  font: inherit;
+  font-size: 14px;
+  color: #ece9ff;
+  background: #151230;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 10px;
+  box-sizing: border-box;
+}
+
+.cyno-convs__input:focus-visible {
+  outline: none;
+  border-color: #a58bff;
+  box-shadow: 0 0 0 3px rgba(165, 139, 255, 0.2);
+}
+
+.cyno-convs__list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.cyno-convs__group {
+  margin: 12px 4px 4px;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: rgba(214, 208, 255, 0.5);
+}
+
+.cyno-convs__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 10px;
+  font: inherit;
+  font-size: 14px;
+  color: #ece9ff;
+  text-align: left;
+  cursor: pointer;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 10px;
+}
+
+.cyno-convs__item:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.cyno-convs__item:focus-visible {
+  outline: 2px solid #a58bff;
+  outline-offset: 1px;
+}
+
+.cyno-convs__item--on {
+  background: rgba(107, 71, 245, 0.18);
+  border-color: rgba(155, 125, 255, 0.4);
+}
+
+.cyno-convs__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cyno-convs__time {
+  flex: none;
+  font-size: 12px;
+  color: rgba(214, 208, 255, 0.5);
+}
+
+.cyno-convs__dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  background: #3fcf8e;
+  border-radius: 50%;
+}
+
+.cyno-convs__dot--news {
+  background: #9b7dff;
+}
+
+.cyno-convs__new {
+  flex: none;
+  padding: 0 6px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 17px;
+  color: #ece9ff;
+  background: rgba(155, 125, 255, 0.4);
+  border-radius: 9px;
+}
+
+.cyno-convs__eng {
+  flex: none;
+  padding: 1px 6px;
+  font-size: 11px;
+  color: #c9bfff;
+  background: #241f52;
+  border-radius: 6px;
+}
+
+.cyno-convs__eng--agy {
+  color: #8fe0d0;
+  background: #10303a;
+}
+
+.cyno-convs__none {
+  margin: 0;
+  padding: 18px 6px;
+  font-size: 13px;
+  text-align: center;
+  color: rgba(214, 208, 255, 0.55);
+}
+
+.cyno-convs__pane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  min-height: 0;
+  padding: 16px 18px;
+}
+
+.cyno-convs__pane--empty {
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  color: rgba(214, 208, 255, 0.55);
+}
+
+.cyno-convs__pane-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cyno-convs__pane-title {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: 17px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cyno-convs__rename {
+  display: flex;
+  flex: 1;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cyno-convs__pane-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: rgba(214, 208, 255, 0.55);
+}
+
+.cyno-convs__msgs {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.cyno-convs__bubble {
+  max-width: 100%;
+  padding: 2px 0;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cyno-convs__bubble--user {
+  align-self: flex-end;
+  max-width: 80%;
+  padding: 8px 12px;
+  background: #2a2160;
+  border-radius: 10px;
+}
+
+.cyno-convs__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.cyno-convs__foot-note {
+  font-size: 12px;
+  color: rgba(214, 208, 255, 0.5);
+}
+
+.cyno-convs__confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.cyno-convs__icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  color: rgba(214, 208, 255, 0.7);
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+}
+
+/* Mostrar e recolher a coluna de conversas: do mesmo tamanho dos botões do cabeçalho. */
+.cyno-convs__icon.cyno-hist__toggle {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+}
+
+.cyno-convs__icon:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.cyno-convs__icon--danger:hover {
+  color: #ff8fa0;
+}
+
+.cyno-convs__icon:focus-visible {
+  outline: 2px solid #a58bff;
+  outline-offset: 1px;
+}
+
+/* Telas pequenas: o painel ocupa a tela, com a lista em cima e a pré-visualização embaixo. */
+@media (max-width: 700px) {
+  .cyno-convs__veil {
+    padding: 6px;
+  }
+
+  .cyno-convs__panel {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+    height: 100%;
+  }
+
+  .cyno-convs__side {
+    border-right: 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cyno-convs__panel {
+    animation: none;
+  }
+}
+
+/* Indicador ao vivo ("Pensando… 12s"): três pontos que pulsam em sequência e o tempo desde a fala do dono. */
+.cyno-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cyno-live__dots {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.cyno-live__dots i {
+  width: 6px;
+  height: 6px;
+  background: #a58bff;
+  border-radius: 50%;
+  animation: cyno-live-dot 1.2s ease-in-out infinite;
+}
+
+.cyno-live__dots i:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.cyno-live__dots i:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+.cyno-live__time {
+  font-size: 12px;
+  font-style: normal;
+  color: rgba(214, 208, 255, 0.5);
+  font-variant-numeric: tabular-nums;
+}
+
+/* O "terminal" ao vivo: o que está saindo agora, apagado no alto e sempre rolado até o fim. Some quando o turno acaba. */
+.page.cyno .cyno-live-item {
+  align-items: stretch;
+  width: 100%;
+  max-width: 100%;
+}
+
+.page.cyno .cyno-live-item > .cyno-live {
+  align-self: flex-start;
+}
+
+.cyno-term {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 220px;
+  margin: 6px 0 0 5px;
+  padding: 14px 0 4px 12px;
+  overflow-y: auto;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: rgba(214, 208, 255, 0.72);
+  border-left: 2px solid rgba(155, 125, 255, 0.22);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(165, 139, 255, 0.32) transparent;
+  mask-image: linear-gradient(to bottom, transparent, #000 18px);
+}
+
+.cyno-term__block {
+  display: grid;
+  flex: none;
+  gap: 2px;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cyno-term__title {
+  font-weight: 700;
+  color: #b9a6ff;
+}
+
+.cyno-term__block--thinking {
+  font-style: italic;
+}
+
+.cyno-term__block--tool .cyno-term__text,
+.cyno-term__block--result .cyno-term__text {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 11.5px;
+  color: rgba(214, 208, 255, 0.55);
+}
+
+.cyno-term__block--text {
+  color: #ece9ff;
+}
+
+@keyframes cyno-live-dot {
+  0%,
+  80%,
+  100% {
+    opacity: 0.25;
+    transform: translateY(0);
+  }
+  40% {
+    opacity: 1;
+    transform: translateY(-3px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cyno-live__dots i {
+    animation: none;
+    opacity: 0.7;
+  }
+}
+
+/* Topo do chat: "carregando", "role para ver mais" ou "início da conversa" (altura fixa, para a tela não pular quando troca). */
+.cyno-older {
+  display: grid;
+  place-items: center;
+  min-height: 32px;
+  list-style: none;
+  font-size: 12px;
+  color: rgba(214, 208, 255, 0.5);
+}
+
+/* Pré-visualização das conversas: abre no fim; poucas falas ficam coladas embaixo, como no chat. */
+.cyno-convs__msgs > :first-child {
+  margin-top: auto;
+}
+
+.cyno-convs__older {
+  flex: none;
+  margin: 0;
+  padding: 4px 0;
+  font-size: 12px;
+  text-align: center;
+  color: rgba(214, 208, 255, 0.5);
+}
+
+/* ---------- A coluna de conversas, à esquerda do chat ---------- */
+.cyno-shell {
+  display: flex;
+  flex: 1;
+  gap: 14px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.cyno-shell > .cyno-layout {
+  min-width: 0;
+}
+
+.cyno-shell--first > .cyno-shell__main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Na conversa nova, a coluna e o topo ficam exatamente onde ficam no chat: mesmas folgas e mesma altura de cabeçalho. */
+.cyno-shell--first {
+  box-sizing: border-box;
+  padding: 16px var(--cyno-pad) 6px;
+}
+
+.cyno-shell--first .first-use__head {
+  flex-wrap: nowrap;
+  min-height: 38px;
+  padding: 0;
+}
+
+.cyno-shell--first .first-use__head-actions {
+  flex: 1;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+  width: auto;
+  gap: 4px;
+}
+
+.cyno-shell--first .first-use__brand {
+  font-weight: 700;
+}
+
+@media (max-width: 900px) {
+  .cyno-shell--first {
+    padding-top: 10px;
+  }
+
+  /* A folga da página já está na casca: a área central quase não soma outra. */
+  .cyno-shell--first .first-use__stage {
+    padding-inline: 8px;
+  }
+
+  .cyno-shell--first .first-use__brand {
+    font-size: 18px;
+  }
+}
+
+.cyno-hist {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+  width: 232px;
+  min-height: 0;
+  padding-right: 10px;
+  border-right: 1px solid rgba(155, 125, 255, 0.16);
+}
+
+.cyno-hist__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cyno-hist__heading {
+  margin: 0;
+  padding-left: 4px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #ece9ff;
+}
+
+.cyno-hist__new,
+.cyno-hist__manage,
+.cyno-hist__item {
+  font: inherit;
+  color: #ece9ff;
+  cursor: pointer;
+  border-radius: 9px;
+}
+
+.cyno-hist__new {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 11px;
+  font-size: 13px;
+  font-weight: 600;
+  background: rgba(155, 125, 255, 0.16);
+  border: 1px solid rgba(155, 125, 255, 0.36);
+}
+
+.cyno-hist__new:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.cyno-hist__list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.cyno-hist__group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cyno-hist__label {
+  margin: 10px 0 2px;
+  padding-left: 8px;
+  font-size: 11px;
+  font-weight: 700;
+  color: rgba(236, 233, 255, 0.5);
+}
+
+.cyno-hist__item {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 36px;
+  padding: 6px 9px;
+  text-align: left;
+  background: transparent;
+  border: 1px solid transparent;
+}
+
+.cyno-hist__item:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.cyno-hist__item--on,
+.cyno-hist__item--on:hover {
+  background: rgba(155, 125, 255, 0.22);
+  border-color: rgba(155, 125, 255, 0.45);
+}
+
+.cyno-hist__item--news .cyno-hist__title {
+  font-weight: 700;
+}
+
+.cyno-hist__text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.cyno-hist__title {
+  overflow: hidden;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cyno-hist__state {
+  font-size: 11px;
+  color: #3fcf8e;
+}
+
+.cyno-hist__pulse {
+  animation: cyno-hist-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes cyno-hist-pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+.cyno-hist__manage {
+  flex: none;
+  min-height: 30px;
+  font-size: 12px;
+  color: rgba(236, 233, 255, 0.7);
+  background: transparent;
+  border: 0;
+}
+
+.cyno-hist__manage:hover {
+  color: #ece9ff;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cyno-hist__pulse {
+    animation: none;
+  }
+}
+
+/* Com a coluna aberta, os botões repetidos do cabeçalho saem. */
+@media (min-width: 761px) {
+  .page.cyno:has(.cyno-hist) .cyno-head__tools [data-testid="cyno-new"],
+  .page.cyno:has(.cyno-hist) .cyno-head__tools [data-testid="cyno-convs"],
+  .page.cyno:has(.cyno-hist) .first-use__head-actions [data-testid="cyno-new"],
+  .page.cyno:has(.cyno-hist) .first-use__head-actions [data-testid="cyno-convs"],
+  .page.cyno:has(.cyno-hist) .first-use__recent {
+    display: none;
+  }
+}
+
+/* Janela estreita (o painel da direita vira gaveta): a coluna continua, mais fina. */
+@media (max-width: 900px) {
+  .cyno-hist {
+    width: 184px;
+  }
+
+  .cyno-shell {
+    gap: 10px;
+  }
+}
+
+/* No celular não há espaço para a coluna: o botão "Conversas" do cabeçalho abre o painel. */
+@media (max-width: 760px) {
+  .cyno-hist,
+  [data-testid="cyno-hist-open"] {
+    display: none;
+  }
+}
+
+/* ---------- Anexos ---------- */
+.cyno-attach {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  color: rgba(214, 208, 255, 0.7);
+  background: transparent;
+  border: 0;
+  border-radius: 10px;
+  cursor: pointer;
+  transition:
+    color var(--ui-fast),
+    background var(--ui-fast);
+}
+
+.cyno-attach:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.cyno-attach:focus-visible {
+  outline: 2px solid #a58bff;
+  outline-offset: 1px;
+}
+
+/* No chat, o clipe é irmão do microfone: mesmo tamanho e raio, colado na borda como o botão de enviar. */
+.page.cyno .cyno-compose__box .cyno-attach {
+  width: var(--send-size, 44px);
+  height: var(--send-size, 44px);
+  border-radius: var(--send-radius, 10px);
+}
+
+/* Na tela de boas-vindas o clipe é redondo. */
+.first-use__prompt-box .cyno-attach {
+  border-radius: 50%;
+}
+
+/* A fileira de baixo da caixa de mensagem: clipe e modelo à esquerda, microfone e enviar à direita. */
+.cyno-bar {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  min-width: 0;
+}
+
+.cyno-bar__gap {
+  flex: 1;
+}
+
+.cyno-bar .cyno-model {
+  /* O painel do seletor se ancora na caixa inteira, não no botão: assim nunca sai pela lateral da tela. */
+  position: static;
+  min-width: 0;
+}
+
+.cyno-bar .cyno-model .cyno-chip {
+  min-height: 34px;
+  max-width: 100%;
+  padding: 0 8px 0 10px;
+  font-size: 13px;
+  color: rgba(214, 208, 255, 0.7);
+  background: transparent;
+  border: 0;
+  border-radius: 9px;
+}
+
+.cyno-bar .cyno-model .cyno-chip:hover,
+.cyno-bar .cyno-model .cyno-chip[aria-expanded="true"] {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+/* Na tela de boas-vindas a caixa fica no meio da página (que rola): o seletor abre para baixo, sem ser cortado no topo. */
+.page.cyno .first-use .cyno-bar .cyno-model__pop {
+  top: calc(100% + 8px);
+  bottom: auto;
+  max-height: none;
+}
+
+.page.cyno .first-use__prompt-box:has(.cyno-model__pop) {
+  z-index: 8;
+}
+
+/* A caixa isola a ordem das camadas: com o seletor aberto ela sobe, para o botão "ir para o fim" não passar por cima. */
+.page.cyno .cyno-compose__box:has(.cyno-model__pop) {
+  z-index: 8;
+}
+
+.page.cyno .cyno-bar .cyno-model__pop {
+  top: auto;
+  right: auto;
+  bottom: calc(100% + 8px);
+  left: 0;
+  width: min(340px, 100%);
+  max-height: min(520px, 100dvh - 220px);
+  overflow-y: auto;
+  text-align: left;
+  background: #151230;
+}
+
+[data-dragging="true"] .cyno-compose__box,
+[data-dragging="true"] .first-use__prompt-box {
+  border-color: #a58bff;
+  border-style: dashed;
+}
+
+.cyno-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.page.cyno .cyno-compose .cyno-files {
+  padding-inline: var(--cyno-gutter);
+}
+
+.cyno-files--sent {
+  justify-content: flex-end;
+  margin: 0 0 4px;
+}
+
+.cyno-file {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  max-width: 100%;
+  padding: 5px 9px;
+  font-size: 12px;
+  color: #ece9ff;
+  background: rgba(155, 125, 255, 0.12);
+  border: 1px solid rgba(155, 125, 255, 0.28);
+  border-radius: 9px;
+}
+
+.cyno-file--error {
+  border-color: #ff7a8a;
+}
+
+.cyno-file__thumb {
+  width: 28px;
+  height: 28px;
+  object-fit: cover;
+  border-radius: 6px;
+}
+
+.cyno-file__name {
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cyno-file__size {
+  color: rgba(236, 233, 255, 0.6);
+}
+
+.cyno-file__remove {
+  padding: 0 2px;
+  font: inherit;
+  font-size: 16px;
+  line-height: 1;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+/* ---------- Arquivos no chat, visualizador e painel ---------- */
+.cyno-files--sent {
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.cyno-media {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: flex-end;
+  max-width: min(420px, 100%);
+}
+
+.cyno-media__open {
+  padding: 0;
+  overflow: hidden;
+  background: transparent;
+  border: 1px solid rgba(155, 125, 255, 0.28);
+  border-radius: 12px;
+  cursor: zoom-in;
+}
+
+.cyno-media__image,
+.cyno-media__video {
+  display: block;
+  max-width: 100%;
+  max-height: 300px;
+  object-fit: contain;
+}
+
+.cyno-media__video {
+  width: 420px;
+  background: #000;
+  border: 1px solid rgba(155, 125, 255, 0.28);
+  border-radius: 12px;
+}
+
+.cyno-media__audio {
+  width: min(360px, 100%);
+}
+
+.cyno-file__caption {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  max-width: 100%;
+  font-size: 12px;
+  color: #ece9ff;
+}
+
+.cyno-acts {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  align-items: center;
+}
+
+.cyno-acts__ask {
+  margin-right: 4px;
+  color: #ff8f9c;
+}
+
+.cyno-act {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  color: rgba(236, 233, 255, 0.7);
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.cyno-act:hover {
+  color: #ffffff;
+  background: rgba(155, 125, 255, 0.22);
+}
+
+.cyno-act:focus-visible {
+  outline: 2px solid #a58bff;
+  outline-offset: 1px;
+}
+
+.cyno-act--danger {
+  color: #ff8f9c;
+}
+
+.cyno-act--danger:hover {
+  background: rgba(255, 122, 138, 0.2);
+}
+
+.cyno-file--gone {
+  opacity: 0.55;
+}
+
+.cyno-file--gone .cyno-file__name {
+  text-decoration: line-through;
+}
+
+.cyno-ext {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  height: 22px;
+  padding: 0 4px;
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+  color: #ece9ff;
+  background: rgba(155, 125, 255, 0.32);
+  border-radius: 5px;
+}
+
+.cyno-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 260;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(5, 4, 16, 0.78);
+  backdrop-filter: blur(4px);
+}
+
+.cyno-viewer__box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: min(1100px, 100%);
+  max-height: 100%;
+  padding: 14px;
+  color: #ece9ff;
+  background: #171430;
+  border: 1px solid rgba(155, 125, 255, 0.35);
+  border-radius: 16px;
+}
+
+.cyno-viewer__box--pdf,
+.cyno-viewer__box--text {
+  width: min(900px, 100%);
+}
+
+.cyno-viewer__box--pdf {
+  height: 100%;
+}
+
+.cyno-viewer__head {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+}
+
+.cyno-viewer__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cyno-viewer__close {
+  padding: 0 6px;
+  font: inherit;
+  font-size: 22px;
+  line-height: 1;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.cyno-viewer__body {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  overflow: auto;
+}
+
+.cyno-viewer__image,
+.cyno-viewer__video {
+  max-width: 100%;
+  max-height: calc(100vh - 140px);
+  object-fit: contain;
+}
+
+.cyno-viewer__frame {
+  width: 100%;
+  height: 100%;
+  background: #fff;
+  border: 0;
+  border-radius: 8px;
+}
+
+.cyno-viewer__text {
+  align-self: stretch;
+  width: 100%;
+  max-height: calc(100vh - 140px);
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: rgba(0, 0, 0, 0.3);
+  border-radius: 8px;
+}
+
+/* A gaveta "Arquivos": encostada à direita, por cima da página; o visualizador abre por cima dela. */
+.cyno-drawer {
+  position: fixed;
+  inset: 0;
+  z-index: 255;
+  display: flex;
+  justify-content: flex-end;
+  background: rgba(5, 4, 16, 0.5);
+}
+
+.cyno-drawer__box {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(960px, max(560px, 62vw), 100%);
+  height: 100%;
+  padding: 16px;
+  color: #ece9ff;
+  background: #171430;
+  border-left: 1px solid rgba(155, 125, 255, 0.35);
+  box-shadow: -16px 0 40px rgba(0, 0, 0, 0.45);
+  animation: cyno-drawer-in 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes cyno-drawer-in {
+  from {
+    transform: translateX(100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cyno-drawer__box {
+    animation: none;
+  }
+}
+
+.cyno-drawer__sum {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+  color: rgba(236, 233, 255, 0.6);
+}
+
+.cyno-library__body {
+  align-items: flex-start;
+}
+
+.cyno-library__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  align-content: start;
+  gap: 10px;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Documento é uma linha compacta: ícone à esquerda, nome, tamanho e ações ao lado. */
+.cyno-library__item {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: 52px minmax(0, 1fr);
+  grid-template-rows: auto auto auto;
+  column-gap: 12px;
+  row-gap: 1px;
+  min-width: 0;
+  padding: 8px;
+  font-size: 12px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(155, 125, 255, 0.18);
+  border-radius: 12px;
+}
+
+.cyno-library__thumb {
+  display: flex;
+  grid-row: 1 / -1;
+  align-items: center;
+  justify-content: center;
+  align-self: center;
+  width: 52px;
+  height: 52px;
+  padding: 0;
+  overflow: hidden;
+  background: rgba(155, 125, 255, 0.1);
+  border: 0;
+  border-radius: 9px;
+  cursor: pointer;
+}
+
+.cyno-library__thumb:disabled {
+  cursor: default;
+}
+
+/* Imagem e vídeo ocupam a largura da gaveta, inteiros, sem cortar. */
+.cyno-library__item--media {
+  grid-column: auto;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto;
+  row-gap: 6px;
+}
+
+.cyno-library__item--media .cyno-library__thumb {
+  grid-row: auto;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 10;
+  background: rgba(0, 0, 0, 0.32);
+}
+
+.cyno-library__thumb img,
+.cyno-library__thumb video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.cyno-library__name {
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cyno-library__actions {
+  display: flex;
+  gap: 12px;
+}
+
+.cyno-library__empty {
+  width: 100%;
+  text-align: center;
+  color: rgba(236, 233, 255, 0.6);
+}
+
+.cyno-library__foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  justify-content: flex-end;
+  font-size: 12px;
+}
+
+.cyno-library__foot > span {
+  flex: 1;
+  min-width: 200px;
+  color: rgba(236, 233, 255, 0.6);
+}

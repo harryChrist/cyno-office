@@ -67,6 +67,14 @@ export function claudeReadOnlyRule(folderPath: string): string {
   return `Edit(/${folderPath}/**)`;
 }
 
+/**
+ * Instruções do agente: sempre pelo CLAUDE.md da pasta dele (mesmo texto, regravado por `agentFiles` a cada subida).
+ * Inline estourava o Windows, que recusa linha de comando com mais de 32.767 caracteres (erro 206 ao subir a CLI).
+ */
+export function systemPromptArgs(spec: Pick<TerminalSpec, "cwd">): string[] {
+  return ["--append-system-prompt-file", path.join(spec.cwd, "CLAUDE.md")];
+}
+
 /** `--add-dir <pasta>` de cada pasta de trabalho (o --restricted prende as ferramentas de arquivo ao cwd e a estas pastas). */
 export function claudeFolderArgs(spec: Pick<TerminalSpec, "folders">): string[] {
   return (spec.folders ?? []).flatMap((folder) => ["--add-dir", folder.path]);
@@ -125,7 +133,7 @@ export const DEFAULT_AUTOCOMPACT = "auto";
  *     --allowedTools Read,Write,Edit,Glob,Grep[,WebSearch,WebFetch|WebFetch(domain:…)][,Bash],mcp__office
  *     [--disallowedTools Bash,WebFetch(domain:<bloqueado>)…]
  *     --permission-mode dontAsk --permission-prompts none
- *     --append-system-prompt <CLAUDE.md> --system-prompt-snapshot off
+ *     --append-system-prompt-file <CLAUDE.md> --system-prompt-snapshot off
  *     --session-id <uuid> | --resume <uuid>
  *     [--model <modelo>] --effort <low…> --autocompact auto
  *     [--forward-subagent-text]                  (só com a ferramenta Agent)
@@ -152,7 +160,7 @@ export const DEFAULT_AUTOCOMPACT = "auto";
  *   "permitir?" interativo; o que não está liberado é negado na hora.
  * - Env: sem ANTHROPIC_API_KEY & cia (veja env.ts), CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 e
  *   CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 (não carrega o CLAUDE.md do usuário nem os de pastas acima;
- *   as instruções do agente vão por --append-system-prompt, o mesmo texto do CLAUDE.md da pasta;
+ *   as instruções do agente vão por --append-system-prompt-file, o mesmo texto do CLAUDE.md da pasta;
  *   `--system-prompt-snapshot off` faz instruções editadas valerem também numa sessão retomada).
  */
 export class ClaudeCliAdapter implements CliAdapter, InteractiveCliAdapter {
@@ -164,6 +172,8 @@ export class ClaudeCliAdapter implements CliAdapter, InteractiveCliAdapter {
   private readonly defaultEffort: string | undefined;
   private readonly autocompact: string | undefined;
   private readonly interactiveRestricted: boolean;
+  /** Esta CLI não conhece as opções do "ao vivo": não manda mais. */
+  private liveRefused = false;
 
   constructor(options: ClaudeAdapterOptions = {}) {
     this.command_ = options.command ?? "claude";
@@ -181,7 +191,7 @@ export class ClaudeCliAdapter implements CliAdapter, InteractiveCliAdapter {
    *     --tools <ferramentas> --allowedTools <ferramentas>,mcp__office [--disallowedTools Bash,…]
  *     (ferramentas e regras: claudePermissions — arquivos, mais internet e terminal se ligados)
    *     --permission-mode dontAsk
-   *     --append-system-prompt <CLAUDE.md> --system-prompt-snapshot off
+   *     --append-system-prompt-file <CLAUDE.md> --system-prompt-snapshot off
    *     --session-id <uuid> | --resume <uuid>
    *     [--model <modelo>] --effort <…> --autocompact auto
    *     [--remote-control "<Maestro · workspace>"]
@@ -212,8 +222,7 @@ export class ClaudeCliAdapter implements CliAdapter, InteractiveCliAdapter {
       ...(permissions.disallowed.length > 0 ? ["--disallowedTools", permissions.disallowed.join(",")] : []),
       "--permission-mode",
       "dontAsk",
-      "--append-system-prompt",
-      spec.systemPrompt,
+      ...systemPromptArgs(spec),
       "--system-prompt-snapshot",
       "off",
       ...(session.resume ? ["--resume", session.sessionId] : ["--session-id", session.sessionId]),
@@ -256,8 +265,7 @@ export class ClaudeCliAdapter implements CliAdapter, InteractiveCliAdapter {
       "dontAsk",
       "--permission-prompts",
       "none",
-      "--append-system-prompt",
-      spec.systemPrompt,
+      ...systemPromptArgs(spec),
       "--system-prompt-snapshot",
       "off",
       ...(session.resume ? ["--resume", session.sessionId] : ["--session-id", session.sessionId]),
@@ -268,10 +276,12 @@ export class ClaudeCliAdapter implements CliAdapter, InteractiveCliAdapter {
     if (effort) args.push("--effort", effort);
     if (this.autocompact) args.push("--autocompact", this.autocompact);
     if (spec.tools.includes(CLAUDE_SUBAGENT_TOOL)) args.push("--forward-subagent-text");
+    // Os pedaços conforme saem; sem pedir o resumo, o raciocínio vem vazio.
+    if (spec.live && !this.liveRefused) args.push("--include-partial-messages", "--thinking-display", "summarized");
     return { command: this.command_, args };
   }
 
-  /** CLAUDE.md (as mesmas instruções do --append-system-prompt) e o mcp.json do --mcp-config. */
+  /** CLAUDE.md (as mesmas instruções do --append-system-prompt-file) e o mcp.json do --mcp-config. */
   agentFiles({ spec, mcpUrl, token }: { spec: TerminalSpec; mcpUrl: string; token: string }): AgentFile[] {
     const mcp = { mcpServers: { [OFFICE_MCP_SERVER]: { type: "http", url: mcpUrl, headers: { Authorization: `Bearer ${token}` } } } };
     return [
@@ -311,6 +321,12 @@ export class ClaudeCliAdapter implements CliAdapter, InteractiveCliAdapter {
 
   newSessionId(): string {
     return randomUUID();
+  }
+
+  dropRefusedOptions(stderr: string): boolean {
+    if (this.liveRefused || !/unknown option '--(thinking-display|include-partial-messages)/i.test(stderr)) return false;
+    this.liveRefused = true;
+    return true;
   }
 
   isMissingSession(stderr: string): boolean {
@@ -429,6 +445,7 @@ const rawLine = (text: string, stream: "stdout" | "stderr" = "stdout"): Terminal
  * - result -> turn_end (o ProcessTerminal põe a tag), com os tokens do turno (`usage`), se vierem;
  * - rate_limit_event -> usage (uso da assinatura; formato desconhecido é ignorado);
  * - system/thinking_tokens -> nada (contagem de tokens, ruído);
+ * - stream_event (só com `--include-partial-messages`) -> live: o pedaço de raciocínio, texto ou ferramenta;
  * - qualquer outra coisa (ou JSON quebrado) -> raw. Nunca lança.
  */
 /**
@@ -560,6 +577,7 @@ export class ClaudeStreamParser implements CliEventParser {
         return usage ? [{ type: "usage", ...usage }] : [];
       }
       case "stream_event":
+        return thread ? [] : this.piece(data);
       case "control_response":
       case "keep_alive":
         return [];
@@ -571,6 +589,8 @@ export class ClaudeStreamParser implements CliEventParser {
   private system(data: Json, line: string): TerminalEvent[] {
     // Contagem de tokens do raciocínio (vários por turno): telemetria, não passo de trabalho.
     if (QUIET_SYSTEM_SUBTYPES.has(String(data.subtype))) return [];
+    // "Chamando o modelo": vem a cada chamada quando se pede o ao vivo.
+    if (data.subtype === "status" && data.status === "requesting") return [];
     if (data.subtype !== "init") return [rawLine(line)];
     const sessionId = str(data.session_id);
     const tools = Array.isArray(data.tools) ? data.tools.filter((t): t is string => typeof t === "string") : undefined;
@@ -598,6 +618,23 @@ export class ClaudeStreamParser implements CliEventParser {
       ),
     );
     return events;
+  }
+
+  /** Um pedaço do que está saindo agora (só a conversa principal). */
+  private piece(data: Json): TerminalEvent[] {
+    const event = isObject(data.event) ? data.event : undefined;
+    if (event?.type === "content_block_start") {
+      const block = isObject(event.content_block) ? event.content_block : undefined;
+      if (block?.type === "thinking" || block?.type === "text") return [{ type: "live", kind: block.type, text: str(block.text) ?? "", start: true }];
+      if (block?.type === "tool_use") return [{ type: "live", kind: "tool", text: "", name: str(block.name) ?? "?", start: true }];
+      return [];
+    }
+    if (event?.type !== "content_block_delta") return [];
+    const delta = isObject(event.delta) ? event.delta : undefined;
+    const kind = delta?.type === "thinking_delta" ? "thinking" : delta?.type === "text_delta" ? "text" : delta?.type === "input_json_delta" ? "tool" : undefined;
+    if (!delta || !kind) return [];
+    const text = str(kind === "thinking" ? delta.thinking : kind === "text" ? delta.text : delta.partial_json);
+    return text ? [{ type: "live", kind, text }] : [];
   }
 
   private assistant(data: Json, thread: string | undefined): TerminalEvent[] {

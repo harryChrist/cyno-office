@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CYNO_ATTACHMENT_ID, CYNO_ATTACHMENTS_MAX } from "./cyno-attachments";
 import type { AgentLogEntry } from "./agent-log";
 import { AGENDA_EVENT_TYPES, type AgendaServerEvent } from "./agenda";
 import { ATTENTION_EVENT_TYPES, type AttentionServerEvent } from "./attention";
@@ -60,8 +61,71 @@ export type CynoState = {
   updatedAt: string;
 };
 
-/** O que `GET /api/cyno` e o primeiro evento do websocket entregam. */
-export type CynoSnapshot = { state: CynoState; entries: AgentLogEntry[] };
+/** Quantos blocos do "ao vivo" ficam na tela e quanto texto cada um guarda. */
+export const CYNO_LIVE_BLOCKS = 8;
+export const CYNO_LIVE_TEXT_MAX = 2000;
+
+/** Um pedaço do que está saindo no terminal do Cyno agora. É só para a tela: some quando o turno acaba e nunca vai para o log. */
+export type CynoLiveBlock = { id: number; kind: "thinking" | "text" | "tool" | "result"; title?: string; text: string };
+
+/** O que `GET /api/cyno` e o primeiro evento do websocket entregam (`live`: o que está saindo agora na conversa aberta). */
+export type CynoSnapshot = { state: CynoState; entries: AgentLogEntry[]; live?: CynoLiveBlock[] };
+
+/**
+ * `GET /api/cyno/history?before=<id>&limit=<n>`: a página de entradas da conversa aberta que vem antes da entrada `before`
+ * (as mais antigas primeiro, no máximo `limit`). O chat abre só com as mais recentes e busca as anteriores quando a pessoa
+ * rola para cima; `hasMore` diz se ainda há mais antigas no disco.
+ */
+export const CYNO_HISTORY_PATH = "/api/cyno/history";
+export const CYNO_HISTORY_PAGE = 60;
+export const cynoHistoryQuerySchema = z.object({
+  before: z.string().min(1).max(128),
+  limit: z.coerce.number().int().min(1).max(200).default(CYNO_HISTORY_PAGE),
+});
+export type CynoHistoryResponse = { entries: AgentLogEntry[]; hasMore: boolean };
+
+/** Rotas das conversas do Cyno (lista e abrir uma antiga; todas atrás da senha do app). */
+export const CYNO_CONVERSATIONS_PATH = "/api/cyno/conversations";
+
+/**
+ * Uma conversa do Cyno na lista: cada uma tem a própria sessão da CLI (a do Claude Code ou do Antigravity), então abrir
+ * uma antiga retoma o histórico que a própria CLI guarda.
+ */
+export type CynoConversationView = {
+  id: string;
+  /** A primeira fala do dono, resumida ("" enquanto a conversa é nova e ninguém falou nela). */
+  title: string;
+  createdAt: string;
+  /** A última vez que o dono falou nela. */
+  updatedAt: string;
+  /** É a conversa aberta agora. */
+  active: boolean;
+  /** Está trabalhando agora (cada conversa nova tem o próprio processo, então várias podem). */
+  working?: boolean;
+  /** Chegou algo nela enquanto outra estava aberta. */
+  unread?: boolean;
+  /** Ninguém falou nela ainda. */
+  empty: boolean;
+  /** A CLI dona da sessão ("claude", "gemini"...), quando já houve resposta. */
+  provider?: string;
+};
+
+export type CynoConversationsResponse = { conversations: CynoConversationView[] };
+
+/**
+ * As falas de uma conversa (a pré-visualização do painel, sem abri-la): `GET /api/cyno/conversations/:id/preview`. Sem `before`
+ * vêm as mais recentes; com `before=<id de fala>`, a página que veio antes dela (as mais antigas primeiro). `hasMore` diz se
+ * ainda há falas mais antigas, e o painel as busca quando a pessoa rola para cima.
+ */
+export type CynoConversationPreview = { id: string; messages: { id: string; from: "user" | "agent"; text: string; at: string }[]; hasMore: boolean };
+export const CYNO_PREVIEW_PAGE = 20;
+export const cynoPreviewQuerySchema = z.object({
+  before: z.string().min(1).max(128).optional(),
+  limit: z.coerce.number().int().min(1).max(50).default(CYNO_PREVIEW_PAGE),
+});
+
+/** PATCH /api/cyno/conversations/:id (renomear). */
+export const renameCynoConversationBodySchema = z.strictObject({ title: z.string().trim().min(1, "O título está vazio").max(80) });
 
 /** Eventos do websocket do Cyno (`/api/cyno/ws`). */
 export type CynoServerEvent =
@@ -69,8 +133,13 @@ export type CynoServerEvent =
   | AttentionServerEvent
   | MuralServerEvent
   | JointServerEvent
-  | ({ type: "cyno:snapshot" } & CynoSnapshot)
+  /** `replace`: trocou de conversa, então as entradas substituem as da tela (e não se juntam a elas, como numa reconexão). */
+  | ({ type: "cyno:snapshot"; replace?: boolean } & CynoSnapshot)
+  /** A lista de conversas mudou (nova conversa, trocou, o título apareceu). */
+  | { type: "cyno:conversations"; conversations: CynoConversationView[] }
   | { type: "cyno:log"; entry: AgentLogEntry }
+  /** O que está saindo no terminal agora (a lista inteira, pequena; vazia quando o turno acaba). */
+  | { type: "cyno:live"; blocks: CynoLiveBlock[] }
   | { type: "cyno:status"; state: CynoState }
   | { type: "cyno:cards"; workspaces: string[] }
   /** Os pedidos enviados aos Maestros mudaram (a lista inteira, pequena, com o estado de cada um). */
@@ -80,7 +149,7 @@ export type CynoServerEvent =
   /** As propostas de workspace mudaram (a lista recente inteira, pequena). */
   | { type: "cyno:proposals"; proposals: WorkspaceProposal[] };
 
-export const CYNO_EVENT_TYPES = ["cyno:snapshot", "cyno:log", "cyno:status", "cyno:cards", "cyno:requests", "cyno:confirmations", "cyno:proposals", ...AGENDA_EVENT_TYPES, ...ATTENTION_EVENT_TYPES, ...MURAL_EVENT_TYPES, ...JOINT_EVENT_TYPES] as const;
+export const CYNO_EVENT_TYPES = ["cyno:snapshot", "cyno:conversations", "cyno:log", "cyno:live", "cyno:status", "cyno:cards", "cyno:requests", "cyno:confirmations", "cyno:proposals", ...AGENDA_EVENT_TYPES, ...ATTENTION_EVENT_TYPES, ...MURAL_EVENT_TYPES, ...JOINT_EVENT_TYPES] as const;
 
 /** Lê uma mensagem do websocket do Cyno; null se não for um evento conhecido. */
 export function parseCynoEvent(raw: unknown): CynoServerEvent | null {
@@ -90,8 +159,12 @@ export function parseCynoEvent(raw: unknown): CynoServerEvent | null {
 }
 
 export const CYNO_MESSAGE_MAX = 8000;
+export { CYNO_ATTACHMENT_ID, CYNO_ATTACHMENTS_MAX, CYNO_ATTACHMENTS_PATH, CYNO_SHARED_PATH, cynoAttachmentLinkPath, cynoAttachmentSchema, cynoAttachmentUrl, cynoFileKind, type CynoAttachmentLink, type CynoAttachment, type CynoConversationFile, type CynoConversationFilesResponse, type CynoFileKind } from "./cyno-attachments";
+
 /** POST /api/cyno/messages */
-export const cynoMessageBodySchema = z.strictObject({ text: z.string().trim().min(1, "A mensagem está vazia").max(CYNO_MESSAGE_MAX) });
+export const cynoMessageBodySchema = z
+  .strictObject({ text: z.string().trim().max(CYNO_MESSAGE_MAX).default(""), attachments: z.array(z.string().regex(CYNO_ATTACHMENT_ID)).max(CYNO_ATTACHMENTS_MAX).optional() })
+  .refine((body) => body.text.length > 0 || (body.attachments?.length ?? 0) > 0, { message: "A mensagem está vazia", path: ["text"] });
 export type CynoMessageBody = z.input<typeof cynoMessageBodySchema>;
 export type CynoMessageResponse = { id: string };
 
@@ -102,8 +175,6 @@ export type CynoModelBody = z.input<typeof cynoModelBodySchema>;
 /** Configurações da plataforma do Cyno (`data/platform/settings.json`). */
 export const cynoSettingsSchema = z.object({
   idleMinutes: z.number().int().min(1).max(24 * 60).default(CYNO_IDLE_MINUTES),
-  /** Teto de turnos do Cyno por dia (protege a cota); ao passar, o chat avisa. */
-  dailyTurnCap: z.number().int().min(1).max(1000).default(40),
   digest: z
     .object({
       enabled: z.boolean().default(false),
@@ -119,7 +190,6 @@ export type CynoSettings = z.output<typeof cynoSettingsSchema>;
 export const CYNO_SETTINGS_PATH = "/api/cyno/settings";
 export const updateCynoSettingsBodySchema = z.strictObject({
   idleMinutes: z.number().int().min(1).max(24 * 60).optional(),
-  dailyTurnCap: z.number().int().min(1).max(1000).optional(),
   digest: z
     .strictObject({
       enabled: z.boolean().optional(),
@@ -134,11 +204,22 @@ export type CynoSettingsResponse = {
   settings: CynoSettings;
   /** Os padrões da plataforma (o que vale sem o dono ter mexido). */
   defaults: CynoSettings;
-  /** Turnos do Cyno hoje (horário de Brasília) e o dia a que o número se refere (AAAA-MM-DD). */
-  turnsToday: number;
-  day: string;
   /** `CYNO_IDLE_MS` no ambiente manda sobre os minutos até dormir (só testes e implantações especiais). */
   idleFromEnv: boolean;
+};
+
+/**
+ * GET/PUT/DELETE /api/settings/remote-control: o Remote Control do Claude Code (a mesma sessão do Maestro no app do Claude e em
+ * claude.ai/code) ligado nos Maestros? Só existe no Claude Code: o Antigravity e os outros motores não têm. Padrão: desligado.
+ */
+export const REMOTE_CONTROL_PATH = "/api/settings/remote-control";
+export const updateRemoteControlBodySchema = z.strictObject({ enabled: z.boolean() });
+export type RemoteControlSettingResponse = {
+  enabled: boolean;
+  /** De onde vem o valor: o que o dono escolheu na tela ("owner") ou o `MAESTRO_REMOTE_CONTROL` do `.env` ("env"). */
+  source: "owner" | "env";
+  /** O valor do `.env` (o padrão enquanto o dono não escolher). */
+  envDefault: boolean;
 };
 
 /** GET/PUT /api/settings/connectors-stdio: os conectores locais (comando na máquina) estão ligados? */
@@ -298,6 +379,10 @@ export const sentRequestSchema = z.object({
   sentAt: z.iso.datetime(),
   /** Último estado que o servidor já avisou no chat (para avisar só quando muda). */
   notified: z.string().max(30).optional(),
+  /** A conversa do Cyno que enviou o pedido: o retorno volta para ela. */
+  conversation: z.string().max(40).optional(),
+  /** O próximo passo que o Cyno combinou: só com isto ele é acordado quando o pedido conclui. */
+  whenDone: z.string().max(600).optional(),
   /** Este pedido é uma parte de um projeto conjunto: o aviso passivo fica por conta do conjunto, não de cada parte. */
   jointId: z.string().max(20).optional(),
 });
@@ -329,8 +414,11 @@ export type SentRequestView = {
   address: string;
   sentAt: string;
   state: SentRequestState;
+  /** Progresso na unidade do projeto (`unit`): tarefas, ou módulos de primeiro nível quando o projeto tem módulos (`projectUnitProgress`). */
   tasksDone: number;
   tasksTotal: number;
+  /** A unidade de `tasksDone`/`tasksTotal` (ausente = tarefas, como antes). */
+  unit?: "modulos" | "tarefas";
   /** Itens do "Para você" ligados ao pedido que esperam o dono. */
   waitingForYou: number;
   /** Etapa atual em texto curto ("Redação · Eco"), quando há. */
@@ -376,22 +464,13 @@ export function parseAskMarker(message: string): string | undefined {
   return ASK_MARK.exec(message)?.[1];
 }
 
-/** Limites do `ask_cyno` (no servidor): nada de conversa infinita entre o Maestro e o Cyno. */
+/** O `ask_cyno`: o prazo da resposta e o tamanho dos textos. */
 export const ASK_LIMITS = {
-  /** Perguntas abertas ao mesmo tempo, por workspace. */
-  openPerWorkspace: 2,
-  /** Perguntas que um workspace pode abrir por hora (abertas ou respondidas: continuar uma conversa conta como outra). */
-  perWorkspaceHour: 4,
-  /** O mesmo teto somando a plataforma toda. */
-  perHour: 12,
   /** Sem resposta depois disto, a pergunta vira `sem_resposta` e o Maestro decide sozinho. */
   expireMs: 60 * 60_000,
   question: 1500,
   context: 1500,
 } as const;
-
-/** Limites do `message_agent` e do `send_request` do Cyno (contra laço e gasto). */
-export const CYNO_SEND_LIMITS = { messagesPerHour: 10, requestsPerHour: 12 } as const;
 
 export const ASK_KINDS = ["help", "cross_workspace", "schedule", "resource"] as const;
 export type AskKind = (typeof ASK_KINDS)[number];

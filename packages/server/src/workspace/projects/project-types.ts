@@ -1,10 +1,11 @@
-import { type Agent, type DispatchSettings, type EngineBlock, type OfficeState, type Project, type ServerEvent, type Task } from "@cyno/shared";
+import { type Agent, type DispatchSettings, type EngineBlock, type OfficeState, type PlanApprovalSettings, type Project, type ServerEvent, type Task } from "@cyno/shared";
 import type { FastifyBaseLogger } from "fastify";
 import type { AgentLogService } from "../agent-log/service";
 import type { Brain } from "../brain/brain";
 import type { ForYouService } from "../for-you/service";
 import type { Orchestrator } from "../office/orchestrator";
 import type { AvulsasArchive } from "../../store/avulsas-archive";
+import type { DataCleanup } from "../../store/cleanup";
 import type { StateManager } from "../../store/state-manager";
 
 /** Por que o Maestro é acordado (uma mensagem por motivo, nunca a cada entrega). */
@@ -40,13 +41,17 @@ export type ProjectServiceDeps = {
   /** Quem cuida do pedido (undefined = pedido que não é do Maestro). */
   host: (requestId: string) => ProjectHost | undefined;
   /** Arquivo mensal somente leitura do "Avulsas" (folhas finalizadas há mais de 14 dias); sem ele nada é arquivado. */
-  archive?: Pick<AvulsasArchive, "find" | "append" | "ofRequest">;
+  archive?: Pick<AvulsasArchive, "find" | "append" | "ofRequest" | "matching" | "remove">;
+  /** Apagar de vez (avulsas e projetos): os logs `logs/<taskId>.jsonl` das Tasks que saíram e a memória do log de trabalho. */
+  cleanup?: Pick<DataCleanup, "removeLeftovers" | "countTaskLogs">;
   /** Rotinas: as execuções que apontam para estas Tasks passam a apontar para o projeto (converter avulsa em projeto e o contrário). */
   remapRoutineRuns?: (taskIds: ReadonlySet<string>, projectId: string) => void;
   /** Esperas entre as tentativas de gravar (os testes passam zeros). */
   persistDelaysMs?: readonly number[];
   /** Paralelismo (tarefas rodando no workspace e por agente). */
   settings: () => DispatchSettings;
+  /** Regra de aprovação de projetos do workspace (ausente = "maestro"). */
+  planApproval?: () => PlanApprovalSettings;
   /** Motor indisponível (sem cota, CLI ausente): a etapa espera, nada troca de motor. */
   availability?: (agent: Agent) => EngineBlock | undefined;
   /** O agente (de Freebuff) tem uma hora aberta? O agendador dá trabalho primeiro a quem já pagou a hora. */

@@ -3,9 +3,6 @@ import type {
   RoutineRun,
   BrowserState,
   BrowserTab,
-  ScriptOutputResponse,
-  ScriptRun,
-  ScriptsState,
   AgentChatResponse,
   AgentTerminalInfo,
   Connector,
@@ -56,8 +53,11 @@ import type {
   ForYouDecisionBody,
   ForYouItem,
   Plan,
+  PlanApprovalRule,
+  PlanApprovalSettings,
   Project,
   Pace,
+  ReleasePace,
   ProjectModeBody,
   ProjectPriority,
   MediaItem,
@@ -115,21 +115,25 @@ import type {
   RoutinesOverview,
   UpdateRoutineBody,
 } from "@cyno/shared";
+import type { AvulsasCleanupBody, AvulsasCleanupPreview, AvulsasCleanupResult, ProjectDeleteResult } from "@cyno/shared";
 import type { ForYouArchiveSummary, ForYouBatchResponse, ModelSaving, SprintCreateBody, SprintPatchBody, TaskCreateBody, TaskMoveBody, TaskPatchBody, TaskReassignBody } from "@cyno/shared";
-import { TODAY_PATH, type PlatformToday, type TodayView } from "@cyno/shared";
+import { cynoAttachmentLinkPath, type CynoAttachmentLink, componentsPath, componentInstallPath, type ComponentResponse, type ComponentsResponse, CYNO_LIBRARY_ID, CYNO_LIBRARY_PATH, CYNO_AGENT_ID, TODAY_PATH, type PlatformToday, type TodayView } from "@cyno/shared";
 import { ATTENTION_PATH, ATTENTION_PREFS_PATH, type AttentionPrefs, type AttentionPrefsBody, type AttentionResponse } from "@cyno/shared";
 import { AGENDA_AVAILABILITY_PATH, AGENDA_CHECK_PATH, AGENDA_PATH, type AgendaEvent, type AgendaResponse, type Availability, type CheckAgendaBody, type CreateAgendaEventBody, type SlotCheck, type UpdateAgendaEventBody } from "@cyno/shared";
-import { CONFIRMATIONS_PATH, PROPOSALS_PATH, type Confirmation, type ConfirmationsResponse, type ProposalsResponse, type WorkspaceProposal, CARDS_PATH, CYNO_PATH, SENT_REQUESTS_PATH, WAITING_PATH, type SentRequestsResponse, type Card, type CardsResponse, type CynoMessageResponse, type CynoSnapshot, type CynoState, type WaitingResponse } from "@cyno/shared";
+import { CONFIRMATIONS_PATH, PROPOSALS_PATH, type Confirmation, type ConfirmationsResponse, type ProposalsResponse, type WorkspaceProposal, CARDS_PATH, CYNO_PATH, CYNO_CONVERSATIONS_PATH, CYNO_HISTORY_PATH, type CynoHistoryResponse, type CynoConversationPreview, type CynoConversationsResponse, SENT_REQUESTS_PATH, WAITING_PATH, type SentRequestsResponse, type Card, type CardsResponse, type CynoMessageResponse, type CynoSnapshot, type CynoState, type WaitingResponse } from "@cyno/shared";
 import { JOINT_PATH, type JointsResponse, type JointView } from "@cyno/shared";
+import { CYNO_ATTACHMENTS_PATH, type CynoAttachment, type CynoConversationFilesResponse } from "@cyno/shared";
 import { MURAL_PATH, type MuralEntry, type MuralResponse, type MuralShareBody, type MuralUseResponse } from "@cyno/shared";
 import { FREEBUFF_MODELS_REFRESH_PATH, FREEBUFF_SETTINGS_PATH, FREEBUFF_TEST_PATH, type FreebuffSettingsBody } from "@cyno/shared";
+import { ENGINE_ACCOUNTS_PATH, engineAccountItemPath, type CreateEngineAccountBody, type EngineAccountResponse, type EngineAccountsResponse, type PatchEngineAccountBody } from "@cyno/shared";
 import { ENGINE_STATUS_PATH, OPENROUTER_KEY_PATH, OPENROUTER_MODELS_PATH, engineAccountPath, engineProgramDetectPath, engineProgramModelsPath, engineConfigPath, engineInstallPath, engineInstallPlanPath, engineTestPath, engineVerifyPath, AUTH_LOGOUT_ALL_PATH, AUTH_LOGOUT_PATH, AUTH_PASSWORD_PATH, ENGINE_RETRY_PATH, MODEL_DEFAULTS_PATH, RETENTION_CLEANUP_PATH, RETENTION_PATH, VERSION_CHECK_PATH, VERSION_PATH, VERSION_UPDATE_PATH, ACTIVITY_SYSTEM_PATH, USAGE_REFRESH_PATH, workspaceAccessPath, workFolderPath, workFoldersPath } from "@cyno/shared";
 import type { ActivityQueryInput, ActivityResponse, ActivitySummary, ActivitySystemResponse, ChangePasswordBody, SecurityState, TwoFactorEnabled, TwoFactorSetup } from "@cyno/shared";
 import { AUTH_2FA_DISABLE_PATH, AUTH_2FA_ENABLE_PATH, AUTH_2FA_SETUP_PATH, AUTH_SECURITY_PATH, AUTH_UNBLOCK_PATH } from "@cyno/shared";
 import { boardDataPath, boardExportPath, boardPagePath, boardPath, boardSharePath, boardShareRotatePath, boardsPath, type Board, type BoardShare, type SetBoardShareBody, type UpdateBoardBody } from "@cyno/shared";
 import { fileCountPath, fileCreatePath, fileDeletePath, fileListPath, fileRawPath, fileReadPath, fileRenamePath, fileRootsPath, fileSearchPath, fileUploadPath, fileWritePath } from "@cyno/shared";
 import type { FileCountResponse, FileCreateBody, FileCreateResponse, FileDeleteBody, FileDeleteResponse, FileListResponse, FileReadResponse, FileRenameBody, FileRenameResponse, FileRootsResponse, FileSearchResponse, FileWriteBody, FileWriteResponse } from "@cyno/shared";
-import { scriptDownloadPath, scriptOutputPath, scriptPath, scriptsPath, scriptStopPath } from "@cyno/shared";
+import { fsBrowsePath, type FsBrowseResponse } from "@cyno/shared";
+import { commandsPath, type AgentCommandsResponse } from "@cyno/shared";
 import { agentRulesPath, brainOrganizePath, brainRulesPath, type AgentRulesResponse, type BrainOrganizeResponse } from "@cyno/shared";
 import { useAuthStore } from "../auth/authStore";
 import { useNavStore } from "../store/navStore";
@@ -243,7 +247,12 @@ export type ProjectPatch = {
   /** Objetivo do projeto (`null` limpa) e "pronto quando…". */
   summary?: string | null;
   doneWhen?: string[];
+  /** Ritmo de liberação automática (`null` desliga). */
+  releasePace?: ReleasePace | null;
 };
+
+/** Corpo do `POST /projects/:id/release`: o que liberar (`all` = o projeto inteiro) e se leva os pré-requisitos junto. */
+export type ReleaseBody = { refs?: string[]; all?: boolean; withPrerequisites?: boolean };
 
 /** Resposta das rotas que criam um nó da árvore: o projeto inteiro e o `ref` criado. */
 export type ProjectTaskCreated = { project: Project; ref: string };
@@ -261,8 +270,25 @@ export const api = {
   twoFactorDisable: (body: { password: string; code: string }) => requestJson<void>(AUTH_2FA_DISABLE_PATH, { method: "POST", body }),
   /** O Cyno (o agente da plataforma, fora dos workspaces). */
   getCyno: () => requestJson<CynoSnapshot>(CYNO_PATH),
-  sendToCyno: (text: string) => requestJson<CynoMessageResponse>(`${CYNO_PATH}/messages`, { method: "POST", body: { text } }),
+  sendToCyno: (text: string, attachments: readonly string[] = []) => requestJson<CynoMessageResponse>(`${CYNO_PATH}/messages`, { method: "POST", body: { text, ...(attachments.length > 0 ? { attachments } : {}) } }),
+  cynoConversationFiles: (id: string) => requestJson<CynoConversationFilesResponse>(`${CYNO_CONVERSATIONS_PATH}/${segment(id)}/files`),
+  saveCynoAttachmentCopy: (id: string) => requestJson<{ name: string }>(`${CYNO_ATTACHMENTS_PATH}/${segment(id)}/copy`, { method: "POST" }),
+  deleteCynoAttachment: (id: string) => requestJson<void>(`${CYNO_ATTACHMENTS_PATH}/${segment(id)}`, { method: "DELETE" }),
   cynoNewConversation: () => requestJson<CynoState>(`${CYNO_PATH}/new-conversation`, { method: "POST" }),
+  /** A página de entradas da conversa aberta que vem antes da entrada `before` (o chat rolou para cima). */
+  cynoHistory: (before: string, limit?: number) => requestJson<CynoHistoryResponse>(`${CYNO_HISTORY_PATH}?before=${encodeURIComponent(before)}${limit ? `&limit=${limit}` : ""}`),
+  cynoConversations: () => requestJson<CynoConversationsResponse>(CYNO_CONVERSATIONS_PATH),
+  /** As falas de uma conversa sem abri-la: as mais recentes, ou (com `before`) a página que veio antes dessa fala. */
+  cynoConversationPreview: (id: string, before?: string, limit?: number) => {
+    const query = new URLSearchParams();
+    if (before) query.set("before", before);
+    if (limit) query.set("limit", String(limit));
+    const suffix = query.size > 0 ? `?${query.toString()}` : "";
+    return requestJson<CynoConversationPreview>(`${CYNO_CONVERSATIONS_PATH}/${encodeURIComponent(id)}/preview${suffix}`);
+  },
+  renameCynoConversation: (id: string, title: string) => requestJson<CynoConversationsResponse>(`${CYNO_CONVERSATIONS_PATH}/${encodeURIComponent(id)}`, { method: "PATCH", body: { title } }),
+  deleteCynoConversation: (id: string) => requestJson<CynoConversationsResponse>(`${CYNO_CONVERSATIONS_PATH}/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  openCynoConversation: (id: string) => requestJson<CynoSnapshot>(`${CYNO_CONVERSATIONS_PATH}/${encodeURIComponent(id)}/open`, { method: "POST" }),
   cynoCards: () => requestJson<CardsResponse>(CARDS_PATH),
   cynoWaiting: () => requestJson<WaitingResponse>(WAITING_PATH),
   cynoRequests: () => requestJson<SentRequestsResponse>(SENT_REQUESTS_PATH),
@@ -308,6 +334,10 @@ export const api = {
   /** Paralelismo da distribuição dos planos do workspace (tarefas rodando no workspace e por agente). */
   updateWorkspaceDispatch: (id: string, dispatch: { maxRunning?: number; perAgent?: number }) =>
     requestJson<Workspace>(`/api/workspaces/${segment(id)}`, { method: "PATCH", body: { dispatch } }),
+  /** Regra de aprovação de planos do workspace (e nota quando o Maestro mudou a pedido do dono). */
+  getPlanApproval: (workspaceId: string) => requestJson<PlanApprovalSettings>(`/api/w/${segment(workspaceId)}/settings/plan-approval`),
+  setPlanApproval: (workspaceId: string, rule: PlanApprovalRule) =>
+    requestJson<PlanApprovalSettings>(`/api/w/${segment(workspaceId)}/settings/plan-approval`, { method: "PUT", body: { rule } }),
   /** Cerimônias da Gestão do workspace: horário do resumo do dia e da revisão da semana e o parágrafo de IA (só o que vem muda). */
   updateWorkspaceGestao: (id: string, gestao: { dailyAt?: string | null; weekly?: string; ai?: { daily?: boolean; weekly?: boolean } }) =>
     requestJson<Workspace>(`/api/workspaces/${segment(id)}`, { method: "PATCH", body: { gestao } }),
@@ -319,6 +349,8 @@ export const api = {
   addWorkFolder: (id: string, body: AddWorkFolderBody) => requestJson<Workspace>(workFoldersPath(id), { method: "POST", body }),
   updateWorkFolder: (id: string, folderId: string, body: UpdateWorkFolderBody) => requestJson<Workspace>(workFolderPath(id, folderId), { method: "PATCH", body }),
   removeWorkFolder: (id: string, folderId: string) => requestJson<Workspace>(workFolderPath(id, folderId), { method: "DELETE" }),
+  /** Navega pelas pastas do servidor (seletor de pastas no app; lista só diretórios). */
+  browseFolders: (dirPath?: string, hidden = false) => requestJson<FsBrowseResponse>(fsBrowsePath(dirPath, hidden)),
 
   /** Modelos padrão globais (preenchem os padrões de cada workspace novo). */
   getModelDefaults: () => requestJson<ModelDefaultsResponse>(MODEL_DEFAULTS_PATH),
@@ -326,6 +358,15 @@ export const api = {
   /** "Tentar agora" com um motor sem cota (as tarefas paradas andam; se ainda faltar cota, voltam a esperar). */
   /** Tela Motores: o estado detectado dos cinco motores conhecidos. */
   getEngineStatus: () => requestJson<EngineStatusResponse>(ENGINE_STATUS_PATH),
+  /** Programas que o Cyno usa: o estado (`fresh` confere o computador de novo) e o pedido de download, já confirmado na tela. */
+  getCynoAttachmentLink: (id: string) => requestJson<CynoAttachmentLink>(cynoAttachmentLinkPath(id)),
+  getComponents: (fresh = false) => requestJson<ComponentsResponse>(componentsPath(fresh)),
+  installComponent: (id: string) => requestJson<ComponentResponse>(componentInstallPath(id), { method: "POST", body: { confirm: true } }),
+  /** Contas dos motores (Claude Code e Antigravity): lista (padrão + extras com `loggedIn`), criar, renomear e apagar. */
+  listEngineAccounts: () => requestJson<EngineAccountsResponse>(ENGINE_ACCOUNTS_PATH),
+  createEngineAccount: (body: CreateEngineAccountBody) => requestJson<EngineAccountResponse>(ENGINE_ACCOUNTS_PATH, { method: "POST", body }),
+  renameEngineAccount: (id: string, body: PatchEngineAccountBody) => requestJson<EngineAccountResponse>(engineAccountItemPath(id), { method: "PATCH", body }),
+  deleteEngineAccount: (id: string) => requestJson<void>(engineAccountItemPath(id), { method: "DELETE" }),
   /** "Testar": um pedido mínimo ao motor (um por vez; 409 se há outro rodando, 429 se foi há pouco). */
   testEngine: (id: string) => requestJson<{ result: EngineTestResult }>(engineTestPath(id), { method: "POST", body: {} }),
   /** Caminho do executável do motor (null = voltar ao padrão); devolve o estado de todos de novo. */
@@ -402,7 +443,8 @@ export const api = {
 
   /** Planos dos pedidos: aprovar (a distribuição começa), pedir ajuste (vai para o Maestro) ou cancelar (o pedido fecha). */
   listPlans: () => requestJson<Plan[]>(`${ws()}/plans`),
-  approvePlan: (id: string) => requestJson<Plan>(`${ws()}/plans/${segment(id)}/approve`, { method: "POST" }),
+  /** `release`: "all" (padrão) libera tudo ao aprovar; "none" deixa tudo Planejado. */
+  approvePlan: (id: string, release: "all" | "none" = "all") => requestJson<Plan>(`${ws()}/plans/${segment(id)}/approve`, { method: "POST", body: { release } }),
   adjustPlan: (id: string, feedback: string) => requestJson<Plan>(`${ws()}/plans/${segment(id)}/adjust`, { method: "POST", body: { feedback } }),
   cancelPlan: (id: string) => requestJson<Plan>(`${ws()}/plans/${segment(id)}/cancel`, { method: "POST" }),
 
@@ -420,8 +462,24 @@ export const api = {
   reassignProjectTask: (projectId: string, ref: string, body: TaskReassignBody) => requestJson<{ project: Project }>(`${ws()}/projects/${segment(projectId)}/tasks/${segment(ref)}/reassign`, { method: "POST", body }),
   moveProjectTask: (projectId: string, ref: string, body: TaskMoveBody) => requestJson<{ project: Project }>(`${ws()}/projects/${segment(projectId)}/tasks/${segment(ref)}/move`, { method: "POST", body }),
   duplicateProjectTask: (projectId: string, ref: string) => requestJson<ProjectTaskCreated>(`${ws()}/projects/${segment(projectId)}/tasks/${segment(ref)}/duplicate`, { method: "POST" }),
+  /** Libera itens Planejados (módulo = tudo dentro; `withPrerequisites` leva o que eles esperam; `all` = o projeto inteiro). */
+  releaseWork: (projectId: string, body: ReleaseBody) => requestJson<{ project: Project } | Project>(`${ws()}/projects/${segment(projectId)}/release`, { method: "POST", body }),
+  /** Segura de volta (Planejada) o que ainda não começou. */
+  holdWork: (projectId: string, refs: string[]) => requestJson<{ project: Project } | Project>(`${ws()}/projects/${segment(projectId)}/hold`, { method: "POST", body: { refs } }),
   archiveProjectTask: (projectId: string, ref: string) => requestJson<{ project: Project }>(`${ws()}/projects/${segment(projectId)}/tasks/${segment(ref)}/archive`, { method: "POST" }),
   labelProjectTask: (projectId: string, ref: string, name: string) => requestJson<{ project: Project }>(`${ws()}/projects/${segment(projectId)}/tasks/${segment(ref)}/label`, { method: "POST", body: { name } }),
+  /** Quantas avulsas terminadas dariam para apagar (só leitura); 0 dias = qualquer idade. */
+  previewAvulsasCleanup: (olderThanDays: number) => requestJson<AvulsasCleanupPreview>(`${ws()}/projects/avulsas/cleanup${queryString({ olderThanDays })}`),
+  /** Apaga de vez as avulsas terminadas mais velhas que `olderThanDays` (e as do arquivo, se pedido). */
+  cleanupAvulsas: (body: AvulsasCleanupBody) => requestJson<AvulsasCleanupResult>(`${ws()}/projects/avulsas/cleanup`, { method: "POST", body }),
+  /** Reabre um projeto concluído ou cancelado (volta para ativo). */
+  reopenProject: (id: string) => requestJson<{ project: Project }>(`${ws()}/projects/${segment(id)}/reopen`, { method: "POST" }),
+  /** Conclui um projeto aberto (409 se houver tarefa em andamento ou esperando você). */
+  completeProject: (id: string) => requestJson<{ project: Project }>(`${ws()}/projects/${segment(id)}/complete`, { method: "POST" }),
+  /** Apaga de vez um item (tarefa, subtarefa ou módulo com tudo dentro) de qualquer projeto (409 se houver algo em andamento ou esperando você). */
+  deleteTaskNode: (projectId: string, ref: string) => requestJson<{ project: Project }>(`${ws()}/projects/${segment(projectId)}/tasks/${segment(ref)}`, { method: "DELETE" }),
+  /** Apaga um projeto comum de vez, com as tarefas e os logs (409 para o Avulsas e com tarefa rodando). */
+  deleteProject: (projectId: string) => requestJson<ProjectDeleteResult>(`${ws()}/projects/${segment(projectId)}`, { method: "DELETE" }),
   convertTaskToProject: (ref: string) => requestJson<{ project: Project }>(`${ws()}/projects/avulsas/tasks/${segment(ref)}/convert`, { method: "POST" }),
   createSprint: (projectId: string, body: SprintCreateBody) => requestJson<{ project: Project; sprintId: string }>(`${ws()}/projects/${segment(projectId)}/sprints`, { method: "POST", body }),
   updateSprint: (projectId: string, sprintId: string, body: SprintPatchBody) => requestJson<{ project: Project }>(`${ws()}/projects/${segment(projectId)}/sprints/${segment(sprintId)}`, { method: "PATCH", body }),
@@ -600,13 +658,14 @@ export const api = {
   openBrowserTab: (url?: string) => requestJson<BrowserTab>(`${ws()}/browser/tabs`, { method: "POST", body: url ? { url } : {} }),
   closeBrowserTab: (tabId: string) => requestJson<void>(`${ws()}/browser/tabs/${segment(tabId)}`, { method: "DELETE" }),
 
-  /** Scripts dos agentes: a lista, um script, um pedaço da saída (bruta, por byte) e o botão Parar. */
-  listScripts: () => requestJson<ScriptsState>(scriptsPath(wsId())),
-  getScript: (id: string) => requestJson<ScriptRun>(scriptPath(wsId(), id)),
-  getScriptOutput: (id: string, from = 0) => requestJson<ScriptOutputResponse>(scriptOutputPath(wsId(), id, from)),
-  stopScript: (id: string) => requestJson<ScriptRun>(scriptStopPath(wsId(), id), { method: "POST" }),
-  /** O endereço do arquivo de texto com a saída inteira (sem cores), para o link "Baixar saída". */
-  scriptDownloadUrl: (id: string) => scriptDownloadPath(wsId(), id),
+  /** Os comandos de terminal que os agentes rodaram (a página Scripts), os mais novos primeiro. */
+  listCommands: (limit?: number, agentId?: string) => {
+    const query = new URLSearchParams();
+    if (limit !== undefined) query.set("limit", String(limit));
+    if (agentId) query.set("agentId", agentId);
+    const text = query.toString();
+    return requestJson<AgentCommandsResponse>(`${commandsPath(wsId())}${text ? `?${text}` : ""}`);
+  },
 
   /** Arquivos do workspace (só leitura): raízes, uma página de uma pasta, um arquivo (com `known`, devolve `unchanged` se nada mudou), busca por nome e o endereço do arquivo em si. */
   getFileRoots: () => requestJson<FileRootsResponse>(fileRootsPath(wsId())),
@@ -627,7 +686,7 @@ export const api = {
   updateMedia: (id: string, body: UpdateMediaBody) => requestJson<MediaItem>(`${ws()}/media/${segment(id)}`, { method: "PATCH", body }),
   deleteMedia: (id: string) => requestJson<void>(`${ws()}/media/${segment(id)}`, { method: "DELETE" }),
   /** Só leitura: a biblioteca de OUTRO workspace (a tela de Mídia no escopo "Outro workspace" e "Todos"). */
-  listMediaOf: (workspaceId: string) => requestJson<MediaItem[]>(`/api/w/${segment(workspaceId)}/media`),
+  listMediaOf: (workspaceId: string) => requestJson<MediaItem[]>(workspaceId === CYNO_LIBRARY_ID ? CYNO_LIBRARY_PATH : `/api/w/${segment(workspaceId)}/media`),
   /** Quadros do workspace (o mexido por último primeiro): quem cria e atualiza são os agentes. */
   listBoards: () => requestJson<Board[]>(`${ws()}${boardsPath}`),
   updateBoard: (id: string, body: UpdateBoardBody) => requestJson<Board>(`${ws()}${boardPath(id)}`, { method: "PATCH", body }),
@@ -646,7 +705,8 @@ export const api = {
   storageOf: (workspaceId: string) => requestJson<StorageResponse>(`/api/w/${segment(workspaceId)}/storage`),
   refreshStorageOf: (workspaceId: string) => requestJson<StorageResponse>(`/api/w/${segment(workspaceId)}/storage/refresh`, { method: "POST" }),
   /** Os agentes de outro workspace (id e nome), para dizer quem fez cada mídia dele. */
-  agentNamesOf: async (workspaceId: string) => (await requestJson<{ agents: Pick<Agent, "id" | "name" | "avatar">[] }>(`/api/w/${segment(workspaceId)}/office`)).agents,
+  agentNamesOf: async (workspaceId: string): Promise<Pick<Agent, "id" | "name" | "avatar">[]> =>
+    workspaceId === CYNO_LIBRARY_ID ? ([{ id: CYNO_AGENT_ID, name: "Cyno" }] as Pick<Agent, "id" | "name" | "avatar">[]) : (await requestJson<{ agents: Pick<Agent, "id" | "name" | "avatar">[] }>(`/api/w/${segment(workspaceId)}/office`)).agents,
   /** Pastas da biblioteca (caminhos como "Livros/Matemática"; uma pasta vazia também existe). */
   listMediaFolders: async () => (await requestJson<MediaFoldersResponse>(`${ws()}/media/folders`)).folders,
   createMediaFolder: (body: CreateMediaFolderBody) => requestJson<{ folders: string[]; folder: string }>(`${ws()}/media/folders`, { method: "POST", body }),
@@ -660,7 +720,8 @@ export const api = {
 
 /** Endereço do arquivo de uma mídia (aceita Range: o <video> consegue pular); `download` força o download. */
 export function mediaFileUrl(workspaceId: string, mediaId: string, download = false): string {
-  return `/api/w/${segment(workspaceId)}/media/${segment(mediaId)}/file${download ? "?download=1" : ""}`;
+  const base = workspaceId === CYNO_LIBRARY_ID ? CYNO_LIBRARY_PATH : `/api/w/${segment(workspaceId)}/media`;
+  return `${base}/${segment(mediaId)}/file${download ? "?download=1" : ""}`;
 }
 
 /**
@@ -699,6 +760,15 @@ export function uploadMedia(file: File, options: { onProgress?: (fraction: numbe
     };
     request.send(file);
   });
+}
+
+/** Anexo do chat do Cyno: o File vai cru no corpo, com o mime dele no Content-Type. */
+export async function uploadCynoAttachment(file: File): Promise<CynoAttachment> {
+  const response = await fetch(`${CYNO_ATTACHMENTS_PATH}?fileName=${segment(file.name || "arquivo")}`, { method: "POST", headers: { "content-type": file.type || "application/octet-stream", accept: "application/json" }, body: file });
+  const body = (await response.json().catch(() => undefined)) as unknown;
+  if (response.ok) return body as CynoAttachment;
+  if (response.status === 401) useAuthStore.getState().expire();
+  throw new ApiRequestError(response.status, (body as ApiErrorBody | undefined)?.error ?? `Erro HTTP ${response.status}`);
 }
 
 /**

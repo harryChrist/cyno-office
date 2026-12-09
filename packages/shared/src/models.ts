@@ -106,13 +106,47 @@ export function subagentChoiceFor(subagentes: ModelDefaults["subagentes"] | unde
   return subagentes?.[engine];
 }
 
+/** No Antigravity o nível vem no fim do nome: "gemini-4-neon-high" é o modelo "gemini-4-neon" no esforço alto. */
+export function splitModelLevel(model: string): { base: string; level?: AgentEffort } {
+  const match = /^(.+)-(low|medium|high|xhigh|max)$/i.exec(model);
+  return match ? { base: match[1]!, level: match[2]!.toLowerCase() as AgentEffort } : { base: model };
+}
+
+/** Um modelo como a pessoa o escolhe: o nome uma vez só e, quando ele vem em níveis, o id de cada um. */
+export type ModelFamily = { key: string; label: string; model: string; levels: { effort: AgentEffort; model: string }[] };
+
+/** Junta a lista do `agy models` ("Gemini 4 Neon (High)", "… (Low)") num item por modelo, na ordem em que aparecem. */
+export function modelFamilies(models: readonly { id: string; label?: string }[]): ModelFamily[] {
+  const families = new Map<string, ModelFamily>();
+  for (const { id, label } of models) {
+    const { base, level } = splitModelLevel(id);
+    const key = level ? `niveis:${base}` : `unico:${id}`;
+    const name = level ? (label ?? base).replace(/\s*\((?:low|medium|high|x-?high|max)\)\s*$/i, "") : (label ?? id);
+    const family = families.get(key) ?? { key, label: name, model: id, levels: [] };
+    if (level) family.levels.push({ effort: level, model: id });
+    families.set(key, family);
+  }
+  for (const family of families.values()) family.levels.sort((a, b) => AGENT_EFFORTS.indexOf(a.effort) - AGENT_EFFORTS.indexOf(b.effort));
+  return [...families.values()];
+}
+
+/** O id do modelo no nível pedido; sem esse nível, o médio, o alto, o baixo ou o primeiro que houver. */
+export function modelAtLevel(family: ModelFamily, wanted?: AgentEffort): string {
+  for (const effort of [wanted, "medium", "high", "low"]) {
+    const found = family.levels.find((level) => level.effort === effort);
+    if (found) return found.model;
+  }
+  return family.levels[0]?.model ?? family.model;
+}
+
 /** O esforço vale para este modelo? O Haiku do Claude Code aceita `--effort` mas não tem níveis de esforço: roda igual. */
 export function modelUsesEffort(engine: AgentEngine | undefined, model: string | undefined): boolean {
   // Freebuff: o esforço é da plataforma (Configurações › Motores), não do agente.
   if (engine === "freebuff" || engine === "hermes") return false;
   // Antigravity: nos modelos Gemini o nível vai no NOME do modelo (gemini-3.8-flash-medium) e a CLI recusa `--effort`.
   // Sem modelo vale o padrão da plataforma, que também é Gemini.
-  if (engine === "gemini") return model !== undefined && !/^gemini-/i.test(model);
+  // Os outros que o agy lista também (claude-opus-5-5-high): com o nível no nome, `--effort` sobra.
+  if (engine === "gemini") return model !== undefined && !/^gemini-/i.test(model) && splitModelLevel(model).level === undefined;
   return !(engine === "claude" && model !== undefined && /haiku/i.test(model));
 }
 
@@ -142,6 +176,8 @@ export function describeModelChoice(choice: Partial<ModelChoice>): string {
   const engine = choice.engine ?? "mock";
   if (!isCliEngine(engine)) return ENGINE_LABELS.mock;
   const effort = choice.effort && modelUsesEffort(engine, choice.model) ? [EFFORT_LABELS[choice.effort]] : [];
+  const named = engine === "gemini" && choice.model ? splitModelLevel(choice.model) : undefined;
+  if (named?.level) return [ENGINE_LABELS[engine], named.base, EFFORT_LABELS[named.level]].join(" · ");
   return [ENGINE_LABELS[engine], choice.model ?? (engine === "freebuff" ? "modelo da plataforma" : engine === "openclaw" || engine === "hermes" ? "modelo da conta ligada" : "padrão da CLI"), ...effort].join(" · ");
 }
 
@@ -237,7 +273,7 @@ export function engineBlock(engine: AgentEngine | undefined, context: Availabili
   // Freebuff: a cota é em horas abertas (o teto de horas e o saldo do dia estão no estado dele).
   if (engine === "freebuff") return freebuffBlock(context.usage.find((usage) => usage.provider === "freebuff")?.freebuff, agent, context.now);
   const quota = quotaBlock(
-    context.usage.find((usage) => usage.provider === engine),
+    context.usage.find((usage) => usage.provider === engine && !usage.accountId),
     context.now,
     quotaModel(engine, model),
   );

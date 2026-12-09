@@ -2,15 +2,18 @@ import {
   activeSprint,
   assigneesOf,
   childrenOf,
+  describeModelChoice,
   isActiveTaskStatus,
   sprintDayOf,
   sprintProgress,
   sprintsInOrder,
   statusOf,
-  treeProgress,
+  moduleProgress,
+  projectUnitProgress,
   pendingForYou,
-  projectProgress,
+  releaseHold,
   SENT_REQUEST_STATE_LABELS,
+  type FailureKind,
   type ForYouItem,
   type MediaItem,
   type Project,
@@ -64,7 +67,7 @@ export function requestState(record: Pick<SentRequest, "projectId">, snap: Pick<
 
 /** A etapa atual em texto curto ("T2 Revisão · Crivo"), quando há. */
 function stageOf(project: Project | undefined, agentName: RequestSnapshot["agentName"]): string | undefined {
-  const task = project?.tasks.find((candidate) => candidate.status === "em_andamento" || candidate.status === "esperando_voce") ?? project?.tasks.find((candidate) => candidate.status === "a_fazer");
+  const task = project?.tasks.find((candidate) => candidate.status === "em_andamento" || candidate.status === "esperando_voce") ?? project?.tasks.find((candidate) => candidate.status === "a_fazer" && !releaseHold(candidate));
   if (!task) return undefined;
   const step = task.steps[task.current];
   const who = step ? agentName(step.agentId) : undefined;
@@ -81,7 +84,7 @@ function sprintLabel(project: Project | undefined, nowMs: number): string | unde
 
 export function requestView(record: SentRequest, snap: RequestSnapshot, nowMs: number = Date.now()): SentRequestView {
   const state = requestState(record, snap);
-  const progress = projectProgress(snap.project ?? { tasks: [] });
+  const progress = projectUnitProgress(snap.project ?? { tasks: [] });
   const closed = snap.project?.finishedAt ?? snap.tasks.find((task) => task.id === record.projectId && !isActiveTaskStatus(task.status))?.updatedAt;
   const stage = stageOf(snap.project, snap.agentName);
   const sprint = sprintLabel(snap.project, nowMs);
@@ -96,6 +99,7 @@ export function requestView(record: SentRequest, snap: RequestSnapshot, nowMs: n
     state,
     tasksDone: progress.done,
     tasksTotal: progress.total,
+    unit: progress.unit,
     waitingForYou: waitingItemsOf(record, snap).length,
     ...(sprint && state !== "concluido" && state !== "cancelado" && state !== "falhou" ? { sprint } : {}),
     ...(delivery ? { deliveryWaiting: delivery } : {}),
@@ -105,22 +109,85 @@ export function requestView(record: SentRequest, snap: RequestSnapshot, nowMs: n
   };
 }
 
+/** "tasks" ou "modules": a unidade do progresso do pedido. */
+const unitWord = (view: Pick<SentRequestView, "unit">): string => (view.unit === "modulos" ? "modules" : "tasks");
+
 /** Uma linha por pedido (para `list_sent_requests` e o delta do contexto do Cyno). */
 export function requestLine(view: SentRequestView): string {
-  const tasks = view.tasksTotal > 0 ? ` · ${view.tasksDone}/${view.tasksTotal} tasks` : "";
+  const tasks = view.tasksTotal > 0 ? ` · ${view.tasksDone}/${view.tasksTotal} ${unitWord(view)}` : "";
   const waiting = view.waitingForYou > 0 ? ` · waiting for the owner (${view.waitingForYou})` : "";
   return `- ${view.projectId} → ${view.workspace}: "${shorten(view.title, 80)}" — ${SENT_REQUEST_STATE_LABELS[view.state]}${tasks}${waiting}${view.stage ? ` · now: ${view.stage}` : ""}${view.sprint ? ` · ${view.sprint}` : ""}${view.deliveryWaiting ? ` · ${view.deliveryWaiting} delivery waits for the owner's OK` : ""}`;
 }
 
 const TASK_STATUS_EN: Record<string, string> = { a_fazer: "to do", em_andamento: "in progress", esperando_voce: "waiting for the owner", concluida: "done", falhou: "failed", cancelada: "cancelled", bloqueada: "blocked" };
 
+const FAILURE_KIND_EN: Record<FailureKind, string> = { agente: "agent failure", motor: "engine error", cota: "out of quota", acesso: "missing access", cancelada: "cancelled", outro: "unknown origin" };
+const PROBLEM_REASON_MAX = 600;
+const PROBLEMS_MAX = 6;
+
+/** Um problema de um pedido: a chave não muda enquanto for o mesmo problema (o aviso sai uma vez). */
+export type RequestProblem = { key: string; line: string };
+
+/**
+ * O que está dando errado num pedido, com o motivo: tarefas que falharam (quem fez, em que motor e de onde veio a
+ * falha), tarefas travadas por cota ou acesso e a falha do próprio pedido. Cancelamento não é problema.
+ */
+export function requestProblems(requestId: string, snap: Pick<RequestSnapshot, "project" | "tasks" | "agentName">): RequestProblem[] {
+  const reason = (text: string | undefined) => shorten(text?.replace(/\s+/g, " ").trim() || "no reason recorded", PROBLEM_REASON_MAX);
+  const who = (agentId: string | undefined, run: Task | undefined) => {
+    const name = agentId ? (snap.agentName(agentId) ?? agentId) : undefined;
+    const details = [name, run?.ranWith ? describeModelChoice(run.ranWith) : undefined].filter(Boolean).join(", ");
+    return details ? ` (${details})` : "";
+  };
+  const kind = (run: Task | undefined) => (run?.failureKind ? ` [${FAILURE_KIND_EN[run.failureKind]}]` : "");
+  const problems: RequestProblem[] = [];
+  const leaves = snap.project?.tasks ?? [];
+  for (const leaf of leaves) {
+    if (leaf.group) continue;
+    const step = leaf.steps[leaf.current];
+    const run = step?.taskId ? snap.tasks.find((task) => task.id === step.taskId) : undefined;
+    const label = `- ${leaf.ref} «${shorten(leaf.title, 80)}»`;
+    if (leaf.status === "falhou") {
+      problems.push({ key: `fail:${leaf.ref}:${run?.id ?? leaf.updatedAt}`, line: `${label} failed${who(step?.agentId, run)}${kind(run)}: ${reason(leaf.failure ?? run?.result)}` });
+    } else if (leaf.blocked && (leaf.blocked.type === "cota" || leaf.blocked.type === "acesso")) {
+      problems.push({ key: `block:${leaf.ref}:${leaf.blocked.type}:${leaf.blocked.since}`, line: `${label} is stuck${who(step?.agentId, run)} [${leaf.blocked.type === "cota" ? "out of quota" : "missing access"}]: ${reason(leaf.blocked.note)}` });
+    }
+  }
+  // Pedido sem projeto dividido em tarefas: as subtarefas do Maestro são o trabalho.
+  if (leaves.length === 0) {
+    for (const task of snap.tasks) {
+      if (task.id === requestId || task.projectId !== requestId || task.status !== "failed" || task.outcome === "cancelled") continue;
+      problems.push({ key: `task:${task.id}`, line: `- A task failed${who(task.agentId, task)}${kind(task)}: ${reason(task.result)}` });
+    }
+  }
+  const request = snap.tasks.find((task) => task.id === requestId);
+  if (request && request.status === "failed" && request.outcome !== "cancelled") {
+    problems.push({ key: "request", line: `- The request itself failed${kind(request)}: ${reason(request.result)}` });
+  }
+  return problems.slice(0, PROBLEMS_MAX);
+}
+
+/**
+ * O mesmo trabalho (workspace e título) já falhou duas vezes e o dono não falou com o Cyno depois da última? Então não
+ * vale reenviar sozinho. Devolve quantas vezes e o último pedido.
+ */
+export function repeatedFailure(views: Pick<SentRequestView, "projectId" | "state" | "sentAt" | "closedAt">[], ownerSpokeAt: number): { times: number; last: string } | undefined {
+  const failed = views.filter((view) => view.state === "falhou").sort((a, b) => (a.closedAt ?? a.sentAt).localeCompare(b.closedAt ?? b.sentAt));
+  const last = failed.at(-1);
+  if (failed.length < 2 || !last || ownerSpokeAt > Date.parse(last.closedAt ?? last.sentAt)) return undefined;
+  return { times: failed.length, last: last.projectId };
+}
+
 /** O detalhe de um pedido para o Cyno (`get_request_status`): projeto, tarefas, bloqueios, o que espera o dono e as entregas. */
 export function requestDetail(view: SentRequestView, snap: RequestSnapshot): string {
   const { project } = snap;
   const lines = [
-    `Request ${view.projectId} "${view.title}" → workspace ${view.workspace} (${view.workspaceName}): ${SENT_REQUEST_STATE_LABELS[view.state]}${view.tasksTotal > 0 ? `, ${view.tasksDone}/${view.tasksTotal} tasks done` : ""}.`,
+    `Request ${view.projectId} "${view.title}" → workspace ${view.workspace} (${view.workspaceName}): ${SENT_REQUEST_STATE_LABELS[view.state]}${view.tasksTotal > 0 ? `, ${view.tasksDone}/${view.tasksTotal} ${unitWord(view)} done` : ""}.`,
     `Sent ${view.sentAt.slice(0, 16).replace("T", " ")}${view.dueAt ? ` · due ${view.dueAt.slice(0, 10)}` : ""}${project && project.priority !== "normal" ? ` · priority ${project.priority}` : ""}${project?.status ? ` · project status: ${project.status}` : ""}.`,
   ];
+  // Os problemas vêm no começo: o texto da ferramenta é cortado no fim.
+  const problems = requestProblems(view.projectId, snap);
+  if (problems.length > 0) lines.push("What went wrong:", ...problems.map((problem) => problem.line));
   if (!project || project.tasks.length === 0) {
     lines.push("The Maestro has not split the work into tasks yet (it receives the brief and only distributes).");
   } else {
@@ -138,9 +205,9 @@ export function requestDetail(view: SentRequestView, snap: RequestSnapshot): str
       const pad = "  ".repeat(depth);
       const kids = childrenOf(project, task.ref);
       if (task.group || kids.length > 0) {
-        const progress = treeProgress(project, task.ref);
+        const progress = moduleProgress(project, task.ref);
         const state = statusOf(project, task);
-        lines.push(`${pad}- ${task.ref} «${shorten(task.title, 80)}»${task.group ? " (deliverable)" : ""} [${TASK_STATUS_EN[state] ?? state}] ${progress.done}/${progress.total}; ${assigneesOf(project, task).map((id) => snap.agentName(id) ?? id).join(", ")}`);
+        lines.push(`${pad}- ${task.ref} «${shorten(task.title, 80)}»${task.group ? " (deliverable)" : ""} [${TASK_STATUS_EN[state] ?? state}] ${progress.done}/${progress.total}; ${assigneesOf(project, task).map((id) => snap.agentName(id) ?? id).join(", ")}${task.dependsOn.length > 0 ? `; depends on ${task.dependsOn.join(", ")}` : ""}`);
         for (const child of kids) walk(child, depth + 1);
         return;
       }

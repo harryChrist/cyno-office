@@ -18,6 +18,13 @@ export type TerminalEvent =
    */
   | { type: "turn_start"; tag?: string; prompt?: string }
   | { type: "text"; text: string; thread?: string }
+  /**
+   * Um pedaço do que está saindo AGORA (raciocínio resumido, texto ou argumentos de ferramenta), só de quem sobe com
+   * `spec.live`. `start`: começou um bloco novo (`name`: a ferramenta). Nunca vira log.
+   */
+  | { type: "live"; kind: "thinking" | "text" | "tool"; text: string; name?: string; start?: boolean }
+  /** O motor gerou um arquivo FORA da pasta de trabalho, no próprio cache (já conferido pelo adaptador). Não vira log. */
+  | { type: "produced"; path: string }
   | { type: "tool_use"; id: string; name: string; input?: Record<string, unknown>; thread?: string }
   | { type: "tool_result"; id: string; ok: boolean; output?: string; thread?: string }
   /** `model`: o modelo com que o subagente roda (o que o agente pediu ou o padrão dos subagentes), se souber. */
@@ -82,6 +89,11 @@ export interface TerminalAgent {
    * session.json se o processo ainda não subiu. false = a próxima mensagem abre uma conversa nova.
    */
   hasHistory?(): Promise<boolean>;
+  /**
+   * Troca a conversa da CLI: a próxima mensagem continua a sessão `sessionId` (`--resume`); sem id, abre uma limpa.
+   * Só com o terminal livre (lança se está trabalhando); o processo vivo para entre turnos e volta na próxima mensagem.
+   */
+  adoptSession?(sessionId: string | undefined): Promise<void>;
   /** Sobe o processo (retomando a sessão) se ele não estiver vivo. */
   ensureRunning(): Promise<void>;
   /** Põe uma mensagem do "usuário" na fila da sessão viva. `tag` volta em turn_start/turn_end/dropped. */
@@ -103,6 +115,8 @@ export interface TerminalAgent {
 
 /** O que o adaptador precisa saber para subir o processo de um agente. */
 export type TerminalSpec = {
+  /** Pede à CLI o que vai saindo aos poucos (eventos `live`); hoje só o Claude Code sabe. */
+  live?: boolean;
   agentId: string;
   /** Pasta do agente (cwd do processo): data/workspaces/<ws>/agents/<agentId>/. */
   cwd: string;
@@ -133,6 +147,8 @@ export type TerminalSpec = {
   subagent?: SubagentChoice;
   /** URL e token do servidor MCP "office" desta subida (os motores de um processo por turno passam o token por ambiente). */
   mcp?: { url: string; token: string };
+  /** Variáveis de isolamento da conta do motor (ex.: `CLAUDE_CONFIG_DIR` ou `homeEnvFor(perfil)` no Antigravity). */
+  profileEnv?: Record<string, string>;
 };
 
 /** Acesso efetivo de um agente numa subida, com os domínios da política do workspace. */
@@ -186,4 +202,6 @@ export interface CliAdapter {
   newSessionId(): string;
   /** A saída de erro diz que a sessão a retomar não existe? */
   isMissingSession?(stderr: string): boolean;
+  /** A CLI recusou uma opção opcional (versão antiga)? O adaptador para de mandá-la e o terminal sobe de novo. */
+  dropRefusedOptions?(stderr: string): boolean;
 }

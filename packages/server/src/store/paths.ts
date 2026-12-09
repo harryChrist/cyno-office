@@ -123,7 +123,7 @@ export function dataPaths(root: string): DataPaths {
  * Raiz de DATA_DIR:
  * - workspaces.json: lista de workspaces ({ id, name, createdAt });
  * - workspaces/<id>/: os dados de cada workspace (office.json, schema.json, tasks/, projects/, for-you/, calendar.json, for-you-types.json, brains/, logs/, agents/), veja dataPaths;
- * - excluidos/workspaces/: pastas de workspaces excluídos (nada é apagado de verdade).
+ * - excluidos/workspaces/: pastas de workspaces excluídos; a limpeza do Histórico apaga as mais velhas que o prazo (padrão 7 dias).
  */
 export type RootPaths = {
   root: string;
@@ -167,8 +167,6 @@ export type PlatformPaths = {
   requestsFile: string;
   /** O que o Cyno já viu das fichas (`cyno/cards-seen.json`): o cursor do delta sobrevive a um reinício. */
   cardsSeenFile: string;
-  /** Quantos turnos o Cyno usou hoje (`cyno/turns.json`). */
-  turnsFile: string;
   /** Pedidos de ajuda dos Maestros ao Cyno (`asks.json`). */
   asksFile: string;
   /** Confirmações de ações perigosas (`cyno/confirmations.json`) e propostas de workspace (`cyno/proposals.json`). */
@@ -192,6 +190,8 @@ export type PlatformPaths = {
   ownerFile: string;
   /** `push.json` (modo 0600): as chaves VAPID e os aparelhos inscritos no aviso com o site fechado. Nunca sai por rota (só a chave pública). */
   pushFile: string;
+  /** `engine-accounts.json`: contas extras dos motores (Claude Code e Antigravity); pastas ficam em `platform/engines/<motor>/accounts/<id>/`. */
+  engineAccountsFile: string;
   /** `data/platform/reports/week/AAAA-Www.json`: a semana da plataforma (a soma e um bloco por workspace). */
   reportsDir: string;
 };
@@ -212,7 +212,6 @@ export function platformPaths(dataRoot: string): PlatformPaths {
     settingsFile: path.join(root, "settings.json"),
     requestsFile: path.join(root, "sent-requests.json"),
     cardsSeenFile: path.join(cynoDir, "cards-seen.json"),
-    turnsFile: path.join(cynoDir, "turns.json"),
     asksFile: path.join(root, "asks.json"),
     confirmationsFile: path.join(cynoDir, "confirmations.json"),
     proposalsFile: path.join(cynoDir, "proposals.json"),
@@ -226,6 +225,7 @@ export function platformPaths(dataRoot: string): PlatformPaths {
     usageGuardFile: path.join(root, "usage-guard.json"),
     ownerFile: path.join(root, "owner.json"),
     pushFile: path.join(root, "push.json"),
+    engineAccountsFile: path.join(root, "engine-accounts.json"),
     reportsDir: path.join(root, "reports"),
   };
 }

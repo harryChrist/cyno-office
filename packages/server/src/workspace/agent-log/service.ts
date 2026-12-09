@@ -1,4 +1,5 @@
-import { appendFile, mkdir, readdir, readFile } from "node:fs/promises";
+import { appendFile, mkdir, readdir, readFile, stat } from "node:fs/promises";
+import { join } from "node:path";
 import {
   AGENT_LOG_LIMITS,
   AGENT_LOG_MAIN_THREAD,
@@ -6,6 +7,9 @@ import {
   boundAgentLogBody,
   clampLogText,
   conversationLogPrefix,
+  maskSecrets,
+  shellCommandOf,
+  type AgentCommand,
   type AgentLogBody,
   type AgentLogEntry,
   type AgentLogSummary,
@@ -222,6 +226,103 @@ export class AgentLogService {
     const buffer = this.agentBuffer(agentId);
     if (!buffer.hydrated) await this.hydrate(agentId, buffer);
     return buffer.entries.slice(-Math.max(1, limit));
+  }
+
+  /**
+   * Uma página do que veio ANTES da entrada `beforeId` (as mais antigas primeiro, no máximo `limit`), lida do disco: o
+   * buffer em memória só guarda as últimas, e a conversa pode ser bem maior. `hasMore` = ainda há entradas mais antigas.
+   * Lê as fontes (tarefas e dias de conversa) das mais novas para as mais velhas e para quando já tem o bastante.
+   * `accept` escolhe o que conta (a pré-visualização só quer as falas, sem as ferramentas no meio).
+   */
+  async olderForAgent(agentId: string, beforeId: string, limit: number, accept: (entry: AgentLogEntry) => boolean = () => true): Promise<{ entries: AgentLogEntry[]; hasMore: boolean }> {
+    await this.deps.queue.idle();
+    const sources = [
+      ...this.deps
+        .tasks()
+        .filter((task) => task.agentId === agentId)
+        .map((task) => ({ id: task.id, at: task.createdAt })),
+      ...(await this.conversationLogs(agentId)),
+    ].sort((a, b) => b.at.localeCompare(a.at));
+    const older = new Map<string, AgentLogEntry>();
+    const want = Math.max(1, limit);
+    let hasMore = false;
+    for (const source of sources) {
+      try {
+        for (const entry of (await this.readFile(source.id)) ?? []) {
+          if (entry.agentId === agentId && entry.id < beforeId && accept(entry)) older.set(entry.id, entry);
+        }
+      } catch (error) {
+        this.deps.log.error({ err: error, taskId: source.id }, "não foi possível ler o log da tarefa");
+      }
+      if (older.size > want) {
+        hasMore = true;
+        break;
+      }
+    }
+    const sorted = [...older.values()].sort(byIdOrder);
+    return { entries: sorted.slice(-want), hasMore };
+  }
+
+  /**
+   * Os comandos de terminal mais recentes do workspace (todos os agentes, os mais novos primeiro), lidos dos logs no
+   * disco: os arquivos entram do mais recentemente gravado para o mais antigo e a leitura para quando já há
+   * `limit` comandos (mais um arquivo de folga, porque o fim de um arquivo pode ser mais velho que o começo do próximo).
+   * `agentName` dá o nome mostrado; `agentId` filtra um agente.
+   */
+  async recentCommands(limit: number, agentName: (agentId: string) => string, agentId?: string): Promise<AgentCommand[]> {
+    await this.deps.queue.idle();
+    let names: string[];
+    try {
+      names = await readdir(this.deps.paths.logsDir);
+    } catch {
+      return [];
+    }
+    const files = (
+      await Promise.all(
+        names
+          .filter((name) => name.endsWith(".jsonl"))
+          .map(async (name) => {
+            try {
+              return { id: name.slice(0, -".jsonl".length), at: (await stat(join(this.deps.paths.logsDir, name))).mtimeMs };
+            } catch {
+              return undefined;
+            }
+          }),
+      )
+    )
+      .filter((file): file is { id: string; at: number } => file !== undefined)
+      .sort((a, b) => b.at - a.at);
+    const found = new Map<string, AgentLogEntry>();
+    let spare = 1;
+    for (const file of files) {
+      if (found.size >= limit && spare-- <= 0) break;
+      try {
+        for (const entry of (await this.readFile(file.id)) ?? []) {
+          if (entry.kind === "tool" && (agentId === undefined || entry.agentId === agentId) && shellCommandOf(entry.name, entry.input) !== undefined) found.set(entry.id, entry);
+        }
+      } catch (error) {
+        this.deps.log.error({ err: error, taskId: file.id }, "não foi possível ler o log da tarefa");
+      }
+    }
+    return [...found.values()]
+      .sort(byIdOrder)
+      .reverse()
+      .slice(0, Math.max(1, limit))
+      .map((entry) => {
+        const tool = entry as Extract<AgentLogEntry, { kind: "tool" }>;
+        return {
+          id: tool.id,
+          agentId: tool.agentId,
+          agentName: agentName(tool.agentId),
+          taskId: tool.taskId,
+          at: tool.at,
+          command: maskSecrets(shellCommandOf(tool.name, tool.input) ?? ""),
+          subagent: tool.thread !== undefined,
+          status: tool.status,
+          ...(tool.durationMs === undefined ? {} : { durationMs: tool.durationMs }),
+          ...(tool.output === undefined ? {} : { output: maskSecrets(tool.output) }),
+        };
+      });
   }
 
   /** Tarefas/agentes removidos (os arquivos são apagados à parte): sai o que está em memória. */

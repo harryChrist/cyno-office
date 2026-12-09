@@ -211,7 +211,7 @@ describe("Maestro no terminal interativo (pty) de ponta a ponta", () => {
     await waitTerminal(testApp, (info) => info.status === "idle");
   }, 20_000);
 
-  it("acesso dos agentes: ligar o terminal no workspace e desligar a internet do Maestro reiniciam o terminal com as ferramentas novas", async () => {
+  it("acesso dos agentes: ligar o Terminal do Maestro no workspace e desligar a internet do Maestro reiniciam o terminal com as ferramentas novas", async () => {
     const testApp = await setup(undefined, useFakeTui());
     await patchAgent(testApp, "maestro", { engine: "claude" });
     await waitTerminal(testApp, (info) => info.status === "idle");
@@ -222,9 +222,9 @@ describe("Maestro no terminal interativo (pty) de ponta a ponta", () => {
         return all.length >= count ? all : undefined;
       }, 10_000, `subida ${count} do terminal`);
     expect(tools((await spawnsAtLeast(1))[0]!.argv)).toBe("Read,Write,Edit,Glob,Grep,WebSearch,WebFetch");
-    const put = await testApp.app.inject({ method: "PUT", url: "/api/workspaces/principal/access", payload: { terminal: true, blockedDomains: ["https://www.Ruim.com/x"] } });
+    const put = await testApp.app.inject({ method: "PUT", url: "/api/workspaces/principal/access", payload: { maestroTerminal: true, blockedDomains: ["https://www.Ruim.com/x"] } });
     expect(put.statusCode).toBe(200);
-    expect((put.json() as Workspace).access).toMatchObject({ internet: true, terminal: true, blockedDomains: ["www.ruim.com"] });
+    expect((put.json() as Workspace).access).toMatchObject({ internet: true, maestroTerminal: true, blockedDomains: ["www.ruim.com"] });
     const second = (await spawnsAtLeast(2))[1]!.argv;
     expect(tools(second)).toBe("Read,Write,Edit,Glob,Grep,WebSearch,WebFetch,Bash");
     expect(second[second.indexOf("--disallowedTools") + 1]).toBe("WebFetch(domain:www.ruim.com),WebFetch(domain:*.www.ruim.com)");

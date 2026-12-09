@@ -1,109 +1,93 @@
-import type { ScriptRun } from "@cyno/shared";
+import type { AgentCommand } from "@cyno/shared";
 import { describe, expect, it } from "vitest";
-import { hashFor, parseHash } from "../../store/navStore";
-import { byNewest, groupRuns, LOST_NOTICE, parseScriptSub, removeRun, runNotices, runningChipLabel, runningCount, runningOfAgent, sizeLabel, statusText, statusTone, TRUNCATED_NOTICE, upsertRun } from "./scriptsView";
+import { commandDurationText, commandHeadline, commandStatusText, commandTimeText, commandTone, filterCommands, groupByAgent, sinceText } from "./scriptsView";
 
-function run(id: string, extra: Partial<ScriptRun> = {}): ScriptRun {
-  return {
-    id,
-    agentId: "a1",
-    agentName: "Dev",
-    title: `Script ${id}`,
-    command: "echo oi",
-    cwd: "/tmp",
-    status: "running",
-    startedAt: `2026-11-19T10:0${id.slice(1)}:00.000Z`,
-    deadlineAt: "2026-11-19T12:00:00.000Z",
-    bytes: 0,
-    truncated: false,
-    fenced: false,
-    ...extra,
-  };
+function command(id: string, extra: Partial<AgentCommand> = {}): AgentCommand {
+  return { id, agentId: "ana", agentName: "Ana", taskId: "t1", at: "2026-11-19T10:00:00.000Z", command: "ls", subagent: false, status: "ok", ...extra };
 }
 
-describe("endereço", () => {
-  it("lê o id do script na aba da página", () => {
-    expect(parseScriptSub("s12")).toBe("s12");
-    expect(parseScriptSub("s12?x=1")).toBe("s12");
-    expect(parseScriptSub("s12/mais")).toBe("s12");
+describe("estado, tom e duração do comando", () => {
+  it("rótulos e tons", () => {
+    expect(commandStatusText("running")).toBe("Rodando");
+    expect(commandStatusText("error")).toBe("Deu erro");
+    expect(commandTone("ok")).toBe("ok");
+    expect(commandTone("running")).toBe("live");
+    expect(commandTone("error")).toBe("danger");
   });
-  it("sem id válido, é a lista", () => {
-    expect(parseScriptSub(undefined)).toBeNull();
-    expect(parseScriptSub("")).toBeNull();
-    expect(parseScriptSub("abc")).toBeNull();
-    expect(parseScriptSub("%E0%A4%A")).toBeNull();
+
+  it("duração curta; vazia enquanto roda ou sem medida", () => {
+    expect(commandDurationText({ status: "ok", durationMs: 120 })).toBe("120 ms");
+    expect(commandDurationText({ status: "ok", durationMs: 3400 })).toBe("3 s");
+    expect(commandDurationText({ status: "error", durationMs: 125_000 })).toBe("2 min");
+    expect(commandDurationText({ status: "ok", durationMs: 3_900_000 })).toBe("1 h 05 min");
+    expect(commandDurationText({ status: "running", durationMs: 50 })).toBe("");
+    expect(commandDurationText({ status: "ok" })).toBe("");
   });
 });
 
-describe("rota da página", () => {
-  it("#/<ws>/scripts/<id> abre a página no script", () => {
-    const location = parseHash("#/principal/scripts/s12");
-    expect(location).toEqual({ workspaceId: "principal", page: "scripts", sub: "s12" });
-    expect(parseScriptSub(location.sub)).toBe("s12");
-    expect(hashFor(location)).toBe("#/principal/scripts/s12");
-    expect(parseHash("#/principal/scripts")).toEqual({ workspaceId: "principal", page: "scripts" });
+describe("hora", () => {
+  const now = new Date(2026, 10, 19, 15, 0, 0).getTime();
+  it("só a hora hoje, 'ontem' e a data antes", () => {
+    expect(commandTimeText(new Date(2026, 10, 19, 9, 5).toISOString(), now)).toBe("09:05");
+    expect(commandTimeText(new Date(2026, 10, 18, 23, 59).toISOString(), now)).toBe("ontem 23:59");
+    expect(commandTimeText(new Date(2026, 10, 12, 8, 0).toISOString(), now)).toBe("12/11 08:00");
+    expect(commandTimeText("lixo", now)).toBe("");
+  });
+
+  it("'há quanto tempo' do último comando", () => {
+    const at = (minutesAgo: number) => new Date(now - minutesAgo * 60_000).toISOString();
+    expect(sinceText(at(0), now)).toBe("agora");
+    expect(sinceText(at(5), now)).toBe("há 5 min");
+    expect(sinceText(at(180), now)).toBe("há 3 h");
+    expect(sinceText(at(60 * 24 * 3), now)).toBe("16/11 15:00");
+    expect(sinceText("lixo", now)).toBe("");
   });
 });
 
-describe("lista", () => {
-  it("agrupa rodando e terminados, cada um do mais novo para o mais velho", () => {
-    const runs = [run("s1", { status: "done" }), run("s2"), run("s3", { status: "failed" }), run("s4")];
-    const { running, finished } = groupRuns(runs);
-    expect(running.map((item) => item.id)).toEqual(["s4", "s2"]);
-    expect(finished.map((item) => item.id)).toEqual(["s3", "s1"]);
-    expect(runningCount(runs)).toBe(2);
-  });
-  it("mesmo horário: o id maior é o mais novo, e s10 vem depois de s9", () => {
-    const at = "2026-11-19T10:00:00.000Z";
-    expect([run("s9", { startedAt: at }), run("s10", { startedAt: at })].sort(byNewest).map((item) => item.id)).toEqual(["s10", "s9"]);
-  });
-  it("só os do agente que rodam agora", () => {
-    const runs = [run("s1"), run("s2", { agentId: "a2" }), run("s3", { status: "done" }), run("s4")];
-    expect(runningOfAgent(runs, "a1").map((item) => item.id)).toEqual(["s4", "s1"]);
+describe("linha do comando", () => {
+  it("é a primeira linha não vazia do comando", () => {
+    expect(commandHeadline("\n  npm run build\nnpm test")).toBe("npm run build");
+    expect(commandHeadline("")).toBe("");
   });
 });
 
-describe("eventos", () => {
-  it("script:updated inclui o novo e troca o que já existe", () => {
-    const first = upsertRun([], run("s1"));
-    expect(first).toHaveLength(1);
-    const next = upsertRun(first, run("s1", { status: "done", bytes: 9 }));
-    expect(next).toHaveLength(1);
-    expect(next[0]).toMatchObject({ status: "done", bytes: 9 });
-    expect(upsertRun(next, run("s2")).map((item) => item.id)).toEqual(["s2", "s1"]);
-  });
-  it("script:removed tira só o id", () => {
-    expect(removeRun([run("s1"), run("s2")], "s1").map((item) => item.id)).toEqual(["s2"]);
-    expect(removeRun([run("s1")], "s9")).toHaveLength(1);
+describe("um cartão por agente", () => {
+  it("agrupa por agente, conta rodando e erros, e põe primeiro quem rodou comando mais recentemente", () => {
+    const groups = groupByAgent([
+      command("5", { agentId: "bia", agentName: "Bia", at: "2026-11-19T10:05:00.000Z", status: "running" }),
+      command("4", { agentId: "ana", agentName: "Ana", at: "2026-11-19T10:04:00.000Z", status: "error" }),
+      command("3", { agentId: "bia", agentName: "Bia", at: "2026-11-19T10:03:00.000Z", status: "error" }),
+      command("2", { agentId: "ana", agentName: "Ana", at: "2026-11-19T10:02:00.000Z" }),
+      command("1", { agentId: "caio", agentName: "Caio", at: "2026-11-19T09:00:00.000Z" }),
+    ]);
+    expect(groups.map((group) => [group.agentId, group.commands.map((item) => item.id), group.running, group.errors, group.lastAt])).toEqual([
+      ["bia", ["5", "3"], 1, 1, "2026-11-19T10:05:00.000Z"],
+      ["ana", ["4", "2"], 0, 1, "2026-11-19T10:04:00.000Z"],
+      ["caio", ["1"], 0, 0, "2026-11-19T09:00:00.000Z"],
+    ]);
+    expect(groupByAgent([])).toEqual([]);
   });
 });
 
-describe("rótulos", () => {
-  it("estado: quem parou e o código de saída", () => {
-    expect(statusText(run("s1"))).toBe("Rodando");
-    expect(statusText(run("s1", { status: "stopped", stoppedBy: "user" }))).toBe("Parado por você");
-    expect(statusText(run("s1", { status: "failed", exitCode: 2 }))).toBe("Terminou com erro (código 2)");
-    expect(statusText(run("s1", { status: "failed", exitCode: null }))).toBe("Terminou com erro");
-    expect(statusText(run("s1", { status: "lost" }))).toBe("Interrompido");
+describe("filtro", () => {
+  const list = [
+    command("1", { command: "npm run build", output: "Compilação concluída", agentName: "Ana" }),
+    command("2", { command: "ping -n 3 127.0.0.1", status: "error", output: "Falha geral", agentName: "Bia", agentId: "bia" }),
+    command("3", { command: "git status", agentName: "Bia", agentId: "bia" }),
+  ];
+
+  it("busca sem acento nem maiúsculas no comando, na saída e no nome do agente; todas as palavras", () => {
+    const ids = (text: string, onlyErrors = false) => filterCommands(list, { text, onlyErrors }).map((item) => item.id);
+    expect(ids("")).toEqual(["1", "2", "3"]);
+    expect(ids("PING")).toEqual(["2"]);
+    expect(ids("compilacao")).toEqual(["1"]);
+    expect(ids("bia git")).toEqual(["3"]);
+    expect(ids("bia")).toEqual(["2", "3"]);
+    expect(ids("xyzzy")).toEqual([]);
   });
-  it("tom de cada estado", () => {
-    expect(statusTone("running")).toBe("live");
-    expect(statusTone("failed")).toBe("danger");
-    expect(statusTone("done")).toBe("ok");
-  });
-  it("tamanho da saída", () => {
-    expect(sizeLabel(0)).toBe("0 B");
-    expect(sizeLabel(1023)).toBe("1023 B");
-    expect(sizeLabel(1536)).toBe("1,5 KB");
-    expect(sizeLabel(20 * 1024)).toBe("20 KB");
-    expect(sizeLabel(1.5 * 1024 * 1024)).toBe("1,5 MB");
-  });
-  it("avisos do visualizador", () => {
-    expect(runNotices(run("s1"))).toEqual([]);
-    expect(runNotices(run("s1", { truncated: true, status: "lost" }))).toEqual([TRUNCATED_NOTICE, LOST_NOTICE]);
-  });
-  it("chip do agente no singular e no plural", () => {
-    expect(runningChipLabel(1)).toBe("1 script rodando");
-    expect(runningChipLabel(2)).toBe("2 scripts rodando");
+
+  it("só com erro", () => {
+    expect(filterCommands(list, { text: "", onlyErrors: true }).map((item) => item.id)).toEqual(["2"]);
+    expect(filterCommands(list, { text: "git", onlyErrors: true })).toEqual([]);
   });
 });

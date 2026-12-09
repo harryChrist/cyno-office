@@ -20,6 +20,7 @@ import {
   ROOM_THEME_IDS,
   THEME_LABELS,
   type Agent,
+  type AgentEngine,
   type AgentEffort,
   type Avatar,
   type EngineInfo,
@@ -195,6 +196,19 @@ async function checkRealEngine(
   return undefined;
 }
 
+/**
+ * O modelo pedido existe no motor? Confere na lista que a CLI informou (`agy models`, apelidos do Claude) para um
+ * nome errado ou extinto não ser gravado e só estourar na tarefa do agente. Sem como saber (o server não informa os
+ * motores, a lista veio vazia ou o motor aceita texto livre) não bloqueia.
+ */
+export async function checkModelExists(deps: Pick<StructureToolsDeps, "engines">, engine: AgentEngine, model: string): Promise<string | undefined> {
+  if (!deps.engines || !isCliEngine(engine)) return undefined;
+  const info = (await deps.engines()).find((candidate) => candidate.engine === engine);
+  if (!info || info.freeModel || info.models.length === 0) return undefined;
+  if (info.models.some((candidate) => candidate.id === model)) return undefined;
+  return `Model not changed: "${model}" does not exist for ${ENGINE_LABELS[engine]}. Options: ${info.models.map((candidate) => candidate.id).join(", ")}. If the user named it differently, pick the closest option and confirm with them; if it should exist, the engine list may be out of date (the user refreshes it in Settings > Engines).`;
+}
+
 const isStructureEngine = (engine: string): engine is StructureEngine => (STRUCTURE_ENGINES as readonly string[]).includes(engine);
 
 const NO_ENGINE = "Agent not created: this workspace has no default engine for new agents. Ask the user to pick one in Settings (default models), or pass `engine` (claude or gemini) when the user asked for one.";
@@ -363,6 +377,13 @@ export function structureTools(deps: StructureToolsDeps): McpTool[] {
         if (engine && engine !== "mock") {
           const problem = await checkRealEngine(deps, engine as Exclude<StructureEngine, "mock">, user_confirmed, false, "Model not changed");
           if (problem) return error(problem);
+        }
+        // Antes de gravar em qualquer agente: o modelo pedido tem de existir em cada motor que vai usá-lo.
+        if (model) {
+          for (const nextEngine of new Set(targets.map((agent) => engine ?? agent.engine ?? "mock"))) {
+            const problem = await checkModelExists(deps, nextEngine, model);
+            if (problem) return error(problem);
+          }
         }
         const defaults = deps.agentDefaults?.();
         const lines: string[] = [];

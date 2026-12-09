@@ -109,7 +109,8 @@ describe("Orchestrator com MockRunner determinístico", () => {
   });
 
   it("o agente fica done por doneLingerMs antes da próxima tarefa", async () => {
-    const { app, log } = await setupApp({ doneLingerMs: 60 });
+    // Folga grande: com a máquina cheia o teste pode ver o `done` uns tantos ms atrasado.
+    const { app, log } = await setupApp({ doneLingerMs: 400 });
     const { room, team, agent } = await soloTeam(app);
     const first = await createTask(app, room.id, team.id, "Primeira");
     const second = await createTask(app, room.id, team.id, "Segunda");
@@ -117,7 +118,7 @@ describe("Orchestrator com MockRunner determinístico", () => {
     // O relógio parte de quando o `done` da primeira foi visto (antes, partia da criação da segunda, que pode demorar uns ms sob carga e comer a folga).
     const firstDone = Date.now();
     await log.waitForTask(second.id, "in_progress");
-    expect(Date.now() - firstDone).toBeGreaterThanOrEqual(50);
+    expect(Date.now() - firstDone).toBeGreaterThanOrEqual(200);
     await log.waitForTask(second.id, "done");
     // O primeiro "idle" é o agent:upserted da criação do agente.
     expect(log.agentStatuses(agent.id).slice(0, 5)).toEqual(["idle", "working", "done", "working", "done"]);

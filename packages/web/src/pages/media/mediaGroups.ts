@@ -149,14 +149,14 @@ export function entryAuthor(entry: GalleryEntry, agents: (ws: string, id: string
 
 // ---------- Escopo ("de onde?") ----------
 
-export type Scope = "este" | "outro" | "todos";
+export type Scope = "este" | "outro" | "todos" | "cyno";
 const SCOPE_KEY = "cyno.media.scope";
 const OTHER_KEY = "cyno.media.other";
 
 export function loadScope(): { scope: Scope; other: string | null } {
   try {
     const scope = localStorage.getItem(SCOPE_KEY);
-    return { scope: scope === "outro" || scope === "todos" ? scope : "este", other: localStorage.getItem(OTHER_KEY) };
+    return { scope: scope === "outro" || scope === "todos" || scope === "cyno" ? scope : "este", other: localStorage.getItem(OTHER_KEY) };
   } catch {
     return { scope: "este", other: null };
   }
