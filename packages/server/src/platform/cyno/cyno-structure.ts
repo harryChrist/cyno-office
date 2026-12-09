@@ -138,7 +138,7 @@ export class CynoStructure {
       const text = errorMessage(error);
       this.record("acao_falhou", "cyno", `Falhou: ${shorten(prepared.summary, 120)} (${shorten(text, 120)})`, undefined, data);
       if (!(error instanceof HostCommandFailed)) this.host.log.warn({ err: error }, "ação direta do Cyno falhou");
-      throw new Error(`FAILED: ${prepared.summary}\n${text}`);
+      throw new Error(`FAILED: ${prepared.summary}\n${text}`, { cause: error });
     }
   }
 
