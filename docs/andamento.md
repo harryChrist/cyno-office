@@ -29,7 +29,7 @@ O que mudou em cada entrega fica no [CHANGELOG](../CHANGELOG.md); como usar, em 
 ### Entrega e publicação
 
 - **CI nunca rodou na `windows-app`** (só roda em `dev`, `main` e pull requests): nada disso passou pelos testes em Linux.
-- **Atualizador**: `pubkey` em `tauri.conf.json` ainda é `REPLACE_WITH_PUBLIC_KEY`. A chave é gerada e guardada pelo dono (passo a passo no topo de `.github/workflows/desktop.yml`). Não há release publicada, e o link de download do README depende dela.
+- **Atualizador**: o par de chaves foi gerado (09/12/2026) e a chave pública está em `tauri.conf.json`. A privada e a senha ficam só com o dono. Falta criar os segredos `TAURI_SIGNING_PRIVATE_KEY` e `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` no GitHub, rodar o workflow `desktop.yml` e publicar o rascunho: sem release publicada, o link de download do README e o atualizador não funcionam. O app instalado hoje foi gerado sem essa chave e não se atualiza sozinho: quem o tem precisa reinstalar uma vez.
 - Instalador sem certificado pago: o Windows mostra o aviso do SmartScreen.
 
 ### Testes no Windows

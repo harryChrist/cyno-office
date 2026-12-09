@@ -59,7 +59,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "REPLACE_WITH_PUBLIC_KEY",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEQ4N0FGMUI2MTI0ODVCQ0MKUldUTVcwZ1N0dkY2MkplR0ZEUllGb2pDRXAwY0VOaWdSMXJScldwK2VBMnRCc3NUVm0zVGtiVFIK",
       "endpoints": [
         "https://github.com/harryChrist/cyno-office/releases/latest/download/latest.json"
       ],

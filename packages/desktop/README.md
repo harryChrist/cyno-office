@@ -103,6 +103,16 @@ O atualizador (`tauri-plugin-updater`) exige assinatura criptográfica para acei
    - `TAURI_SIGNING_PRIVATE_KEY`: conteúdo do arquivo `cyno-office.key`.
    - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`: senha escolhida ao gerar a chave.
 
+### Publicar uma versão
+
+O link de download do README e o atualizador usam a **última release publicada** do GitHub (`releases/latest`). Sem release publicada, nenhum dos dois funciona.
+
+1. Aumente `version` em `packages/desktop/src-tauri/tauri.conf.json` (o atualizador só oferece versões maiores que a instalada) e deixe isso na `main`.
+2. No GitHub: **Actions → Desktop Windows (Tauri) → Run workflow**, na branch `main`. Leva de 20 a 40 minutos. Se falhar logo no começo, confira os dois segredos da seção acima.
+3. Ele cria uma release **em rascunho** (**Releases**) com o instalador, o `.msi`, o `latest.json` e a cópia `CynoOffice-x64-setup.exe`, de nome fixo.
+4. Baixe o instalador do rascunho, instale em um Windows limpo e teste.
+5. Em **Edit** na release, clique em **Publish release**. Só então ela vira o "latest".
+
 ### Como a atualização é aplicada
 
 - A casca checa atualizações 15 s após abrir e depois a cada 6 horas, baixando em segundo plano sem interromper o trabalho.
