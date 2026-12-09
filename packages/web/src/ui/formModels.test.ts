@@ -104,6 +104,21 @@ describe("formulário do agente (criar = editar)", () => {
     expect(agentPatch(initial, { ...initial, folders: {} })).toEqual({ folders: {} });
   });
 
+  it("conta: vazio = padrão (nada no corpo); a escolhida vai no corpo e no PATCH, e voltar à padrão manda null", () => {
+    const values = { ...newAgentValues("t1", DEFAULT_AVATAR), name: "Zoe", role: "Ilustradora", engine: "claude" as const };
+    expect(values.account).toBe("");
+    expect(agentCreateBody(values)).not.toHaveProperty("account");
+    const body = agentCreateBody({ ...values, account: "trabalho" });
+    expect(body).toMatchObject({ account: "trabalho" });
+    expect(createAgentBodySchema.safeParse(body).success).toBe(true);
+    expect(agentCreateBody({ ...values, engine: "mock", account: "trabalho" })).not.toHaveProperty("account");
+    const initial = agentValues({ ...agent, engine: "claude", account: "trabalho" });
+    expect(initial.account).toBe("trabalho");
+    expect(isEmptyPatch(agentPatch(initial, { ...initial }))).toBe(true);
+    expect(agentPatch(initial, { ...initial, account: "" })).toEqual({ account: null });
+    expect(agentPatch(agentValues(agent), { ...agentValues(agent), account: "pessoal" })).toEqual({ account: "pessoal" });
+  });
+
   it("agente novo nasce com o padrão de agentes do workspace (só o valor inicial)", () => {
     const values = newAgentValues("t1", DEFAULT_AVATAR, { engine: "claude", model: "sonnet", effort: "medium" });
     expect(values).toMatchObject({ engine: "claude", model: "sonnet", effort: "medium" });

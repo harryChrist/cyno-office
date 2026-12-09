@@ -9,9 +9,13 @@ import {
   type EngineAccount,
   type EngineAccountResponse,
   type EngineAccountsResponse,
+  activeEngineAccountSchema,
+  ENGINE_ACTIVE_ACCOUNT_PATH,
 } from "@cyno/shared";
 import type { FastifyInstance } from "fastify";
 import type { EngineAccountStore } from "../engines/accounts/account-store";
+import { SINGLE_LOGIN_ERROR, singleLoginEngines } from "../engines/accounts/agent-account";
+import { HttpError } from "../platform/http/errors";
 import type { AccountLoginChecker } from "../engines/accounts/login-status";
 
 export type EngineAccountRoutesDeps = {
@@ -20,6 +24,10 @@ export type EngineAccountRoutesDeps = {
   onCreated?: (account: EngineAccount) => void;
   onRemoved?: (account: EngineAccount) => Promise<void> | void;
   record?: (action: string, summary: string, data?: Record<string, unknown>) => void;
+  /** A conta em uso mudou: os terminais que a usam precisam subir de novo. */
+  onActiveChanged?: () => void;
+  /** Plataforma do servidor (padrão: process.platform): diz quais motores têm um login só (`singleLogin`). */
+  platform?: NodeJS.Platform;
 };
 
 /**
@@ -32,9 +40,27 @@ export type EngineAccountRoutesDeps = {
  * Tudo fica atrás do portão de autenticação de `registerAuth`.
  */
 export function registerEngineAccountRoutes(app: FastifyInstance, deps: EngineAccountRoutesDeps): void {
-  app.get(ENGINE_ACCOUNTS_PATH, async (): Promise<EngineAccountsResponse> => ({
-    accounts: await deps.loginChecker.listWithStatus(),
-  }));
+  const singleLogin = singleLoginEngines(deps.platform);
+  const list = async (): Promise<EngineAccountsResponse> => ({
+    // A conta em uso de cada motor (a dos agentes sem conta própria).
+    accounts: (await deps.loginChecker.listWithStatus()).map((account) => {
+      const used = singleLogin.includes(account.engine) ? DEFAULT_ACCOUNT_ID : (deps.store.activeId(account.engine) ?? DEFAULT_ACCOUNT_ID);
+      return account.id === used ? { ...account, active: true as const } : account;
+    }),
+    ...(singleLogin.length > 0 ? { singleLogin } : {}),
+  });
+  app.get(ENGINE_ACCOUNTS_PATH, list);
+
+  app.put(ENGINE_ACTIVE_ACCOUNT_PATH, async (request): Promise<EngineAccountsResponse> => {
+    const { engine, id } = activeEngineAccountSchema.parse(request.body ?? {});
+    if (singleLogin.includes(engine) && id !== DEFAULT_ACCOUNT_ID) throw new HttpError(400, SINGLE_LOGIN_ERROR);
+    await deps.store.setActive(engine, id);
+    // Quem usa "a conta do motor" reinicia quando estiver livre.
+    deps.onActiveChanged?.();
+    const label = id === DEFAULT_ACCOUNT_ID ? "padrão" : (deps.store.get(id)?.label ?? id);
+    deps.record?.("conta_motor_em_uso", `Você passou o ${ENGINE_LABELS[engine]} para a conta "${label}"`, { engine, accountId: id });
+    return list();
+  });
 
   app.post(ENGINE_ACCOUNTS_PATH, async (request, reply): Promise<EngineAccountResponse> => {
     const { engine, label } = createEngineAccountSchema.parse(request.body ?? {});

@@ -1,7 +1,7 @@
-import { AGENT_EFFORTS, cynoChoiceOf, describeModelChoice, maestroKeepAlive, type AgentEffort, type ModelChoice, type ModelDefaults, type Workspace } from "@cyno/shared";
+import { AGENT_EFFORTS, cynoChoiceOf, describeModelChoice, maestroKeepAlive, type AgentEffort, type ModelChoice, type ModelDefaults, type Workspace, modelAtLevel, modelFamilies, splitModelLevel } from "@cyno/shared";
 import { useEffect, useRef, useState } from "react";
 import { api, describeError } from "../../api/client";
-import { EngineFields, effortOptionLabel, useEngines } from "../../ui/EngineFields";
+import { EngineFields, effortOptionLabel, useEngines, NamedModelField } from "../../ui/EngineFields";
 import { ErrorText, Field } from "../../ui/widgets";
 import { ResetDefaultButton } from "./ResetDefault";
 import { OptionHead, SettingSwitch, StateBadge } from "./SettingsOption";
@@ -23,34 +23,52 @@ function SubagentFields({
 }) {
   const engines = useEngines();
   const models = engines?.find((info) => info.engine === engine)?.models ?? [];
-  const listId = `${testId}-models`;
+  // Os mesmos campos do agente: o modelo uma vez só e, no Antigravity, o nível no "Esforço".
+  const families = engine === "gemini" && models.length > 0 ? modelFamilies(models) : undefined;
+  const family = families?.find((candidate) => candidate.model === model || candidate.levels.some((level) => level.model === model));
   return (
     <div className="ui-form__row settings__models-row">
       <Field label={engine === "claude" ? "Claude Code" : "Antigravity"} hint={engine === "claude" ? "Vazio = o do agente." : "Gemini Flash é o mais leve."}>
-        {(props) => (
-          <>
-            <input
+        {(props) =>
+          families ? (
+            <select
               {...props}
               className="ui-input"
-              value={model}
-              placeholder="Mesmo do agente"
-              maxLength={80}
-              list={models.length > 0 ? listId : undefined}
-              onChange={(e) => onChange(e.currentTarget.value, effort)}
+              value={family?.key ?? model}
+              onChange={(e) => {
+                const chosen = families.find((candidate) => candidate.key === e.currentTarget.value);
+                onChange(chosen ? modelAtLevel(chosen, splitModelLevel(model).level) : "", "");
+              }}
               data-testid={`${testId}-model`}
-            />
-            {models.length > 0 && (
-              <datalist id={listId}>
-                {models.map((option) => (
-                  <option key={option.id} value={option.id}>
-                    {option.label ?? option.id}
-                  </option>
-                ))}
-              </datalist>
-            )}
-          </>
-        )}
+            >
+              <option value="">Mesmo do agente</option>
+              {model && !family && <option value={model}>{model}</option>}
+              {families.map((candidate) => (
+                <option key={candidate.key} value={candidate.key}>
+                  {candidate.label}
+                </option>
+              ))}
+            </select>
+          ) : models.length > 0 ? (
+            <NamedModelField models={models} value={model} onChange={(next) => onChange(next, effort)} testId={`${testId}-model`} inputProps={props} emptyLabel="Mesmo do agente" />
+          ) : (
+            <input {...props} className="ui-input" value={model} placeholder="Mesmo do agente" maxLength={80} onChange={(e) => onChange(e.currentTarget.value, effort)} data-testid={`${testId}-model`} />
+          )
+        }
       </Field>
+      {family && family.levels.length > 0 && (
+        <Field label="Esforço" hint="Os níveis deste modelo.">
+          {(props) => (
+            <select {...props} className="ui-input" value={model} onChange={(e) => onChange(e.currentTarget.value, "")} data-testid={`${testId}-effort`}>
+              {family.levels.map((item) => (
+                <option key={item.model} value={item.model}>
+                  {effortOptionLabel(item.effort)}
+                </option>
+              ))}
+            </select>
+          )}
+        </Field>
+      )}
       {engine === "claude" && (
         <Field label="Esforço" hint="Vazio = o do agente.">
           {(props) => (

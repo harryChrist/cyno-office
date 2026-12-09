@@ -112,6 +112,23 @@ export function splitModelLevel(model: string): { base: string; level?: AgentEff
   return match ? { base: match[1]!, level: match[2]!.toLowerCase() as AgentEffort } : { base: model };
 }
 
+/**
+ * O modelo que dá para usar agora. As CLIs trocam os nomes de tempos em tempos: vale o primeiro dos pedidos que o motor
+ * lista; senão, o do mesmo nível na mesma marca do primeiro pedido (a lista vem com o mais novo na frente). Sem lista
+ * (a detecção não rodou ou falhou), o primeiro pedido.
+ */
+export function resolveEngineModel(models: readonly string[], wanted: readonly (string | undefined)[]): string | undefined {
+  const asked = wanted.filter((model): model is string => Boolean(model));
+  if (models.length === 0) return asked[0];
+  const listed = asked.find((model) => models.includes(model));
+  if (listed) return listed;
+  const brand = /^[a-z]+/i.exec(asked[0] ?? "")?.[0] ?? "gemini";
+  const level = splitModelLevel(asked[0] ?? "").level ?? "medium";
+  const same = models.filter((model) => model.startsWith(`${brand}-`));
+  const pool = same.length > 0 ? same : models;
+  return pool.find((model) => splitModelLevel(model).level === level) ?? pool[0];
+}
+
 /** Um modelo como a pessoa o escolhe: o nome uma vez só e, quando ele vem em níveis, o id de cada um. */
 export type ModelFamily = { key: string; label: string; model: string; levels: { effort: AgentEffort; model: string }[] };
 

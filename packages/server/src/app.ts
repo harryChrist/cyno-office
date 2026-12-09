@@ -1,7 +1,7 @@
 import os from "node:os";
 import path from "node:path";
 import websocket from "@fastify/websocket";
-import { BROWSER_COMPONENT_ID, ENGINE_LABELS, ENGINE_RETRY_PATH, WS_HEARTBEAT_MS, agentEngine, engineRetryBodySchema, INITIAL_MODEL_DEFAULTS, isActiveTaskStatus, isOneShotEngineId, openFreebuffSessions, PUSH_OWNER_PRESENT_MS, type EngineInfo, type EngineInstallJob, type EnginesResponse, type InstallableEngineId, type ModelDefaults, type OneShotEngineId, type RunMode, type ServerEvent, type SupportedEngineId } from "@cyno/shared";
+import { BROWSER_COMPONENT_ID, ENGINE_LABELS, ENGINE_RETRY_PATH, WS_HEARTBEAT_MS, agentEngine, engineRetryBodySchema, INITIAL_MODEL_DEFAULTS, isActiveTaskStatus, isOneShotEngineId, openFreebuffSessions, PUSH_OWNER_PRESENT_MS, type EngineInfo, type EngineInstallJob, type EnginesResponse, type InstallableEngineId, type ModelDefaults, type OneShotEngineId, type RunMode, type ServerEvent, type SupportedEngineId, resolveEngineModel, ENGINE_FALLBACK_MODELS, type AgentEngine } from "@cyno/shared";
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from "fastify";
 import { z } from "zod";
 import type { Revealer } from "./platform/system/reveal";
@@ -33,6 +33,7 @@ import { registerPublicBoardRoute } from "./routes/board-share";
 import { BoardShareStore } from "./workspace/board/share-store";
 import { registerVersionRoutes } from "./routes/version";
 import { VersionService } from "./platform/version/service";
+import { PackageUpdateService, type PackageUpdaterOptions } from "./platform/version/package-updater";
 import type { NpmRunner } from "./platform/version/updater";
 import { updateConfigFromEnv } from "./platform/version/checker";
 import { REPO_ROOT } from "./config";
@@ -172,7 +173,8 @@ export type AppDeps = {
    */
   antigravityUsage?: Omit<AntigravityUsagePollerOptions, "tracker" | "now" | "log">;
   /** Contas extras dos motores: `realHomeDir` falso nos testes para nunca tocar o HOME real. */
-  engineAccounts?: { realHomeDir?: string; defaultClaudeConfigDir?: string; loginCacheTtlMs?: number };
+  /** `platform`: a do servidor (padrão: process.platform; nos testes, o caminho do Windows em qualquer máquina). */
+  engineAccounts?: { realHomeDir?: string; defaultClaudeConfigDir?: string; loginCacheTtlMs?: number; platform?: NodeJS.Platform };
   /** Sessão de login pelo mini terminal (PTY avulso): injeções de teste (spawn, relógio, flag explícita sem senha). */
   engineLogin?: {
     spawn?: PtySpawnFn;
@@ -223,6 +225,8 @@ export type AppDeps = {
    * `fetch` falso, `runMode` e `npm` (executor falso do `npm install`).
    */
   version?: { rootDir?: string; autoCheck?: boolean; branch?: string; fetch?: typeof fetch; applyEnabled?: boolean; runMode?: RunMode; npm?: NpmRunner };
+  /** App de Windows: a atualização vem do pacote leve assinado (no lugar do git). */
+  packageUpdate?: PackageUpdaterOptions;
   /** Conectores (servidores MCP externos): teste automático e clientes falsos nos testes. */
   connectors?: { autoTest?: boolean; gateway?: LibraryServiceOptions["gateway"]; allowStdio?: boolean };
   /** Skills da Biblioteca: onde procurar o `~/.claude` do dono para importar por cópia (padrão: o home do servidor; os testes passam uma pasta falsa). */
@@ -346,7 +350,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     now,
     log: app.log,
   });
-  const claudeAccountPoller = deps.accountUsage ? (({ credentialsFile: _credentialsFile, ...rest }) => rest)(deps.accountUsage) : undefined;
+  // A conta escolhida em cada agente: os terminais sobem com ela e a API confere se ela existe.
+  terminals.engineAccounts = { store: engineAccounts, ...(deps.engineAccounts?.platform ? { platform: deps.engineAccounts.platform } : {}) };
+  const claudeAccountPoller =deps.accountUsage ? (({ credentialsFile: _credentialsFile, ...rest }) => rest)(deps.accountUsage) : undefined;
   const geminiAccountPoller = deps.antigravityUsage
     ? {
         ...(({ env: _env, ...rest }) => rest)(deps.antigravityUsage),
@@ -424,6 +430,13 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     setImmediate(() => availability.notify());
     return list;
   });
+  // O Antigravity troca os nomes dos modelos: quem sobe um agente consulta a lista detectada e o padrão do dono.
+  const modelsOf = (engine: AgentEngine) => engines.known()?.find((info) => info.engine === engine)?.models.map((model) => model.id) ?? [];
+  const preferredModel = (engine: AgentEngine) => {
+    const choice = modelDefaults.get().agentes;
+    return choice.engine === engine ? choice.model : undefined;
+  };
+  terminals.gemini = { ...terminals.gemini, models: () => modelsOf("gemini"), preferred: () => preferredModel("gemini") };
   // Cota esgotada ou CLI ausente: os agentes daquele motor esperam (nunca trocam de motor sozinhos).
   // eslint-disable-next-line prefer-const -- atribuído depois (a pausa por limite de uso precisa da cadeia de atenção e dos workspaces)
   let guardRef: UsageGuard | undefined;
@@ -738,7 +751,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
 
 
   registerHealthRoutes(app, { sceneLive: sceneLiveEnabled() });
-  const versionService = new VersionService({
+  const packageService = deps.packageUpdate ? new PackageUpdateService(deps.packageUpdate) : undefined;
+  const gitService = new VersionService({
     startDir: REPO_ROOT,
     ...(deps.version?.rootDir ? { rootDir: deps.version.rootDir } : {}),
     config: { ...updateConfigFromEnv({}), auto: deps.version?.autoCheck === true, ...(deps.version?.branch ? { branch: deps.version.branch } : {}) },
@@ -747,10 +761,19 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     ...(deps.version?.runMode ? { runMode: deps.version.runMode } : {}),
     ...(deps.version?.npm ? { npm: deps.version.npm } : {}),
   });
+  const versionService = packageService ?? gitService;
   registerVersionRoutes(app, versionService);
   app.get("/api/engines", async (request): Promise<EnginesResponse> => {
     const refresh = (request.query as { refresh?: string } | undefined)?.refresh;
-    return { engines: await engines.list(refresh === "1" || refresh === "true"), simulated };
+    const list = await engines.list(refresh === "1" || refresh === "true");
+    // Diz à tela o que um agente "no padrão" vai usar, para ela não prometer o padrão da CLI.
+    const withDefault = list.map((info) => {
+      if (info.engine === "claude") return { ...info, defaultModel: ENGINE_FALLBACK_MODELS.claude.model };
+      if (info.engine !== "gemini" || info.models.length === 0) return info;
+      const defaultModel = resolveEngineModel(info.models.map((model) => model.id), [preferredModel("gemini"), ENGINE_FALLBACK_MODELS.gemini.model]);
+      return { ...info, ...(defaultModel ? { defaultModel } : {}) };
+    });
+    return { engines: withDefault, simulated };
   });
   // "Tentar agora" com um motor sem cota: as filas paradas andam (se ainda faltar cota, voltam a esperar).
   app.post(ENGINE_RETRY_PATH, async (request, reply) => {
@@ -851,7 +874,12 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     loginChecker,
     onCreated: (account) => accountPollers.add(account),
     onRemoved: (account) => accountPollers.remove(account),
+    onActiveChanged: () => {
+      for (const workspace of manager.list()) manager.find(workspace.id)?.terminals.syncAll();
+      cyno.syncAccounts();
+    },
     record,
+    ...(deps.engineAccounts?.platform ? { platform: deps.engineAccounts.platform } : {}),
   });
   registerEngineLoginRoutes(app, {
     store: engineAccounts,
@@ -964,6 +992,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     settings: engineSettings,
     usage: () => usage.snapshot(),
     redetect: () => engines.list(true),
+    modelsOf,
     staleModels: async () => findStaleModels(engines.known() ?? [], collectModelUses(manager)),
     dataDir: deps.dataDir,
     now,
@@ -1032,7 +1061,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       retention.start();
       engineStorage.start();
     }
-    if (deps.version?.autoCheck) versionService.start();
+    if (packageService) packageService.start();
+    else if (deps.version?.autoCheck) gitService.start();
   });
   app.addHook("onClose", async () => {
     await engineSettings.flush();

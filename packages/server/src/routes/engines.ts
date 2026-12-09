@@ -17,11 +17,12 @@ import {
   type SubscriptionUsage,
   type SupportedEngineId,
   type TurnUsage,
+  resolveEngineModel,
 } from "@cyno/shared";
 import type { FastifyInstance } from "fastify";
 import { defaultProbe, type EngineBinary, type EngineProbe } from "../engines/terminals/engines";
 import { detectEngineStatuses, findExecutable } from "../engines/terminals/engine-status";
-import { EngineTester, runEngineTest, ENGINE_TEST_MIN_GAP_MS } from "../engines/terminals/engine-test";
+import { ENGINE_TEST_MODELS, EngineTester, runEngineTest, ENGINE_TEST_MIN_GAP_MS } from "../engines/terminals/engine-test";
 import type { TerminalsConfig } from "../engines/terminals/manager";
 import type { EngineSettingsStore } from "../platform/models/engine-settings";
 import { freebuffEnv } from "../engines/freebuff/adapter";
@@ -36,6 +37,8 @@ type Bin = { command: string; prefixArgs?: string[] | undefined };
 const DEFAULT_COMMANDS: Record<SupportedEngineId, string> = { claude: "claude", gemini: "agy" };
 
 export type EngineRoutesDeps = {
+  /** Os modelos que cada motor lista agora (para o "Testar" não usar um nome que sumiu). */
+  modelsOf?: (engine: SupportedEngineId) => readonly string[];
   /** A configuração de terminais em uso (o caminho escolhido na tela é aplicado aqui, para as próximas subidas). */
   terminals: TerminalsConfig;
   settings: EngineSettingsStore;
@@ -116,6 +119,7 @@ export function registerEngineRoutes(app: FastifyInstance, deps: EngineRoutesDep
           engine,
           command: bin.command,
           ...(bin.prefixArgs ? { prefixArgs: bin.prefixArgs } : {}),
+          ...(engine === "gemini" ? { model: resolveEngineModel(deps.modelsOf?.(engine) ?? [], [ENGINE_TEST_MODELS.gemini.model]) ?? ENGINE_TEST_MODELS.gemini.model } : {}),
           workDir: path.join(deps.dataDir, "platform", "engine-tests"),
           now: deps.now,
           ...(deps.recordTestUsage ? { onUsage: (spent: { usage: TurnUsage; model: string; durationMs: number }) => deps.recordTestUsage?.({ engine, ...spent }) } : {}),

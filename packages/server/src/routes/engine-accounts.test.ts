@@ -42,14 +42,15 @@ describe("API: contas extras por motor (/api/engines/accounts)", () => {
     const test = await setupApp({
       dataDir,
       activity: activityLog,
-      engineAccounts: { realHomeDir: fakeHome },
+      // Fora do Windows: a lista não traz `singleLogin` (o caminho do Windows está em agent-account.test.ts).
+      engineAccounts: { realHomeDir: fakeHome, platform: "linux" },
     });
 
     // Lista inicial traz só as contas padrão sintéticas (`padrao`, `isDefault: true`, `loggedIn: false`).
     expect(await call<EngineAccountsResponse>(test.app, "GET", ENGINE_ACCOUNTS_PATH)).toEqual({
       accounts: [
-        { id: "padrao", engine: "claude", label: "Padrão", isDefault: true, loggedIn: false },
-        { id: "padrao", engine: "gemini", label: "Padrão", isDefault: true, loggedIn: false },
+        { id: "padrao", engine: "claude", label: "Padrão", isDefault: true, loggedIn: false, active: true },
+        { id: "padrao", engine: "gemini", label: "Padrão", isDefault: true, loggedIn: false, active: true },
       ],
     });
 

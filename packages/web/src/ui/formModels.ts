@@ -80,6 +80,8 @@ export type AgentFormValues = {
   engine: AgentEngine;
   model: string;
   effort: AgentEffort | "";
+  /** Conta extra do motor; vazio = a conta padrão. */
+  account: string;
   /** Acesso do agente: true = segue o workspace; false = desligado só para ele. */
   internet: boolean;
   browser: boolean;
@@ -103,6 +105,7 @@ export function newAgentValues(teamId: string, avatar: AvatarInput, defaults?: M
     engine: cli?.engine ?? "mock",
     model: cli?.model ?? "",
     effort: cli?.effort ?? "",
+    account: "",
     internet: true,
     browser: true,
     terminal: true,
@@ -120,6 +123,7 @@ export function agentValues(agent: Agent): AgentFormValues {
     engine: agentEngine(agent),
     model: agent.model ?? "",
     effort: agent.effort ?? "",
+    account: agent.account ?? "",
     internet: agent.internet !== false,
     browser: agent.browser !== false,
     terminal: agent.terminal !== false,
@@ -139,6 +143,7 @@ export function agentCreateBody(values: AgentFormValues): CreateAgentBody {
     ...(values.engine !== "mock" ? { engine: values.engine } : {}),
     ...(model && values.engine !== "mock" ? { model } : {}),
     ...(values.effort && values.engine !== "mock" ? { effort: values.effort } : {}),
+    ...(values.account && values.engine !== "mock" ? { account: values.account } : {}),
     // Acesso: só o que foi desligado vai (o resto segue o workspace).
     ...(values.internet ? {} : { internet: false }),
     ...(values.browser ? {} : { browser: false }),
@@ -147,10 +152,15 @@ export function agentCreateBody(values: AgentFormValues): CreateAgentBody {
   };
 }
 
-/** Corpo do PATCH: só o que mudou; modelo/esforço apagados viram `null` (voltam ao padrão). */
+/** Corpo do PATCH: só o que mudou; modelo/esforço/conta apagados viram `null` (voltam ao padrão). */
 export function agentPatch(initial: AgentFormValues, values: AgentFormValues): UpdateAgentBody {
-  const { model, effort, ...rest } = changedFields(initial, values);
-  return { ...rest, ...(model !== undefined ? { model: model || null } : {}), ...(effort !== undefined ? { effort: effort || null } : {}) };
+  const { model, effort, account, ...rest } = changedFields(initial, values);
+  return {
+    ...rest,
+    ...(model !== undefined ? { model: model || null } : {}),
+    ...(effort !== undefined ? { effort: effort || null } : {}),
+    ...(account !== undefined ? { account: account || null } : {}),
+  };
 }
 
 export function isEmptyPatch(patch: object): boolean {

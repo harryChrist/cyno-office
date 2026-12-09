@@ -15,7 +15,16 @@ import {
 export const MAX_ACCOUNT_LABEL_LENGTH = 40;
 
 export const ACCOUNTS_HELP_LINE =
-  "Cada conta tem uma pasta isolada neste servidor e o agente ficará fixo na conta escolhida (a escolha por agente chega na próxima etapa; por enquanto você já pode cadastrar e entrar nas contas).";
+  "Cada conta tem uma pasta isolada neste servidor e o agente fica fixo na conta escolhida no campo Conta do formulário dele (sem escolha, a padrão).";
+
+/** Antigravity no Windows: entrar numa conta extra troca o login de todas (o `agy` guarda um só, no Gerenciador de Credenciais). */
+export const SINGLE_LOGIN_WARNING =
+  "No Windows o Antigravity guarda um login só para todas as contas (no Gerenciador de Credenciais). Entrar nesta conta troca o login da conta padrão: os agentes do Antigravity passam a usar a conta em que você entrar agora.";
+
+/** Avisar antes de entrar? Só numa conta extra de um motor com um login só neste servidor. */
+export function warnsBeforeLogin(engine: AccountEngine, accountId: string, singleLogin: readonly AccountEngine[]): boolean {
+  return accountId !== DEFAULT_ACCOUNT_ID && singleLogin.includes(engine);
+}
 
 export const ACCOUNT_DELETE_WARNING =
   "Isso apaga o login e o histórico dessa conta neste servidor.";

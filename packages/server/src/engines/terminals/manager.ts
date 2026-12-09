@@ -31,6 +31,7 @@ import type { DataPaths } from "../../store/paths";
 import { AgentUsageLedger } from "../usage/agent-usage";
 import type { SubscriptionUsageTracker } from "../usage/subscription-usage";
 import { errorMessage } from "../../util/text";
+import { agentAccountFor, type AgentAccounts } from "../accounts/agent-account";
 import { AntigravityCliAdapter, type AntigravityAdapterOptions } from "./antigravity-adapter";
 import { CLAUDE_SUBAGENT_TOOL, ClaudeCliAdapter, DEFAULT_AGENT_TOOLS, type ClaudeAdapterOptions } from "./claude-adapter";
 import { ProcessTerminal, type SpawnFn } from "./process-terminal";
@@ -63,6 +64,8 @@ export type TerminalsConfig = {
    */
   mcpReadyTimeoutMs?: number;
   claude: ClaudeAdapterOptions;
+  /** Contas extras dos motores (ausente = todo agente sobe com a conta padrão). */
+  engineAccounts?: AgentAccounts;
   /** Motor "gemini": Google Antigravity CLI (`agy`). */
   gemini?: AntigravityAdapterOptions;
   /** Motor "freebuff": as horas abertas, o executável e a pasta de dados dele (ausente = o motor não sobe). */
@@ -179,6 +182,8 @@ type Entry = {
   info: AgentTerminalInfo;
   /** Modelo/esforço/internet com que o processo subiu da última vez (para reiniciar quando mudarem). */
   runConfig?: string;
+  /** Conta extra com que o processo subiu (ausente = a padrão): o uso que a CLI informa vai para ela. */
+  accountId?: string;
   /** Reinício pendente (troca de modelo/esforço/internet com o agente ocupado): checado até ficar livre. */
   restartTimer?: ReturnType<typeof setInterval>;
 };
@@ -196,9 +201,9 @@ export function terminalAccess(workspace: WorkspaceAccess, agent: Agent, maestro
   };
 }
 
-/** Assinatura do que só vale numa subida nova do processo: modelo, esforço e o acesso (internet, terminal, domínios…). */
-export function runConfigOf(agent: Agent, workspace: WorkspaceAccess, folders: readonly WorkFolder[] = [], maestro = false): string {
-  return JSON.stringify([agent.model ?? "", agent.effort ?? "", terminalAccess(workspace, agent, maestro), effectiveFolders(folders, agent).map((folder) => [folder.path, folder.write])]);
+/** Assinatura do que só vale numa subida nova do processo: modelo, esforço, conta e o acesso (internet, terminal, domínios…). */
+export function runConfigOf(agent: Agent, workspace: WorkspaceAccess, folders: readonly WorkFolder[] = [], maestro = false, account = agent.account ?? ""): string {
+  return JSON.stringify([agent.model ?? "", agent.effort ?? "", terminalAccess(workspace, agent, maestro), effectiveFolders(folders, agent).map((folder) => [folder.path, folder.write]), account]);
 }
 
 /**
@@ -358,7 +363,7 @@ export class TerminalManager {
         // O "Por agente" do uso (web) soma o turno ao vivo: nada de consultar a rota em intervalo.
         this.deps.publish({ type: "usage:agents", turn: this.agentUsage.record(agentId, adapter.provider, event.usage, event.type === "turn_end" ? 1 : 0) });
       } else if (event.type === "usage") {
-        this.deps.usage?.report(adapter.provider, { windows: event.windows, ...(event.status ? { status: event.status } : {}) });
+        this.deps.usage?.report(adapter.provider, { windows: event.windows, ...(event.status ? { status: event.status } : {}) }, entry.accountId);
       } else if (event.type === "remote") {
         this.update(entry, { remote: event.remote });
       }
@@ -542,7 +547,12 @@ export class TerminalManager {
       void this.dispose(agent.id);
       return;
     }
-    if (entry.runConfig !== undefined && entry.runConfig !== runConfigOf(agent, this.workspaceAccess(), this.workspaceFolders(), isMaestroAgent(this.deps.state.read(), agent))) this.restartWhenFree(entry);
+    if (entry.runConfig !== undefined && entry.runConfig !== runConfigOf(agent, this.workspaceAccess(), this.workspaceFolders(), isMaestroAgent(this.deps.state.read(), agent), this.accountOf(agent))) this.restartWhenFree(entry);
+  }
+
+  /** A conta com que o agente sobe agora (a dele ou a em uso no motor). */
+  private accountOf(agent: Agent): string {
+    return agentAccountFor(agent, this.deps.config.engineAccounts).account?.id ?? "";
   }
 
   /** O acesso do workspace mudou: cada terminal vivo cuja configuração mudou reinicia quando estiver livre. */
@@ -591,7 +601,7 @@ export class TerminalManager {
         entry.runConfig = undefined;
         const pty = entry.terminal instanceof PtyTerminal;
         void entry.terminal
-          .stop("Configuração trocada (modelo, esforço ou acesso)")
+          .stop("Configuração trocada (modelo, esforço, conta ou acesso)")
           .then(() => {
             if (pty) this.refreshMaestro();
           })
@@ -703,7 +713,10 @@ export class TerminalManager {
     const skills = this.deps.skillsFor?.(agentId) ?? [];
     const systemPrompt = withSkillsIndex(basePrompt, skills);
     const maestro = isMaestroAgent(state, agent);
-    if (entry) entry.runConfig = runConfigOf(agent, access, this.workspaceFolders(), maestro);
+    if (entry) entry.runConfig = runConfigOf(agent, access, this.workspaceFolders(), maestro, this.accountOf(agent));
+    const account = agentAccountFor(agent, this.deps.config.engineAccounts);
+    if (account.warning) this.deps.log.warn({ agentId, account: agent.account }, account.warning);
+    if (entry) entry.accountId = account.account?.id;
     const spec: TerminalSpec = {
       ...base,
       tools,
@@ -715,6 +728,7 @@ export class TerminalManager {
       ...(subagent ? { subagent } : {}),
       mcp: { url: this.deps.config.mcpUrl, token },
       ...(this.deps.live ? { live: true } : {}),
+      ...(account.profileEnv ? { profileEnv: account.profileEnv } : {}),
     };
     await mkdir(base.cwd, { recursive: true });
     if (this.deps.skillsFor) await materializeAgentSkills(base.cwd, skills);

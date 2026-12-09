@@ -16,6 +16,7 @@ import type { Agent, Avatar, OfficeState, Room, Task, Team, Workspace } from "./
 import { AGENT_STATUSES, FAILURE_KINDS, MAESTRO_SESSION_NAME_MAX, ROOM_KINDS, TASK_STATUSES } from "./types";
 import { AGENT_EFFORTS, AGENT_ENGINES } from "./terminal";
 import { modelChoiceSchema, modelDefaultsSchema } from "./models";
+import { engineAccountIdSchema } from "./engine-accounts";
 import { LAYOUT_SEED_MAX, ROOM_PURPOSES, ROOM_SIZES } from "./room-spec";
 import { PALETTE_COLOR_IDS, type PaletteColorId } from "./palette";
 import { FURNITURE_ADD_KINDS, FURNITURE_FACINGS, FURNITURE_TILE_MAX, MAX_FURNITURE_EDITS, type FurnitureEdit } from "./furniture-edits";
@@ -52,6 +53,8 @@ const modelSchema = z
   .min(1)
   .max(80)
   .regex(/^[A-Za-z0-9][A-Za-z0-9._:/[\]-]*$/, "modelo inválido");
+/** Conta do motor no corpo do agente: o id de uma conta extra; vazio ou "padrao" = a conta padrão (não fica gravado). */
+const agentAccountSchema = z.union([z.literal(""), engineAccountIdSchema]);
 
 const layoutSeedSchema = z.number().int().min(0).max(LAYOUT_SEED_MAX);
 export const gridPositionSchema = z.object({ x: z.number().int(), y: z.number().int() });
@@ -188,6 +191,7 @@ export const agentSchema = z.object({
   engine: engineSchema.optional(),
   model: modelSchema.optional(),
   effort: effortSchema.optional(),
+  account: engineAccountIdSchema.optional(),
   /** Acesso do agente (ausente = segue o workspace; false = desligado para ele). */
   internet: z.boolean().optional(),
   browser: z.boolean().optional(),
@@ -266,6 +270,7 @@ export const createAgentBodySchema = z.strictObject({
   engine: engineSchema.optional(),
   model: modelSchema.optional(),
   effort: effortSchema.optional(),
+  account: agentAccountSchema.optional(),
   /** Acesso do agente (internet, navegador, terminal): ausente = segue o workspace; false = desligado para ele. */
   internet: z.boolean().optional(),
   browser: z.boolean().optional(),
@@ -273,10 +278,11 @@ export const createAgentBodySchema = z.strictObject({
   /** Ajuste por pasta de trabalho (id -> "off" | "read"); no PATCH, `{}` volta a seguir o workspace em todas. */
   folders: agentFoldersSchema.optional(),
 });
-/** No PATCH, `model: null`/`effort: null` voltam ao padrão (tiram o campo). */
+/** No PATCH, `model: null`/`effort: null`/`account: null` voltam ao padrão (tiram o campo). */
 export const updateAgentBodySchema = createAgentBodySchema.partial().extend({
   model: modelSchema.nullable().optional(),
   effort: effortSchema.nullable().optional(),
+  account: agentAccountSchema.nullable().optional(),
 });
 
 export const listTasksQuerySchema = z.object({

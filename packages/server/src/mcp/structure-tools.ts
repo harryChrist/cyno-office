@@ -351,7 +351,7 @@ export function structureTools(deps: StructureToolsDeps): McpTool[] {
         agent: z.string().trim().min(1).max(64).optional().describe("Id (or name) of one agent"),
         team: z.string().trim().min(1).max(64).optional().describe("Id (or name) of a team: changes all of its agents"),
         engine: z.enum(structureEngines(deps.simulated)).optional().describe(`${deps.simulated ? '"mock", ' : ""}"claude", "gemini", "freebuff", "openclaw" or "hermes" (omitted = keep)`),
-        model: z.string().trim().min(1).max(80).optional().describe("CLI model (e.g. opus, sonnet, haiku, gemini-3.8-flash-medium; omitted = keep, or the default when changing engine)"),
+        model: z.string().trim().min(1).max(80).optional().describe("CLI model (e.g. opus, sonnet, haiku, omit for Antigravity; omitted = keep, or the default when changing engine)"),
         effort: z.enum(AGENT_EFFORTS).optional().describe("low, medium, high, xhigh or max (omitted = keep)"),
         user_confirmed: z.literal(true).describe("Always true: only call it when the user explicitly asked for this change"),
       }),

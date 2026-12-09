@@ -60,6 +60,8 @@ function hasPipedStdin(): boolean {
 
 async function main(): Promise<void> {
   applyDesktopDefaults(process.env);
+  // De onde este servidor subiu (o instalador ou um pacote baixado): é lá que está o `app-version.json`.
+  process.env.CYNO_APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const webPort = resolveDesktopWebPort(process.env);
   const webDir = resolveDesktopWebDir(process.env, import.meta.url);
 

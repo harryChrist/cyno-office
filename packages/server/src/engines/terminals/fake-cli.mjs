@@ -66,6 +66,8 @@ if (process.env.FAKE_CLI_LOG) {
 const resume = arg("--resume");
 const sessionId = resume ?? arg("--session-id") ?? "sem-sessao";
 if (resume && !existsSync(path.join(stateDir, "sessions", resume))) {
+  // Como o agy: antes de cair, um resultado de erro na saída.
+  if (process.env.FAKE_CLI_MISSING_AS_RESULT) process.stdout.write(`${JSON.stringify({ type: "result", subtype: "error_during_execution", is_error: true, result: "No conversation found", session_id: resume })}\n`);
   process.stderr.write(`No conversation found with session ID: ${resume}\n`);
   process.exit(1);
 }

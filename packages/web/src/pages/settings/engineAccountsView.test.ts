@@ -16,7 +16,9 @@ import {
   engineInstallState,
   groupAccountsByEngine,
   isDefaultAccount,
+  SINGLE_LOGIN_WARNING,
   validateAccountLabel,
+  warnsBeforeLogin,
 } from "./engineAccountsView";
 
 const CLAUDE_DEFAULT: EngineAccountView = {
@@ -177,5 +179,13 @@ describe("EngineAccountsCard: renderização do cartão de contas", () => {
     expect(html).toContain('data-testid="accounts-install-plan-gemini"');
     expect(html).toContain("Instalar");
     expect(html).toMatch(/data-testid="account-login-gemini-padrao"[^>]*disabled|disabled[^>]*data-testid="account-login-gemini-padrao"/);
+  });
+
+  it("login único (Antigravity no Windows): avisa antes de entrar numa conta extra dele, nunca na padrão nem nas do Claude Code", () => {
+    expect(warnsBeforeLogin("gemini", "google-2", ["gemini"])).toBe(true);
+    expect(warnsBeforeLogin("gemini", "padrao", ["gemini"])).toBe(false);
+    expect(warnsBeforeLogin("claude", "trabalho", ["gemini"])).toBe(false);
+    expect(warnsBeforeLogin("gemini", "google-2", [])).toBe(false);
+    expect(SINGLE_LOGIN_WARNING).toMatch(/troca o login da conta padrão/);
   });
 });

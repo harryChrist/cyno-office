@@ -22,7 +22,9 @@ import {
   groupAccountsByEngine,
   isDefaultAccount,
   MAX_ACCOUNT_LABEL_LENGTH,
+  SINGLE_LOGIN_WARNING,
   validateAccountLabel,
+  warnsBeforeLogin,
   type EngineAccountsGroup,
 } from "./engineAccountsView";
 import { LoginTerminal } from "./LoginTerminal";
@@ -234,6 +236,8 @@ export type EngineAccountsCardProps = {
   group: EngineAccountsGroup;
   status?: EngineStatus;
   onLogin: (target: LoginTarget) => void;
+  /** Ausente onde só há um login para todas as contas (não há o que trocar). */
+  onActivate?: ((id: string) => Promise<void>) | undefined;
   onCreate: (engine: AccountEngine, label: string) => Promise<unknown>;
   onRename: (id: string, label: string) => Promise<unknown>;
   onAskDelete: (account: EngineAccountView) => void;
@@ -245,6 +249,7 @@ export function EngineAccountsCard({
   group,
   status,
   onLogin,
+  onActivate,
   onCreate,
   onRename,
   onAskDelete,
@@ -417,8 +422,26 @@ export function EngineAccountsCard({
                     >
                       {badge.label}
                     </span>
+                    {account.active && items.length > 1 && (
+                      <span className="ui-badge ui-badge--value" data-testid={`account-active-${group.engine}-${account.id}`}>
+                        Em uso
+                      </span>
+                    )}
                   </div>
                   <div className="eacc-item__actions">
+                    {onActivate && !account.active && items.length > 1 && (
+                      <button
+                        type="button"
+                        className="ui-button ui-button--secondary ui-button--small"
+                        disabled={notInstalled || !account.loggedIn}
+                        title={account.loggedIn ? "Os agentes sem conta própria passam a usar esta" : "Entre nesta conta primeiro"}
+                        aria-label={`Usar a conta ${displayLabel} no ${group.label}`}
+                        onClick={() => void onActivate(account.id)}
+                        data-testid={`account-use-${group.engine}-${account.id}`}
+                      >
+                        Usar esta
+                      </button>
+                    )}
                     <button
                       type="button"
                       className={`ui-button ui-button--small${account.loggedIn ? " ui-button--secondary" : ""}`}
@@ -556,8 +579,10 @@ export type EngineAccountsPanelProps = {
  * com instalação pelo servidor quando o motor ainda não está instalado e login pelo mini terminal.
  */
 export function EngineAccountsPanel({ statuses, onEnginesChanged }: EngineAccountsPanelProps) {
-  const { accounts, loading, error, unavailable, refresh, createAccount, renameAccount, deleteAccount } = useEngineAccounts();
+  const { accounts, loading, error, unavailable, singleLogin, refresh, createAccount, renameAccount, deleteAccount, activateAccount } = useEngineAccounts();
   const [loginTarget, setLoginTarget] = useState<LoginTarget | null>(null);
+  /** Login que espera o "sim" do aviso de login único (Antigravity no Windows). */
+  const [confirmLogin, setConfirmLogin] = useState<LoginTarget | null>(null);
   const [deleting, setDeleting] = useState<EngineAccountView | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -629,9 +654,11 @@ export function EngineAccountsPanel({ statuses, onEnginesChanged }: EngineAccoun
               status={statusOf(group.engine)}
               onLogin={(target) => {
                 setNotice(null);
-                setLoginTarget(target);
+                if (warnsBeforeLogin(target.engine, target.accountId, singleLogin)) setConfirmLogin(target);
+                else setLoginTarget(target);
               }}
               onCreate={createAccount}
+              onActivate={singleLogin.includes(group.engine) ? undefined : (id) => activateAccount(group.engine, id)}
               onRename={renameAccount}
               onAskDelete={setDeleting}
               onInstalled={handleInstalled}
@@ -647,6 +674,18 @@ export function EngineAccountsPanel({ statuses, onEnginesChanged }: EngineAccoun
           accountLabel={loginTarget.label}
           onClose={() => setLoginTarget(null)}
           onSuccess={handleLoginSuccess}
+        />
+      )}
+
+      {confirmLogin && (
+        <ConfirmDialog
+          title={`Entrar na conta "${confirmLogin.label}"`}
+          message={<p>{SINGLE_LOGIN_WARNING}</p>}
+          confirmLabel="Entrar assim mesmo"
+          pendingLabel="Abrindo…"
+          onConfirm={async () => setLoginTarget(confirmLogin)}
+          onClose={() => setConfirmLogin(null)}
+          testId="account-single-login-dialog"
         />
       )}
 

@@ -10,7 +10,10 @@ import type { VersionService } from "../platform/version/service";
  * - POST /api/version/update  -> VersionResponse (começa a baixar a atualização em segundo plano; o andamento vem em `update.job`;
  *                                pedido repetido enquanto roda devolve o andamento; 409 com o motivo quando não pode)
  */
-export function registerVersionRoutes(app: FastifyInstance, service: Pick<VersionService, "view" | "checker" | "startUpdate">): void {
+/** Quem sabe da versão: o git (rodando pelo código) ou o pacote leve (app de Windows). */
+export type VersionProvider = Pick<VersionService, "view" | "startUpdate"> & { checker: { check(options?: { manual?: boolean }): Promise<unknown> } };
+
+export function registerVersionRoutes(app: FastifyInstance, service: VersionProvider): void {
   app.get(VERSION_PATH, async (): Promise<VersionResponse> => service.view());
   app.post(VERSION_CHECK_PATH, async (): Promise<VersionResponse> => {
     await service.checker.check({ manual: true });

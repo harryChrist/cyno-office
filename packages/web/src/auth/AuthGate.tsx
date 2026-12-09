@@ -1,5 +1,6 @@
 import { useEffect, type ReactNode } from "react";
 import { useAuthStore } from "./authStore";
+import { returnTarget } from "./authView";
 import { LoginScreen } from "./LoginScreen";
 import { SetupScreen } from "./SetupScreen";
 
@@ -9,10 +10,16 @@ import { SetupScreen } from "./SetupScreen";
  */
 export function AuthGate({ children }: { children: ReactNode }) {
   const gate = useAuthStore((state) => state.gate);
+  const confirmed = useAuthStore((state) => state.confirmed);
+  const target = confirmed && gate === "ready" ? returnTarget(window.location.search, window.location.origin) : null;
   useEffect(() => {
     void useAuthStore.getState().boot();
   }, []);
-  if (gate === "checking") return null;
+  // Veio de um endereço aberto sem sessão (a volta de um login, o link de um arquivo): segue para ele.
+  useEffect(() => {
+    if (target) window.location.replace(target);
+  }, [target]);
+  if (gate === "checking" || target) return null;
   if (gate === "setup") return <SetupScreen />;
   if (gate === "login") return <LoginScreen />;
   return <>{children}</>;

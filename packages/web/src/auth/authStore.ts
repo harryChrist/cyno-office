@@ -5,6 +5,8 @@ import { gateFromStatus, type GateState } from "./authView";
 
 type AuthState = {
   gate: GateState;
+  /** O servidor confirmou a sessão (e não só deixou o app abrir por estar fora do ar). */
+  confirmed: boolean;
   /** Há senha definida no servidor? (as Configurações mostram o estado.) */
   enabled: boolean;
   /** A criação da senha pede o código de configuração? (false no aplicativo desktop.) */
@@ -21,6 +23,7 @@ type AuthState = {
 
 export const useAuthStore = create<AuthState>((set, get) => ({
   gate: "checking",
+  confirmed: false,
   enabled: false,
   setupCodeRequired: true,
   expired: false,
@@ -29,7 +32,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       const response = await fetch(AUTH_STATUS_PATH, { cache: "no-store", headers: { accept: "application/json" } });
       if (!response.ok) return set({ gate: "ready" });
       const status = (await response.json()) as AuthStatus;
-      set({ gate: gateFromStatus(status), enabled: status.enabled, setupCodeRequired: status.setupCodeRequired !== false });
+      const gate = gateFromStatus(status);
+      set({ gate, confirmed: gate === "ready", enabled: status.enabled, setupCodeRequired: status.setupCodeRequired !== false });
     } catch {
       set({ gate: "ready" });
     }
@@ -37,7 +41,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   expire: () => {
     if (get().gate === "ready") set({ gate: "login", enabled: true, expired: true });
   },
-  loggedIn: () => set({ gate: "ready", enabled: true }),
+  loggedIn: () => set({ gate: "ready", enabled: true, confirmed: true }),
 }));
 
 let lastCheck = 0;

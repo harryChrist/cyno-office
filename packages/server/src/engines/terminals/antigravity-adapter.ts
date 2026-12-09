@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { AGENT_LOG_LIMITS, clampLogText, OFFICE_MCP_SERVER, type EffectiveFolder, type TurnUsage, ENGINE_FALLBACK_MODELS, modelUsesEffort } from "@cyno/shared";
+import { AGENT_LOG_LIMITS, clampLogText, OFFICE_MCP_SERVER, type EffectiveFolder, type TurnUsage, ENGINE_FALLBACK_MODELS, modelUsesEffort, resolveEngineModel } from "@cyno/shared";
 import { isPathInside, isWindows, userHomeDir } from "../../platform/os";
 import { sanitizeChildEnv } from "./env";
 import type { AgentFile, CliAdapter, CliEventParser, TerminalAccess, TerminalEvent, TerminalSpec } from "./types";
@@ -38,6 +38,10 @@ export type AntigravityAdapterOptions = {
   defaultEffort?: string;
   /** Pasta pessoal do perfil da conta do Antigravity (padrão: HOME/USERPROFILE do processo). */
   homeDir?: string;
+  /** Os modelos que o `agy` lista agora (vazio = ainda não se sabe). */
+  models?: () => readonly string[];
+  /** O modelo padrão do dono para agentes deste motor. */
+  preferred?: () => string | undefined;
 };
 
 /**
@@ -131,6 +135,8 @@ export function antigravitySessionSettings(cwd: string, access?: TerminalAccess,
 export const ANTIGRAVITY_MCP_CONFIG = path.join(".agents", "mcp_config.json");
 
 export class AntigravityCliAdapter implements CliAdapter {
+  private readonly models: () => readonly string[];
+  private readonly preferred: () => string | undefined;
   readonly provider = "gemini" as const;
   private readonly command_: string;
   private readonly prefixArgs: string[];
@@ -142,6 +148,8 @@ export class AntigravityCliAdapter implements CliAdapter {
     this.prefixArgs = options.prefixArgs ?? [];
     this.defaultEffort = options.defaultEffort || undefined;
     this.homeDir = options.homeDir || undefined;
+    this.models = options.models ?? (() => []);
+    this.preferred = options.preferred ?? (() => undefined);
   }
 
   command(spec: TerminalSpec, session: { sessionId: string; resume: boolean }): { command: string; args: string[] } {
@@ -157,11 +165,15 @@ export class AntigravityCliAdapter implements CliAdapter {
       ...(spec.folders ?? []).flatMap((folder) => ["--add-dir", folder.path]),
       ...(session.resume ? ["--conversation", session.sessionId] : []),
     ];
-    // Sem modelo no agente: o padrão da plataforma para o motor, nunca o padrão da CLI.
-    args.push("--model", spec.model ?? ENGINE_FALLBACK_MODELS.gemini.model);
+    // Sem modelo no agente: o padrão do dono para o motor, nunca o padrão da CLI. Um nome que o `agy` não lista mais é
+    // trocado pelo equivalente, para o turno não falhar com "invalid model selection".
+    const fallback = ENGINE_FALLBACK_MODELS.gemini.model;
+    const wanted = spec.model ? [spec.model, this.preferred()] : [this.preferred(), fallback];
+    const model = resolveEngineModel(this.models(), wanted) ?? fallback;
+    args.push("--model", model);
     // O esforço só vai quando o modelo o aceita: nos Gemini o nível já está no nome e a CLI recusa `--effort`.
     const effort = spec.effort ?? this.defaultEffort;
-    if (effort && modelUsesEffort("gemini", spec.model)) args.push("--effort", effort);
+    if (effort && modelUsesEffort("gemini", spec.model ? model : undefined)) args.push("--effort", effort);
     return { command: this.command_, args };
   }
 

@@ -1,4 +1,5 @@
 import {
+  agentAccountId,
   agentFieldsFromChoice,
   IMPLEMENTED_CLI_ENGINES,
   isMaestroAgent,
@@ -12,6 +13,7 @@ import {
   type updateAgentBodySchema,
 } from "@cyno/shared";
 import type { z } from "zod";
+import { agentAccountError } from "../../engines/accounts/agent-account";
 import { dropForYouItems } from "../for-you/service";
 import { HttpError } from "../../platform/http/errors";
 import { officeStructure } from "../../store/state-manager";
@@ -41,6 +43,8 @@ export class AgentService {
     const model = input.model ?? fromDefault.model;
     // O esforço só fica se o motor e o modelo o aceitam (nos Gemini o nível vai no nome do modelo).
     const effort = modelUsesEffort(engine, model) ? (input.effort ?? fromDefault.effort) : undefined;
+    const account = agentAccountId(input.account);
+    if (account) this.requireAccount(engine, account);
     const taken = [
       ...state.agents.map((candidate) => candidate.id),
       ...state.tasks.flatMap((task) => (task.agentId ? [task.agentId] : [])),
@@ -56,6 +60,7 @@ export class AgentService {
       ...(engine && engine !== "mock" ? { engine } : {}),
       ...(model ? { model } : {}),
       ...(effort ? { effort } : {}),
+      ...(account ? { account } : {}),
       // Acesso do agente: ausente = segue o workspace.
       ...(input.internet !== undefined ? { internet: input.internet } : {}),
       ...(input.browser !== undefined ? { browser: input.browser } : {}),
@@ -76,6 +81,12 @@ export class AgentService {
     }
   }
 
+  /** A conta extra escolhida existe no motor do agente e a plataforma deixa usá-la (400 com o motivo). */
+  private requireAccount(engine: Agent["engine"] | undefined, accountId: string): void {
+    const error = agentAccountError(engine, accountId, this.deps.engineAccounts);
+    if (error) throw new HttpError(400, error);
+  }
+
   /** Mudar de time só sem tarefas em andamento (409). */
   async update(id: string, input: UpdateInput): Promise<Agent> {
     const state = this.deps.state.read();
@@ -93,7 +104,9 @@ export class AgentService {
         throw new HttpError(409, "O agente tem tarefas em andamento; espere terminarem para mudar de time");
       }
     }
-    const { model, effort, ...rest } = input;
+    const { model, effort, account, ...rest } = input;
+    const accountId = agentAccountId(account);
+    if (accountId) this.requireAccount(rest.engine ?? agent.engine, accountId);
     const previousTeamId = agent.teamId;
     const engineBefore = agent.engine ?? "mock";
     Object.assign(agent, definedFields(rest));
@@ -102,10 +115,14 @@ export class AgentService {
     else if (model !== undefined) agent.model = model;
     if (effort === null) delete agent.effort;
     else if (effort !== undefined) agent.effort = effort;
-    // Trocou só o motor: o modelo e o esforço do motor anterior não valem no novo (o agente usa o padrão dele).
+    // "" ou "padrao" = a conta padrão (o campo sai).
+    if (accountId) agent.account = accountId;
+    else if (account !== undefined) delete agent.account;
+    // Trocou só o motor: o modelo, o esforço e a conta do motor anterior não valem no novo (o agente usa o padrão dele).
     if ((agent.engine ?? "mock") !== engineBefore) {
       if (model === undefined) delete agent.model;
       if (effort === undefined) delete agent.effort;
+      if (account === undefined) delete agent.account;
     }
     // O esforço só fica onde o motor e o modelo o aceitam (nos Gemini o nível vai no nome do modelo).
     if (agent.effort !== undefined && !modelUsesEffort(agent.engine, agent.model)) delete agent.effort;

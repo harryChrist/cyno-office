@@ -7,6 +7,7 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_shell::process::CommandEvent;
 use tauri_plugin_shell::ShellExt;
 
+use crate::package;
 use crate::state::AppState;
 
 pub const DEFAULT_WEB_PORT: u16 = 3067;
@@ -81,11 +82,28 @@ pub fn resolve_server_entry(app: &AppHandle) -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.is_file())
 }
 
-/// Inicia o servidor Cyno usando o Node empacotado como sidecar (`binaries/node`).
-pub fn start_server(app: &AppHandle, state: &AppState) -> Result<(), String> {
-    let entry = resolve_server_entry(app).ok_or_else(|| {
-        "Ponto de entrada do servidor não encontrado (defina CYNO_SERVER_ENTRY ou empacote resources/server/entry.mjs)".to_string()
-    })?;
+/// Onde os pacotes leves ficam: ao lado da pasta de dados.
+pub fn package_dir(data_dir: &std::path::Path) -> PathBuf {
+    data_dir.parent().unwrap_or(data_dir).join("app")
+}
+
+/// Inicia o servidor Cyno usando o Node empacotado como sidecar (`binaries/node`). Devolve o pacote baixado de onde
+/// subiu (`None` = o que veio no instalador).
+pub fn start_server(app: &AppHandle, state: &AppState) -> Result<Option<u64>, String> {
+    let app_dir = package_dir(&state.data_dir);
+    let custom = std::env::var("CYNO_SERVER_ENTRY").is_ok_and(|v| !v.trim().is_empty());
+    let build = app
+        .path()
+        .resource_dir()
+        .ok()
+        .filter(|_| !custom)
+        .and_then(|dir| package::choose(&app_dir, package::bundled_build(&dir.join("resources"))));
+    let entry = match build {
+        Some(build) => package::entry_of(&app_dir, build),
+        None => resolve_server_entry(app).ok_or_else(|| {
+            "Ponto de entrada do servidor não encontrado (defina CYNO_SERVER_ENTRY ou empacote resources/server/entry.mjs)".to_string()
+        })?,
+    };
 
     let mut cmd = app
         .shell()
@@ -104,7 +122,8 @@ pub fn start_server(app: &AppHandle, state: &AppState) -> Result<(), String> {
         .env("WEB_HOST", "127.0.0.1")
         .env("CYNO_DESKTOP", "1")
         // O servidor roda de dentro do instalador, sem o package.json da raiz do monorepo: a versão vem da casca.
-        .env("CYNO_APP_VERSION", app.package_info().version.to_string());
+        .env("CYNO_APP_VERSION", app.package_info().version.to_string())
+        .env("CYNO_APP_DIR", app_dir.to_string_lossy().as_ref());
 
     if let Some(parent) = entry.parent() {
         cmd = cmd.current_dir(parent);
@@ -141,7 +160,43 @@ pub fn start_server(app: &AppHandle, state: &AppState) -> Result<(), String> {
         }
     });
 
-    Ok(())
+    Ok(build)
+}
+
+/// Sobe o servidor e espera responder. Um pacote baixado que não responde é descartado e o anterior volta.
+pub async fn boot(app: &AppHandle, timeout: Duration) -> bool {
+    // No máximo: o novo, o último bom e o do instalador.
+    for _ in 0..3 {
+        let (started, web_port, api_port, app_dir) = {
+            let state = app.state::<AppState>();
+            (
+                start_server(app, &state),
+                state.web_port,
+                state.api_port,
+                package_dir(&state.data_dir),
+            )
+        };
+        let build = match started {
+            Ok(build) => build,
+            Err(err) => {
+                eprintln!("[cyno-desktop] aviso ao iniciar sidecar: {err}");
+                None
+            }
+        };
+        let healthy = wait_for_health(web_port, api_port, timeout).await;
+        match build {
+            Some(build) if healthy => package::mark_good(&app_dir, build),
+            Some(build) => {
+                eprintln!("[cyno-desktop] o pacote {build} não respondeu: voltando ao anterior");
+                package::mark_bad(&app_dir, build);
+                stop_server(&app.state::<AppState>());
+                continue;
+            }
+            None => {}
+        }
+        return healthy;
+    }
+    false
 }
 
 /// Aguarda `GET /api/health` responder 200 OK antes de exibir a janela.

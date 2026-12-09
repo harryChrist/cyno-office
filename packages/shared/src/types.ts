@@ -137,6 +137,8 @@ export type Agent = {
   model?: string;
   /** Esforço de raciocínio. Ausente = o padrão do server (low). */
   effort?: AgentEffort;
+  /** Conta extra do motor (Claude Code e Antigravity, id de engine-accounts). Ausente = a conta padrão do motor. */
+  account?: string;
   /**
    * Acesso do agente, só para restringir o que o workspace permite (`Workspace.access`): ausente =
    * segue o workspace; `false` = desligado para ele. Veja effectiveAccess em access.ts.

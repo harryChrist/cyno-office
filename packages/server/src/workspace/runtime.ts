@@ -921,6 +921,7 @@ export class WorkspaceRuntime {
       now: options.now,
       simulated: options.runner !== undefined,
       agentDefaults: () => this.models()?.agentes,
+      ...(options.terminals.engineAccounts ? { engineAccounts: options.terminals.engineAccounts } : {}),
     });
     // Atividade: o que foi feito neste workspace (tarefas, aprovações, rotinas, mídia, planos, agentes), ao vivo pelo hub.
     const activityLog = activeActivity();

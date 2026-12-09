@@ -1,4 +1,4 @@
-import type { AuthStatus } from "@cyno/shared";
+import { AUTH_RETURN_PARAM, type AuthStatus } from "@cyno/shared";
 
 /** Em que ponto está a entrada: consultando, pedindo senha ou liberado para abrir o app. */
 export type GateState = "checking" | "setup" | "login" | "ready";
@@ -83,4 +83,12 @@ export function formatSetupCode(input: string): string {
 /** Códigos de 6 dígitos do app autenticador ou de recuperação (XXXXX-XXXXX): limpa espaços. */
 export function cleanCode(input: string): string {
   return input.trim();
+}
+
+/** Para onde seguir depois do login (`?voltar=/api/…`): só um endereço do próprio Cyno. */
+export function returnTarget(search: string, origin: string): string | null {
+  const raw = new URLSearchParams(search).get(AUTH_RETURN_PARAM);
+  if (!raw?.startsWith("/api/")) return null;
+  const url = new URL(raw, origin);
+  return url.origin === origin && url.pathname.startsWith("/api/") ? `${url.pathname}${url.search}` : null;
 }

@@ -105,13 +105,15 @@ O atualizador (`tauri-plugin-updater`) exige assinatura criptográfica para acei
 
 ### Publicar uma versão
 
-O link de download do README e o atualizador usam a **última release publicada** do GitHub (`releases/latest`). Sem release publicada, nenhum dos dois funciona.
+Há dois caminhos, e quase sempre vale o primeiro.
 
-1. Aumente `version` em `packages/desktop/src-tauri/tauri.conf.json` (o atualizador só oferece versões maiores que a instalada) e deixe isso na `main`.
-2. No GitHub: **Actions → Desktop Windows (Tauri) → Run workflow**, na branch `main`. Leva de 20 a 40 minutos. Se falhar logo no começo, confira os dois segredos da seção acima.
-3. Ele cria uma release **em rascunho** (**Releases**) com o instalador, o `.msi`, o `latest.json` e a cópia `CynoOffice-x64-setup.exe`, de nome fixo.
-4. Baixe o instalador do rascunho, instale em um Windows limpo e teste.
-5. Em **Edit** na release, clique em **Publish release**. Só então ela vira o "latest".
+**Pacote do app (automático).** Cada push na `main` que passa no CI roda `.github/workflows/app-package.yml`: monta o servidor e a tela, assina com a chave do atualizador e publica `app.json` + `cyno-app-<build>.zip` na release `app-latest` (pré-lançamento, para não tomar o lugar do "latest"). O app instalado confere a cada 10 minutos, baixa, verifica a assinatura e pede para reiniciar; a versão nova vale no reinício (botão **Reiniciar agora** em Configurações › Versão e atualizações, ou na próxima abertura). Se ela não responder, o app volta à anterior e não tenta de novo aquele build. Não é preciso mexer em número de versão.
+
+**Instalador (raro).** Só quando muda a janela (`src-tauri/`), o Node empacotado ou algo que o pacote exija dela. Nesse caso, aumente `version` em `src-tauri/tauri.conf.json` e, se os pacotes passarem a depender da mudança, `MIN_SHELL` em `scripts/pack-app.mjs`. O link de download do README usa a última release publicada (`releases/latest`):
+
+1. No GitHub: **Actions → Desktop Windows (Tauri) → Run workflow**, na `main`.
+2. Ele cria uma release **em rascunho** com o instalador, o `.msi`, o `latest.json` e a cópia `CynoOffice-x64-setup.exe`.
+3. Baixe o instalador do rascunho, teste e clique em **Publish release**.
 
 ### Como a atualização é aplicada
 

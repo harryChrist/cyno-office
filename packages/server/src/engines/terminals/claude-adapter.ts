@@ -293,6 +293,8 @@ export class ClaudeCliAdapter implements CliAdapter, InteractiveCliAdapter {
   env(base: NodeJS.ProcessEnv, spec: TerminalSpec): NodeJS.ProcessEnv {
     const subagents = spec.tools.includes(CLAUDE_SUBAGENT_TOOL);
     return sanitizeChildEnv(base, {
+      // Conta extra do agente (CLAUDE_CONFIG_DIR do perfil); vale no headless e no terminal interativo, que usam este env.
+      ...(spec.profileEnv ?? {}),
       // Subagentes em primeiro plano (o turno só acaba quando eles acabam) e o modelo/esforço padrão deles.
       CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1",
       ...(subagents && spec.subagent?.model ? { CLAUDE_CODE_SUBAGENT_MODEL: spec.subagent.model } : {}),

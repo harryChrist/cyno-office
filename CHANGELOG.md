@@ -40,6 +40,12 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
 - **"Copiar o link" de um arquivo do Cyno abre no navegador do computador**, que não está logado: o link vale 24 horas, só nesta máquina, e vence quando o app reinicia. De outro aparelho continua pedindo a senha.
 - **Windows: o app podia fechar sozinho** quando um terminal (Maestro, Freebuff, login de um motor) era fechado enquanto outro abria ou fechava.
+- **Endereço do Cyno aberto no navegador sem login** (a volta do login de um conector, o link de um arquivo) mostrava um erro; agora pede o login e segue para ele. No app de Windows isso impedia entrar com a conta em um conector.
+- **Agente do Antigravity preso em "conversation not found":** quando a conversa antiga não existe mais, o próximo pedido abre uma nova.
+- **App de Windows: atualização automática pela `main`.** A cada push com CI verde sai um pacote assinado (servidor e tela), sem instalador: o app baixa, confere a assinatura, pede para reiniciar e, se a versão nova não abrir, volta à anterior.
+- **Conta por agente e conta em uso:** cada agente do Claude Code (e do Antigravity fora do Windows) pode ter a própria conta; os demais usam a **conta em uso** do motor, trocada à mão em Motores (**Usar esta**). No Windows o Antigravity guarda um login só, e o app avisa.
+- **Antigravity com modelo que não existe mais:** o app usa o equivalente da lista que o `agy` informa, e a opção "Padrão" diz qual modelo vai rodar. O Cyno deixou de pedir um modelo fixo.
+- **Modelos dos subagentes** com os mesmos campos do agente (lista e Esforço), no lugar da caixa de digitar o nome técnico.
 - **Cérebro: nota com data aparecia um dia antes** em fusos como o do Brasil.
 - **Windows: os comandos de configuração do OpenClaw** que o app manda copiar agora vêm na sintaxe do PowerShell.
 - **Windows: o teste de um motor podia deixar uma pasta temporária para trás.**

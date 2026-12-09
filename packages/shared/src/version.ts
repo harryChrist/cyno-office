@@ -61,7 +61,8 @@ export type UpdateCheckState = {
 };
 
 /** Como o processo foi iniciado: define a instrução de reinício. */
-export type RunMode = "pm2" | "docker" | "dev" | "start";
+/** `desktop` = o aplicativo de Windows, que se atualiza por um pacote assinado e aplica ao reiniciar. */
+export type RunMode = "pm2" | "docker" | "dev" | "start" | "desktop";
 
 export type UpdateStep = "checking" | "fetching" | "merging" | "installing";
 
