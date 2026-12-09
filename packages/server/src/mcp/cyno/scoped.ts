@@ -41,9 +41,9 @@ const workspaceField = z.string().trim().min(1).max(120).describe("Workspace id 
 /** Descrições próprias onde a do Maestro manda não escolher modelo ou pedir confirmação: o Cyno monta pacotes para o dono. */
 const DESCRIPTIONS: Partial<Record<(typeof SCOPED)[number], string>> = {
   create_agent:
-    'Creates an agent in a team of a workspace (by team id or name) right away, no approval needed. Default avatar: drawn from the name. Choose the engine/model from get_catalog and the owner\'s defaults: Claude agents use model "sonnet" and Antigravity agents (engine "gemini") use "gemini-3.8-flash-medium" unless the owner asked for another (opus etc.). Without `engine` it follows the workspace default for agents. Access (`internet`, `browser`, `terminal`) follows the workspace policy when omitted. Giving connectors or turning the terminal on is NOT done here: those need the owner\'s approval (set_agent_connectors, set_agent_access).',
+    'Creates an agent in a team of a workspace (by team id or name) right away, no approval needed. Default avatar: drawn from the name. Choose the engine/model from get_catalog and the owner\'s defaults: Claude agents use model "sonnet" unless the owner asked for another (opus etc.); for Antigravity agents (engine "gemini") omit the model so that the default of the owner applies. Without `engine` it follows the workspace default for agents. Access (`internet`, `browser`, `terminal`) follows the workspace policy when omitted. Giving connectors or turning the terminal on is NOT done here: those need the owner\'s approval (set_agent_connectors, set_agent_access).',
   set_agent_model:
-    'Changes the engine, model and/or effort of ONE agent or of ALL agents of a team in a workspace, right away, no approval needed. Defaults: Claude = sonnet, Antigravity (gemini) = gemini-3.8-flash-medium; haiku and opus exist for Claude. Applies from each agent\'s next task. The Maestro\'s own engine does not change here.',
+    'Changes the engine, model and/or effort of ONE agent or of ALL agents of a team in a workspace, right away, no approval needed. Defaults: Claude = sonnet; for Antigravity (gemini) omit the model; haiku and opus exist for Claude. Applies from each agent\'s next task. The Maestro\'s own engine does not change here.',
 };
 
 /**

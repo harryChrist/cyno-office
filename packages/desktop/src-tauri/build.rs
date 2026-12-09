@@ -6,6 +6,7 @@ const COMMANDS: &[&str] = &[
     "get_data_dir",
     "is_update_ready",
     "open_link",
+    "restart_server",
 ];
 
 fn main() {

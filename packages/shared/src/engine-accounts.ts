@@ -15,6 +15,11 @@ export function isAccountEngine(value: string): value is AccountEngine {
 /** Identificador sintético da conta padrão (a do HOME real do servidor), uma por motor. */
 export const DEFAULT_ACCOUNT_ID = "padrao";
 
+/** Conta escolhida num agente: vazio, ausente ou "padrao" = a conta padrão (undefined, nada gravado). */
+export function agentAccountId(value: string | null | undefined): string | undefined {
+  return value && value !== DEFAULT_ACCOUNT_ID ? value : undefined;
+}
+
 /** Teto técnico de contas extras por motor (só contra abuso por engano; o uso normal nunca chega perto). */
 export const MAX_ACCOUNTS_PER_ENGINE = 100;
 
@@ -52,12 +57,30 @@ export type EngineAccountView = Omit<EngineAccount, "createdAt"> & {
   createdAt?: string;
   loggedIn: boolean;
   isDefault?: true;
+  /** A conta em uso do motor: a dos agentes que não escolheram uma. */
+  active?: true;
 };
 
-export type EngineAccountsResponse = { accounts: EngineAccountView[] };
+/** Corpo de `PUT /api/engines/accounts/active`: troca a conta em uso de um motor ("padrao" volta à padrão). */
+export const activeEngineAccountSchema = z.strictObject({
+  engine: z.enum(ACCOUNT_ENGINES),
+  id: z.union([z.literal(DEFAULT_ACCOUNT_ID), engineAccountIdSchema]),
+});
+export type ActiveEngineAccountBody = z.input<typeof activeEngineAccountSchema>;
+
+export type EngineAccountsResponse = {
+  accounts: EngineAccountView[];
+  /**
+   * Motores com um login só para todas as contas neste servidor: os agentes deles usam sempre a conta padrão
+   * e entrar numa conta extra troca o login da padrão (o Antigravity no Windows guarda o login no Gerenciador de Credenciais).
+   */
+  singleLogin?: AccountEngine[];
+};
 export type EngineAccountResponse = { account: EngineAccountView };
 
 /** Rota da lista e criação de contas dos motores. */
 export const ENGINE_ACCOUNTS_PATH = "/api/engines/accounts";
+/** Rota da conta em uso de cada motor. */
+export const ENGINE_ACTIVE_ACCOUNT_PATH = `${ENGINE_ACCOUNTS_PATH}/active`;
 /** Rota de uma conta específica (`PATCH` e `DELETE`). */
 export const engineAccountItemPath = (id: string) => `${ENGINE_ACCOUNTS_PATH}/${encodeURIComponent(id)}`;

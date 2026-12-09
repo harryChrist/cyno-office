@@ -18,7 +18,7 @@ export function catalogText(input: { engines: readonly EngineInfo[]; simulated: 
       `- ${info.engine} (${ENGINE_LABELS[info.engine] ?? info.label}): ${info.available ? "installed" : `NOT available${info.reason ? ` (${info.reason})` : ""}`}${info.version ? `, ${info.version}` : ""}. ${fallback ? `Default: model ${fallback.model}${fallback.effort ? `, effort ${fallback.effort}` : ""}. ` : ""}Models: ${models || "any name"}${info.freeModel ? " (free text also accepted)" : ""}.`,
     );
   }
-  lines.push("", "Owner's defaults: Claude = sonnet (effort medium); Antigravity (engine gemini) = gemini-3.8-flash-medium. Use opus or other models only when the owner asks. Efforts: low, medium, high, xhigh, max (Claude only; the Gemini level is part of the model name).");
+  lines.push("", "Owner's defaults: Claude = sonnet (effort medium); Antigravity (engine gemini) = omit the model (the owner's default is used). Use opus or other models only when the owner asks. Efforts: low, medium, high, xhigh, max (Claude only; the Gemini level is part of the model name).");
 
   const stale = findStaleModels(input.engines, collectModelUses(input.workspaces));
   if (stale.length > 0) {

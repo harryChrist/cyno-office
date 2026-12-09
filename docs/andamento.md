@@ -8,6 +8,8 @@ O que mudou em cada entrega fica no [CHANGELOG](../CHANGELOG.md); como usar, em 
 - Tela **Preparando o Cyno**: aparece quando falta o navegador, baixa e confere o arquivo. Navegador e `uv` baixados pelo próprio app, inclusive numa rede que inspeciona o HTTPS.
 - Página **Navegador**: o Chromium do Cyno abre sites.
 - **Maestro**: o terminal liga e responde.
+- **Pacote leve** (09/12/2026, com pacotes de teste postos à mão): o app subiu pelo pacote mais novo, voltou sozinho ao anterior quando o pacote estava quebrado, e o comando de reiniciar trocou o servidor sem fechar a janela. **Falta ver o caminho real**: baixar um pacote publicado pelo GitHub.
+- **Duas contas do Antigravity ao mesmo tempo não dá no Windows** (09/12/2026): o `agy` guarda um login só no Gerenciador de Credenciais. A troca manual dele (guardar e restaurar o login) fica para depois de um teste com a segunda conta.
 - **Chat do Cyno**: mostra uma imagem que já estava na Mídia de um workspace (`show_workspace_media`).
 - O servidor do app encerra sozinho se o programa que o abriu cair.
 - **Copiar o link** de um arquivo do Cyno: colado no navegador do computador, abriu sem pedir senha (08/12/2026).
@@ -17,6 +19,7 @@ O que mudou em cada entrega fica no [CHANGELOG](../CHANGELOG.md); como usar, em 
 - Imagem **nova** criada num workspace chegando sozinha ao chat do Cyno: turno completo com motor falso e navegador real.
 - Download e uso do `git` e do `ffmpeg` do catálogo: pelo código do app (no computador de teste eles já existiam, então o app instalado não os baixa lá).
 - Comandos para copiar no Linux e no Mac: só testes automáticos; a tela nunca foi vista nesses sistemas.
+- **Conta do motor por agente** (campo Conta no formulário do agente, 09/12/2026): só testes automáticos, com a CLI falsa. Falta ver um agente subir com uma conta extra de verdade, inclusive o Maestro no terminal interativo.
 
 ## Pendências
 
@@ -56,6 +59,9 @@ Fechar um terminal derrubava o processo inteiro (0xC0000374) quando outro abria 
 
 ## Decisões
 
+- **O app de Windows se atualiza pela `main`** (09/12/2026): pacote leve (servidor + tela) publicado a cada push com CI verde, sem instalador. A `main` só recebe o que o dono manda, e o que vai para ela chega a quem usa o app. Falta publicar o primeiro instalador 1.0.1, que é o primeiro a saber receber os pacotes: a 1.0.0 publicada não sabe.
+
+- **Conta do motor por agente** (09/12/2026): vale para Claude Code e Antigravity; sem escolha, a conta padrão. No Windows o `agy` guarda um login só (no Gerenciador de Credenciais), então os agentes do Antigravity ficam sempre na padrão, e entrar numa conta extra dele troca o login da padrão (a tela avisa antes).
 - O Cyno usa **só o próprio Chromium**, nunca o Chrome ou o Edge do computador.
 - **Docker fica fora** do plano de dependências (o `Dockerfile` continua no repositório).
 - Os programas que o Cyno usa ficam em `packages/server/src/platform/components/catalog.json`: no Windows o app baixa (sha256 fixado), no Linux e no Mac mostra o comando para copiar. O app nunca roda esses comandos.

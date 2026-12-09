@@ -24,7 +24,8 @@ import { WriteQueue } from "../../store/write-queue";
  */
 const GEMINI_HOME_SYMLINKS = [".gitconfig", ".local", ".npmrc"] as const;
 
-type AccountsFile = { version: 1; accounts: EngineAccount[] };
+type AccountsFile = { version: 1; accounts: EngineAccount[]; active?: ActiveAccounts };
+type ActiveAccounts = Partial<Record<AccountEngine, string>>;
 
 export type EngineAccountStoreOptions = {
   /** HOME real usado como origem dos symlinks do Antigravity (nos testes, sempre uma pasta temporária). */
@@ -91,6 +92,17 @@ function parseAccountsFile(raw: unknown): EngineAccount[] {
   return accounts;
 }
 
+/** A conta em uso gravada de cada motor, só as que ainda existem. */
+function parseActive(raw: unknown, accounts: readonly EngineAccount[]): ActiveAccounts {
+  const stored = (raw as { active?: Record<string, unknown> } | null)?.active ?? {};
+  const active: ActiveAccounts = {};
+  for (const engine of ACCOUNT_ENGINES) {
+    const id = stored[engine];
+    if (typeof id === "string" && accounts.some((account) => account.id === id && account.engine === engine)) active[engine] = id;
+  }
+  return active;
+}
+
 async function statLstat(target: string) {
   try {
     return await lstat(target);
@@ -117,6 +129,7 @@ export class EngineAccountStore {
     private readonly dataDir: string,
     private accounts: EngineAccount[],
     options: EngineAccountStoreOptions,
+    private active: ActiveAccounts = {},
   ) {
     this.platform = options.platform ?? process.platform;
     this.file = platformPaths(dataDir).engineAccountsFile;
@@ -128,14 +141,17 @@ export class EngineAccountStore {
   static async open(dataDir: string, options: EngineAccountStoreOptions = {}): Promise<EngineAccountStore> {
     const file = platformPaths(dataDir).engineAccountsFile;
     let accounts: EngineAccount[] = [];
+    let active: ActiveAccounts = {};
     try {
-      accounts = parseAccountsFile(JSON.parse(await readFile(file, "utf8")));
+      const raw: unknown = JSON.parse(await readFile(file, "utf8"));
+      accounts = parseAccountsFile(raw);
+      active = parseActive(raw, accounts);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
         options.log?.warn({ err: error }, "engine-accounts.json ilegível: começando vazio");
       }
     }
-    return new EngineAccountStore(dataDir, accounts, options);
+    return new EngineAccountStore(dataDir, accounts, options, active);
   }
 
   /** Lista as contas extras (opcionalmente filtradas por motor). Nunca inclui caminhos em disco. */
@@ -203,6 +219,27 @@ export class EngineAccountStore {
     return { ...updated };
   }
 
+  /** A conta em uso do motor (undefined = a padrão). */
+  activeId(engine: AccountEngine): string | undefined {
+    return this.active[engine];
+  }
+
+  /** Troca a conta em uso; sem id (ou "padrao") volta à padrão. */
+  async setActive(engine: AccountEngine, id: string | undefined): Promise<void> {
+    const next = { ...this.active };
+    if (!id || id === DEFAULT_ACCOUNT_ID) delete next[engine];
+    else if (this.get(id)?.engine === engine) next[engine] = id;
+    else throw new HttpError(404, `Conta "${id}" não encontrada.`);
+    const previous = this.active;
+    this.active = next;
+    try {
+      await this.save();
+    } catch (error) {
+      this.active = previous;
+      throw error;
+    }
+  }
+
   /** Remove a conta e apaga a pasta de perfil dela (sem nunca seguir symlinks nem tocar o HOME real). */
   async remove(id: string): Promise<EngineAccount> {
     assertValidAccountId(id);
@@ -212,6 +249,8 @@ export class EngineAccountStore {
     await this.removeProfileDir(account);
     const previous = this.accounts;
     this.accounts = this.accounts.filter((item) => item.id !== account.id);
+    // A conta em uso foi apagada: volta à padrão.
+    if (this.active[account.engine] === account.id) delete this.active[account.engine];
     try {
       await this.save();
     } catch (error) {
@@ -315,7 +354,7 @@ export class EngineAccountStore {
   }
 
   private async save(): Promise<void> {
-    const payload: AccountsFile = { version: 1, accounts: this.accounts.map((account) => ({ ...account })) };
+    const payload: AccountsFile = { version: 1, accounts: this.accounts.map((account) => ({ ...account })), active: { ...this.active } };
     await this.queue.enqueue(async () => {
       await mkdir(path.dirname(this.file), { recursive: true });
       await writeJsonAtomic(this.file, payload);

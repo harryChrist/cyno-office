@@ -17,6 +17,7 @@
     "updater:default",
     "allow-pick-folder",
     "allow-desktop-notify",
-    "allow-open-link"
+    "allow-open-link",
+    "allow-restart-server"
   ]
 }

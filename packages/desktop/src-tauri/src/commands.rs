@@ -1,6 +1,6 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use tauri::{AppHandle, State, Url, WebviewUrl, WebviewWindowBuilder};
+use tauri::{Manager, AppHandle, State, Url, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_shell::ShellExt;
@@ -100,4 +100,20 @@ pub async fn open_link(
     app.shell()
         .open(target.as_str(), None)
         .map_err(|e| format!("falha ao abrir no navegador: {e}"))
+}
+
+/// Reinicia só o servidor (a janela fica) para aplicar o pacote baixado, e recarrega a tela.
+#[tauri::command]
+pub async fn restart_server(app: AppHandle) -> Result<(), String> {
+    crate::server::stop_server(&app.state::<AppState>());
+    // A porta precisa ser solta antes de o novo processo tentar usá-la.
+    tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+    let healthy = crate::server::boot(&app, crate::HEALTH_TIMEOUT).await;
+    let url = app.state::<AppState>().web_url();
+    crate::state::navigate_main_window(&app, &url);
+    if healthy {
+        Ok(())
+    } else {
+        Err("o servidor não voltou a responder".to_string())
+    }
 }

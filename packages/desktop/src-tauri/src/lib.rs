@@ -1,4 +1,5 @@
 mod commands;
+mod package;
 mod server;
 mod state;
 mod tray;
@@ -12,7 +13,7 @@ use tauri_plugin_autostart::MacosLauncher;
 use crate::server::{DEFAULT_API_PORT, DEFAULT_WEB_PORT};
 use crate::state::{navigate_main_window, show_main_window, AppState};
 
-const HEALTH_TIMEOUT: Duration = Duration::from_secs(30);
+pub const HEALTH_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub fn run() {
     let start_hidden = std::env::args().any(|arg| arg == "--hidden");
@@ -36,6 +37,7 @@ pub fn run() {
             commands::get_data_dir,
             commands::is_update_ready,
             commands::open_link,
+            commands::restart_server,
         ])
         // Fechar a janela principal pelo X só a esconde; o único jeito de encerrar é "Sair" na bandeja. As janelas de
         // link fecham de verdade.
@@ -67,16 +69,8 @@ pub fn run() {
                     return;
                 }
 
-                let (web_url, web_port, api_port) = {
-                    let state = handle.state::<AppState>();
-                    if let Err(err) = server::start_server(&handle, &state) {
-                        eprintln!("[cyno-desktop] aviso ao iniciar sidecar: {err}");
-                    }
-                    (state.web_url(), state.web_port, state.api_port)
-                };
-
-                let healthy = server::wait_for_health(web_port, api_port, HEALTH_TIMEOUT).await;
-                if !healthy {
+                let web_url = handle.state::<AppState>().web_url();
+                if !server::boot(&handle, HEALTH_TIMEOUT).await {
                     eprintln!(
                         "[cyno-desktop] servidor não respondeu em /api/health após {}s",
                         HEALTH_TIMEOUT.as_secs()

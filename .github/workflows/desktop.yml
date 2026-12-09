@@ -38,6 +38,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # o número do pacote é a contagem de commits
 
       - name: Verificar segredo de assinatura do atualizador
         shell: pwsh
@@ -156,7 +158,7 @@ jobs:
         with:
           name: cyno-office-windows-x64
           path: |
-            packages/desktop/src-tauri/target/release/bundle/nsis/*.exe
-            packages/desktop/src-tauri/target/release/bundle/msi/*.msi
+            packages/desktop/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+            packages/desktop/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/msi/*.msi
           retention-days: 14
           if-no-files-found: error

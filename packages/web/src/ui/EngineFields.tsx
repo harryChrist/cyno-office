@@ -111,7 +111,7 @@ const OTHER_MODEL = "__outro";
  * Motor que aceita qualquer nome de modelo e tem sugestões (Claude Code): uma lista com elas e "Outro", que abre o campo
  * para digitar um nome completo.
  */
-function NamedModelField({ models, value, onChange, testId, inputProps }: { models: readonly { id: string; label?: string }[]; value: string; onChange: (model: string) => void; testId: string; inputProps: { id?: string; "aria-describedby"?: string } }) {
+export function NamedModelField({ models, value, onChange, testId, inputProps, emptyLabel }: { models: readonly { id: string; label?: string }[]; value: string; onChange: (model: string) => void; testId: string; inputProps: { id?: string; "aria-describedby"?: string }; emptyLabel: string }) {
   const [typing, setTyping] = useState(false);
   const known = value === "" || models.some((model) => model.id === value);
   const custom = typing || !known;
@@ -128,7 +128,7 @@ function NamedModelField({ models, value, onChange, testId, inputProps }: { mode
         }}
         data-testid={testId}
       >
-        <option value="">Padrão da CLI</option>
+        <option value="">{emptyLabel}</option>
         {models.map((model) => (
           <option key={model.id} value={model.id}>
             {model.label ?? model.id}
@@ -199,6 +199,9 @@ export function EngineFields({
     const chosen = families?.find((candidate) => candidate.key === key);
     onChange({ ...values, model: chosen ? modelAtLevel(chosen, level ?? (values.effort || undefined)) : "", effort: "" });
   };
+  // "Padrão" diz o que vai rodar de verdade, com o nome que o motor dá ao modelo.
+  const defaultName = info?.defaultModel ? (models.find((model) => model.id === info.defaultModel)?.label ?? info.defaultModel) : undefined;
+  const emptyLabel = defaultName ? `Padrão (${defaultName})` : "Padrão";
   // Onde o esforço não vale (Antigravity com o nível no nome; Haiku) o campo não aparece.
   const looseEffort = (values.engine !== "gemini" && values.engine !== "claude") || modelUsesEffort(values.engine, values.model || undefined);
 
@@ -255,19 +258,19 @@ export function EngineFields({
         </Field>
       )}
       {isCli && !platformModel && (
-        <Field label="Modelo" hint={oneShot ? "Busque na lista ou digite o modelo (provedor/modelo). Vazio = o modelo padrão escolhido em Configurações › Motores." : "Vazio = o padrão da CLI."}>
+        <Field label="Modelo" hint={oneShot ? "Busque na lista ou digite o modelo (provedor/modelo). Vazio = o modelo padrão escolhido em Configurações › Motores." : "Vazio = o padrão da plataforma."}>
           {(props) =>
             oneShot ? (
               <OneShotModelField engine={values.engine as "openclaw" | "hermes"} value={values.model} onChange={(model) => onChange({ ...values, model })} testId={`${testIdPrefix}-model`} inputProps={props} />
             ) : freeModel && models.length > 0 ? (
-              <NamedModelField key={values.engine} models={models} value={values.model} onChange={(model) => onChange({ ...values, model })} testId={`${testIdPrefix}-model`} inputProps={props} />
+              <NamedModelField key={values.engine} emptyLabel={emptyLabel} models={models} value={values.model} onChange={(model) => onChange({ ...values, model })} testId={`${testIdPrefix}-model`} inputProps={props} />
             ) : freeModel ? (
               <>
                 <input
                   {...props}
                   className="ui-input"
                   value={values.model}
-                  placeholder={oneShot ? "Padrão de Motores" : "Padrão da CLI"}
+                  placeholder={oneShot ? "Padrão de Motores" : emptyLabel}
                   maxLength={100}
                   onChange={(e) => onChange({ ...values, model: e.currentTarget.value.trim() })}
                   data-testid={`${testIdPrefix}-model`}
@@ -275,7 +278,7 @@ export function EngineFields({
               </>
             ) : families ? (
               <select {...props} className="ui-input" value={family?.key ?? values.model} onChange={(e) => chooseFamily(e.currentTarget.value)} data-testid={`${testIdPrefix}-model`}>
-                <option value="">Padrão da CLI</option>
+                <option value="">{emptyLabel}</option>
                 {values.model && !family && <option value={values.model}>{values.model}</option>}
                 {families.map((candidate) => (
                   <option key={candidate.key} value={candidate.key}>
@@ -285,7 +288,7 @@ export function EngineFields({
               </select>
             ) : (
               <select {...props} className="ui-input" value={values.model} onChange={(e) => onChange({ ...values, model: e.currentTarget.value })} data-testid={`${testIdPrefix}-model`}>
-                <option value="">Padrão da CLI</option>
+                <option value="">{emptyLabel}</option>
                 {values.model && !models.some((model) => model.id === values.model) && <option value={values.model}>{values.model}</option>}
                 {models.map((model) => (
                   <option key={model.id} value={model.id}>

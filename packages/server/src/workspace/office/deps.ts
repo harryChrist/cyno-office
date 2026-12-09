@@ -1,4 +1,5 @@
 import type { ModelChoice } from "@cyno/shared";
+import type { AgentAccounts } from "../../engines/accounts/agent-account";
 import type { Brain } from "../brain/brain";
 import type { CalendarService } from "../calendar/calendar-service";
 import type { ForYouService } from "../for-you/service";
@@ -22,4 +23,6 @@ export type ServiceDeps = {
   simulated?: boolean;
   /** Padrão `agentes` do workspace: o agente criado sem `engine` nasce com ele. */
   agentDefaults?: () => ModelChoice | undefined;
+  /** Contas extras dos motores: a conta escolhida num agente precisa existir (e a plataforma deixar usar). */
+  engineAccounts?: AgentAccounts;
 };

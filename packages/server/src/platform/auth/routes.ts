@@ -26,6 +26,7 @@ import {
   type SecurityState,
   type TwoFactorEnabled,
   type TwoFactorSetup,
+  AUTH_RETURN_PARAM,
 } from "@cyno/shared";
 import { rm, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -216,14 +217,22 @@ export function registerAuth(app: FastifyInstance, auth: AuthStore, dataDir: str
 
   const authenticated = async (request: FastifyRequest) => auth.validate(cookieValue(request, AUTH_COOKIE));
 
+  // Sem sessão: quem abriu o endereço direto no navegador (a volta do login de um conector, o link de um arquivo) vai
+  // para o login e segue para ele depois; o resto recebe o 401.
+  const refuse = (request: FastifyRequest, reply: FastifyReply, error: string) => {
+    const page = request.method === "GET" && String(request.headers.accept ?? "").includes("text/html");
+    if (page && pathnameOf(request.url).startsWith("/api/")) return reply.code(302).header("cache-control", "no-store").header("location", `/?${AUTH_RETURN_PARAM}=${encodeURIComponent(request.url)}`).send();
+    return reply.code(401).send({ error });
+  };
+
   app.addHook("onRequest", async (request, reply) => {
     if (isAuthExempt(request.method, pathnameOf(request.url))) return;
     if (!(await auth.enabled())) {
       if (open) return;
-      return reply.code(401).send({ error: "Configuração inicial pendente: crie a senha" });
+      return refuse(request, reply, "Configuração inicial pendente: crie a senha");
     }
     if (await authenticated(request)) return;
-    return reply.code(401).send({ error: "Sessão ausente ou expirada" });
+    return refuse(request, reply, "Sessão ausente ou expirada");
   });
 
   const tooMany = (reply: FastifyReply, seconds: number) =>

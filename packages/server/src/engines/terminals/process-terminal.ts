@@ -423,7 +423,8 @@ export class ProcessTerminal implements TerminalAgent {
     const stderr = this.stderrTail.join("\n");
     // Uma opção que esta versão da CLI não conhece: a próxima subida vai sem ela, e a conversa continua a mesma.
     const refused = this.options.adapter.dropRefusedOptions?.(stderr) === true;
-    if (!refused && this.resumed && !this.sawEvent && (this.options.adapter.isMissingSession?.(stderr) || code !== 0)) {
+    // A CLI que diz que a conversa não existe pode mandar antes um resultado de erro (o agy faz isso): vale o que ela disse.
+    if (!refused && this.resumed && (this.options.adapter.isMissingSession?.(stderr) || (!this.sawEvent && code !== 0))) {
       this.session = undefined;
       this.sessionLoaded = true;
       this.emit({ type: "raw", stream: "stderr", text: "Sessão anterior não encontrada: começando uma conversa nova." });

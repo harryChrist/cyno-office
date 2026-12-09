@@ -237,6 +237,14 @@ async function bundleServer(esbuild) {
   return outfile;
 }
 
+/** O que este pacote é: o app compara este número com o publicado para saber o que é mais novo. */
+function writeAppVersion() {
+  const git = (...args) => runCommandOrFail("git", args, `git ${args[0]}`);
+  const info = { build: Number(git("rev-list", "--count", "HEAD")), commit: git("rev-parse", "HEAD"), date: git("log", "-1", "--format=%cI") };
+  writeFileSync(path.join(RESOURCES_DIR, "app-version.json"), `${JSON.stringify(info)}\n`, "utf8");
+  return info;
+}
+
 async function main() {
   const targetPlatform = parsePlatformArg(process.argv.slice(2));
   const esbuild = loadEsbuild();
@@ -247,10 +255,12 @@ async function main() {
   const ptyInfo = prepareNodePty(targetPlatform);
   // Depois do node-pty, que recria a pasta node_modules.
   const playwrightVersion = copyPlaywright();
+  const appVersion = writeAppVersion();
 
   console.log(
     [
       `[build-resources] Recursos prontos (platform=${targetPlatform})`,
+      `  build:  ${appVersion.build} (${appVersion.commit.slice(0, 7)})`,
       `  server: ${path.relative(REPO_ROOT, entryFile)}`,
       `  web:    ${path.relative(REPO_ROOT, WEB_OUT_DIR)}`,
       `  pty:    @lydell/node-pty@${ptyInfo.version} + ${ptyInfo.nativePackage} (${ptyInfo.source})`,

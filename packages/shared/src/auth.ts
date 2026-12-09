@@ -2,6 +2,8 @@ import { z } from "zod";
 
 /** Senha de acesso ao app (uma só, sem contas). Rotas em /api/auth. */
 export const AUTH_STATUS_PATH = "/api/auth/status";
+/** Quem abre um endereço do Cyno sem sessão vai para o login levando-o aqui (`/?voltar=/api/…`) e segue depois de entrar. */
+export const AUTH_RETURN_PARAM = "voltar";
 export const AUTH_LOGIN_PATH = "/api/auth/login";
 export const AUTH_LOGOUT_PATH = "/api/auth/logout";
 export const AUTH_LOGOUT_ALL_PATH = "/api/auth/logout-all";

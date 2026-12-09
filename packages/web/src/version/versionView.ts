@@ -292,7 +292,10 @@ export type RestartGuide = {
   command: string;
 };
 
-const RESTART_GUIDES: Record<RunMode, RestartGuide> = {
+/** Os jeitos de rodar que se reiniciam com um comando (o app de Windows tem o botão dele). */
+type ShellRunMode = Exclude<RunMode, "desktop">;
+
+const RESTART_GUIDES: Record<ShellRunMode, RestartGuide> = {
   pm2: {
     id: "pm2",
     title: "Com pm2",
@@ -319,10 +322,10 @@ const RESTART_GUIDES: Record<RunMode, RestartGuide> = {
   },
 };
 
-const GUIDE_ORDER: RunMode[] = ["pm2", "start", "dev", "docker"];
+const GUIDE_ORDER: ShellRunMode[] = ["pm2", "start", "dev", "docker"];
 
 /** A instrução do jeito detectado em primeiro lugar; os outros jeitos vão recolhidos. */
-export function restartGuides(runMode: RunMode): {
+export function restartGuides(runMode: ShellRunMode): {
   primary: RestartGuide;
   others: RestartGuide[];
 } {
@@ -349,6 +352,7 @@ export function restartNoticeView(update: UpdateApplyState | undefined): Restart
   const job = update.job;
   const installFailed = job?.installFailed === true;
   if (!update.restartNeeded && !installFailed) return null;
+  if (update.runMode === "desktop") return null;
   const guides = restartGuides(update.runMode);
   if (installFailed) {
     return {

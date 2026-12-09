@@ -412,7 +412,9 @@ export class PtyTerminal implements TerminalAgent {
       if (this.options.prepare) this.options.spec = await this.options.prepare();
       const spec = this.options.spec;
       await mkdir(spec.cwd, { recursive: true });
-      const dir = claudeTranscriptDir(this.options.projectsDir, spec.cwd);
+      // Com uma conta extra a CLI grava as conversas dentro do CLAUDE_CONFIG_DIR dela, não no ~/.claude.
+      const configDir = spec.profileEnv?.CLAUDE_CONFIG_DIR;
+      const dir = claudeTranscriptDir(configDir ? path.join(configDir, "projects") : this.options.projectsDir, spec.cwd);
       if (!dir) throw new Error("A pasta do agente tem um caminho comprido demais para a CLI");
       let session = await this.loadSession();
       // Retoma só se a conversa ainda existe no disco (a retenção pode ter apagado).

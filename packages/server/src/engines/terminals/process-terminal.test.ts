@@ -103,6 +103,20 @@ describe("ProcessTerminal + ClaudeCliAdapter (CLI falsa)", () => {
     await terminal.dispose();
   });
 
+  it("conversa que a CLI não acha, avisada num resultado de erro: a mensagem seguinte abre uma nova", async () => {
+    const { make, spawns } = await setup({ env: { FAKE_CLI_MISSING_AS_RESULT: "1" } });
+    const terminal = track(make());
+    const rec = record(terminal);
+    await terminal.adoptSession("0f0f0f0f-0000-4000-8000-000000000000");
+    terminal.send("oi", "a");
+    expect(await rec.waitFor((event) => event.type === "turn_end" && event.tag === "a")).toMatchObject({ ok: false });
+    await rec.waitFor((event) => event.type === "raw" && event.text.includes("começando uma conversa nova"));
+    terminal.send("de novo", "b");
+    expect(await rec.waitFor((event) => event.type === "turn_end" && event.tag === "b")).toMatchObject({ ok: true });
+    expect((await spawns()).at(-1)!.argv).not.toContain("--resume");
+    await terminal.dispose();
+  });
+
   it("parar e mandar de novo retoma a mesma sessão com --resume (também num terminal novo, como num restart)", async () => {
     const { make, spawns } = await setup();
     const terminal = track(make());

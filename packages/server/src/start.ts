@@ -5,6 +5,7 @@ import { createRunner } from "./engines/runner";
 import { DEFAULT_MCP_READY_TIMEOUT_MS } from "./engines/terminals/manager";
 import { startActivity, type ActivityHandle } from "./platform/activity/system";
 import { updateConfigFromEnv } from "./platform/version/checker";
+import { readAppBuild } from "./platform/version/package-updater";
 import { updateApplyFromEnv } from "./platform/version/run-mode";
 import { migrateLegacyLayout } from "./store/legacy-layout";
 import { migrateActivity } from "./workspace/activity/migrate";
@@ -80,6 +81,18 @@ export async function startServer(options: StartServerOptions = {}): Promise<Run
       connectors: { allowStdio: config.connectorsStdio },
       // Aviso de atualização: CYNO_UPDATE_CHECK=off|0 desliga a verificação automática; CYNO_UPDATE_BRANCH troca o ramo (padrão main);
       // CYNO_UPDATE_APPLY=off|0 desliga o botão que baixa a atualização.
+      // App de Windows: a casca diz onde guardar os pacotes (CYNO_APP_DIR) e de onde este servidor subiu (CYNO_APP_ROOT).
+      ...(config.desktop && process.env.CYNO_APP_DIR && process.env.CYNO_APP_ROOT
+        ? {
+            packageUpdate: {
+              appDir: process.env.CYNO_APP_DIR,
+              running: readAppBuild(process.env.CYNO_APP_ROOT),
+              shellVersion: process.env.CYNO_APP_VERSION ?? "0.0.0",
+              ...(process.env.CYNO_PACKAGE_URL ? { url: process.env.CYNO_PACKAGE_URL } : {}),
+              auto: process.env.CYNO_PACKAGE_CHECK !== "off",
+            },
+          }
+        : {}),
       version: (() => {
         const update = updateConfigFromEnv(process.env);
         return { autoCheck: update.auto, branch: update.branch, applyEnabled: updateApplyFromEnv(process.env) };

@@ -21,6 +21,7 @@ import {
   type RestartGuide,
   type RestartNoticeView,
 } from "../../version/versionView";
+import { DesktopVersion } from "./DesktopVersion";
 import "../../version/version.css";
 
 const TONE_TO_BADGE: Record<CheckTone, "on" | "off" | "value" | "warn"> = {
@@ -210,6 +211,8 @@ export function VersionSettings() {
       </div>
     );
   }
+
+  if (data.update.runMode === "desktop") return <DesktopVersion data={data} />;
 
   const { version, check: state } = data;
   const status = checkStatusView(state);

@@ -73,6 +73,8 @@ export type EngineInfo = {
   models: EngineModel[];
   /** O modelo é texto livre (além das sugestões)? */
   freeModel: boolean;
+  /** Claude Code e Antigravity: o que um agente sem modelo escolhido usa. */
+  defaultModel?: string;
   /** OpenClaw e Hermes: a cerca de arquivos (Landlock) está valendo para os agentes deste motor? */
   fenced?: boolean;
 };

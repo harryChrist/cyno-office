@@ -39,6 +39,13 @@ export function isDesktopApp(): boolean {
   return tauriCore() !== null;
 }
 
+/** Reinicia o servidor do app (aplica a versão baixada); a casca recarrega a tela quando ele voltar. */
+export async function restartDesktopApp(): Promise<void> {
+  const core = tauriCore();
+  if (!core) throw new Error("Reinicie pelo aplicativo no computador onde o Cyno está instalado.");
+  await core.invoke("restart_server");
+}
+
 /**
  * Abre o diálogo nativo do sistema para escolher uma pasta.
  * Fora do aplicativo desktop (ou se o usuário cancelar), devolve `null`.

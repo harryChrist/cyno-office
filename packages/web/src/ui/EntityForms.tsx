@@ -2,6 +2,7 @@ import { isMaestroRoom, type OfficeState } from "@cyno/shared";
 import { useState, type Dispatch, type FormEvent, type ReactNode, type SetStateAction } from "react";
 import { AvatarEditor } from "./AvatarEditor";
 import { AgentAccessFields, AgentFolderFields } from "./AgentAccess";
+import { AgentAccountField } from "./AgentAccountField";
 import { EngineFields } from "./EngineFields";
 import type { AgentFormValues, FormMode, RoomFormValues, TeamFormValues } from "./formModels";
 import { teamsByRoom } from "./selectors";
@@ -167,7 +168,9 @@ export function AgentForm({ initial, onSubmit, office, locked = false, teamFixed
       </Field>
       <div className="ui-form__row entity-form__engine">
         {office && !teamFixed && <TeamSelect office={office} value={values.teamId} onChange={(teamId) => set({ teamId })} locked={locked} />}
-        <EngineFields values={{ engine: values.engine, model: values.model, effort: values.effort }} onChange={(engine) => set(engine)} locked={locked} />
+        {/* A conta é de um motor: trocar o motor volta para a padrão. */}
+        <EngineFields values={{ engine: values.engine, model: values.model, effort: values.effort }} onChange={(engine) => set(engine.engine !== values.engine ? { ...engine, account: "" } : engine)} locked={locked} />
+        <AgentAccountField engine={values.engine} value={values.account} onChange={(account) => set({ account })} />
       </div>
       {values.engine !== "mock" && <AgentAccessFields values={{ internet: values.internet, browser: values.browser, terminal: values.terminal }} onChange={(access) => set(access)} />}
       {values.engine !== "mock" && <AgentFolderFields values={values.folders} onChange={(folders) => set({ folders })} engine={values.engine} terminal={values.terminal} />}

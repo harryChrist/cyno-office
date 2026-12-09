@@ -455,3 +455,22 @@ describe("login OAuth: endereço de retorno localhost e colar o endereço de vol
     expect((await call<LibraryConnector>(test.app, "POST", `${LIB}/falso/oauth/finish`, { callbackUrl: pasted }, 200)).oauth?.connection).toBe("connected");
   });
 });
+
+describe("login OAuth com senha no Cyno", () => {
+  it("a volta num navegador sem sessão manda para o login levando o endereço, que termina o login depois", async () => {
+    const fakes = await startFakes({ publicToolsList: true });
+    fakesToClose.push(fakes);
+    const test = await setupApp({ auth: { open: false }, connectors: { autoTest: false } });
+    const password = await test.app.inject({ method: "POST", url: "/api/auth/setup", payload: { password: "x1" } });
+    const headers = { cookie: String(password.headers["set-cookie"]).split(";")[0]! };
+    expect((await test.app.inject({ method: "POST", url: LIB, headers, payload: { name: "Falso", kind: "http", url: fakes.mcpUrl, auth: { mode: "oauth" } } })).statusCode).toBe(201);
+    const started = (await test.app.inject({ method: "POST", url: `${LIB}/falso/oauth/start`, headers, payload: { origin: ORIGIN } })).json<OAuthStartResponse>();
+    const back = new URL((await fetch(started.authorizationUrl, { redirect: "manual" })).headers.get("location")!);
+    const url = `${back.pathname}${back.search}`;
+    const page = await test.app.inject({ method: "GET", url, headers: { accept: "text/html,*/*" } });
+    expect([page.statusCode, page.headers.location]).toEqual([302, `/?voltar=${encodeURIComponent(url)}`]);
+    expect((await test.app.inject({ method: "GET", url })).statusCode).toBe(401);
+    const callback = await test.app.inject({ method: "GET", url, headers: { ...headers, accept: "text/html" } });
+    expect(callback.body).toContain('data-ok="true"');
+  });
+});

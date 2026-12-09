@@ -678,6 +678,11 @@ export class CynoService {
    * Troca o motor/modelo/esforço (vale nos modelos padrão globais). O processo vivo reinicia quando
    * estiver livre; trocar de motor abre uma conversa nova (cada CLI guarda a sua).
    */
+  /** A conta em uso de um motor mudou: o terminal do Cyno reinicia quando estiver livre. */
+  syncAccounts(): void {
+    this.terminals.syncAll();
+  }
+
   async setChoice(choice: ModelChoice): Promise<CynoState> {
     const before = this.choice();
     const defaults = this.deps.modelDefaults.get();

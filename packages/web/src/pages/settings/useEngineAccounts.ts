@@ -9,10 +9,14 @@ export type EngineAccountsHook = {
   error: string | null;
   /** O servidor ainda não tem as rotas de contas (404): a tela mostra um aviso curto em vez de erro. */
   unavailable: boolean;
+  /** Motores com um login só para todas as contas neste servidor (o Antigravity no Windows). */
+  singleLogin: AccountEngine[];
   refresh: () => Promise<void>;
   createAccount: (engine: AccountEngine, label: string) => Promise<EngineAccountView>;
   renameAccount: (id: string, label: string) => Promise<EngineAccountView>;
   deleteAccount: (id: string) => Promise<void>;
+  /** Passa o motor para esta conta (a dos agentes sem conta própria). */
+  activateAccount: (engine: AccountEngine, id: string) => Promise<void>;
 };
 
 /**
@@ -23,6 +27,7 @@ export function useEngineAccounts(): EngineAccountsHook {
   const [state, dispatch] = useReducer(accountsReducer, INITIAL_ACCOUNTS_STATE);
   const alive = useRef(true);
   const [unavailable, setUnavailable] = useState(false);
+  const [singleLogin, setSingleLogin] = useState<AccountEngine[]>([]);
 
   const load = useCallback(async (showLoading: boolean) => {
     if (showLoading) dispatch({ type: "loading" });
@@ -30,6 +35,7 @@ export function useEngineAccounts(): EngineAccountsHook {
       const response = await api.listEngineAccounts();
       if (!alive.current) return;
       dispatch({ type: "loaded", accounts: response.accounts });
+      setSingleLogin(response.singleLogin ?? []);
     } catch (failure) {
       if (!alive.current) return;
       if (failure instanceof ApiRequestError && failure.status === 404) setUnavailable(true);
@@ -43,6 +49,7 @@ export function useEngineAccounts(): EngineAccountsHook {
       (response) => {
         if (!alive.current) return;
         dispatch({ type: "loaded", accounts: response.accounts });
+        setSingleLogin(response.singleLogin ?? []);
       },
       (failure: unknown) => {
         if (!alive.current) return;
@@ -86,14 +93,21 @@ export function useEngineAccounts(): EngineAccountsHook {
     [load],
   );
 
+  const activateAccount = useCallback(async (engine: AccountEngine, id: string): Promise<void> => {
+    const response = await api.setActiveEngineAccount({ engine, id });
+    if (alive.current) dispatch({ type: "loaded", accounts: response.accounts });
+  }, []);
+
   return {
     accounts: state.accounts,
     loading: state.loading,
     error: state.error,
     unavailable,
+    singleLogin,
     refresh,
     createAccount,
     renameAccount,
     deleteAccount,
+    activateAccount,
   };
 }

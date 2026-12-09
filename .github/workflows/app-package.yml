@@ -1,0 +1,75 @@
+# Pacote leve do app de Windows: a cada push na main com o CI verde, monta o servidor e a tela, assina e publica. O app
+# instalado baixa e aplica ao reiniciar. Não compila a janela (Rust): para isso existe desktop.yml.
+#
+# Os arquivos ficam sempre na mesma release, "app-latest", marcada como pré-lançamento para não tomar o lugar do
+# "latest" (que é o do instalador). Segredos: os mesmos de desktop.yml.
+name: Pacote do app (Windows)
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: app-package
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Dependências, build e recursos
+        shell: pwsh
+        run: |
+          npm ci
+          npm run build
+          node packages/desktop/scripts/build-resources.mjs --platform win32-x64
+
+      - name: Montar e assinar o pacote
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          npm install --no-audit --no-fund --prefix packages/desktop
+          node packages/desktop/scripts/pack-app.mjs
+
+      - name: Publicar na release app-latest
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view app-latest *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create app-latest --prerelease --latest=false --title "Pacote do app (atualização automática)" --notes "Arquivos que o app instalado baixa sozinho. Para instalar, use a release marcada como Latest."
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+          # O .zip primeiro: o app.json nunca aponta para um arquivo que ainda não está lá.
+          $zip = Get-ChildItem packages/desktop/dist-package/*.zip | Select-Object -First 1
+          gh release upload app-latest $zip.FullName --clobber
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          gh release upload app-latest packages/desktop/dist-package/app.json --clobber
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          # Ficam os três últimos pacotes (quem está baixando o anterior termina).
+          $old = (gh release view app-latest --json assets | ConvertFrom-Json).assets |
+            Where-Object { $_.name -like 'cyno-app-*.zip' } |
+            Sort-Object { [int]($_.name -replace '\D', '') } -Descending |
+            Select-Object -Skip 3
+          foreach ($asset in $old) { gh release delete-asset app-latest $asset.name --yes }
