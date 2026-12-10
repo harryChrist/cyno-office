@@ -31,7 +31,7 @@ import type { DataPaths } from "../../store/paths";
 import { AgentUsageLedger } from "../usage/agent-usage";
 import type { SubscriptionUsageTracker } from "../usage/subscription-usage";
 import { errorMessage } from "../../util/text";
-import { agentAccountFor, type AgentAccounts } from "../accounts/agent-account";
+import { agentAccountFor, agentLoginKey, type AgentAccounts } from "../accounts/agent-account";
 import { AntigravityCliAdapter, type AntigravityAdapterOptions } from "./antigravity-adapter";
 import { CLAUDE_SUBAGENT_TOOL, ClaudeCliAdapter, DEFAULT_AGENT_TOOLS, type ClaudeAdapterOptions } from "./claude-adapter";
 import { ProcessTerminal, type SpawnFn } from "./process-terminal";
@@ -143,6 +143,8 @@ export type TerminalManagerDeps = {
   maestroKeepAlive?: () => boolean;
   /** Nome da sessão do Remote Control do Maestro (padrão: "Maestro · <workspace>"). Lido a cada subida e a cada troca. */
   maestroSessionName?: () => string;
+  /** Remote Control do Maestro escolhido no workspace (undefined = segue a plataforma). Lido a cada subida. */
+  maestroRemoteControl?: () => boolean | undefined;
   /** Acesso dos agentes do workspace (lido a cada subida; ausente = os padrões). */
   access?: () => WorkspaceAccess;
   /** Pastas de trabalho do workspace (lidas a cada subida; ausente = nenhuma). Cada agente recebe as dele (`effectiveFolders`). */
@@ -307,7 +309,7 @@ export class TerminalManager {
           maxRetries: this.deps.config.maxRetries,
           backoffMs: this.deps.config.backoffMs,
           stopGraceMs: this.deps.config.stopGraceMs,
-          remoteControlName: () => (!remoteControlOn(pty.remoteControl) ? undefined : (this.deps.maestroSessionName?.() ?? remoteControlName(this.deps.workspaceName()))),
+          remoteControlName: () => (!this.maestroRemoteWanted(pty) ? undefined : (this.deps.maestroSessionName?.() ?? remoteControlName(this.deps.workspaceName()))),
           spawn: pty.spawn,
           pollMs: pty.pollMs,
           readyTimeoutMs: pty.readyTimeoutMs,
@@ -523,6 +525,25 @@ export class TerminalManager {
     this.findMaestroPty()?.renameRemote();
   }
 
+  /** O Remote Control do Maestro deste workspace deve estar ligado? A escolha do workspace ou, sem ela, a da plataforma. */
+  private maestroRemoteWanted(pty: MaestroPtyConfig): boolean {
+    return this.deps.maestroRemoteControl?.() ?? remoteControlOn(pty.remoteControl);
+  }
+
+  /**
+   * O Remote Control do Maestro foi ligado ou desligado (no workspace ou na plataforma): o terminal vivo que está do
+   * outro jeito reinicia quando estiver livre, na mesma conversa. Parado, ele já sobe do jeito novo.
+   */
+  syncMaestroRemote(): void {
+    const pty = this.deps.config.maestroPty;
+    if (!pty) return;
+    for (const entry of this.entries.values()) {
+      if (!(entry.terminal instanceof PtyTerminal)) continue;
+      const running = entry.terminal.remoteControlRunning();
+      if (running !== undefined && running !== this.maestroRemoteWanted(pty)) this.restartWhenFree(entry);
+    }
+  }
+
   private findMaestroPty(): PtyTerminal | undefined {
     for (const entry of this.entries.values()) if (entry.terminal instanceof PtyTerminal) return entry.terminal;
     return undefined;
@@ -552,7 +573,7 @@ export class TerminalManager {
 
   /** A conta com que o agente sobe agora (a dele ou a em uso no motor). */
   private accountOf(agent: Agent): string {
-    return agentAccountFor(agent, this.deps.config.engineAccounts).account?.id ?? "";
+    return agentLoginKey(agent, this.deps.config.engineAccounts);
   }
 
   /** O acesso do workspace mudou: cada terminal vivo cuja configuração mudou reinicia quando estiver livre. */
@@ -601,7 +622,7 @@ export class TerminalManager {
         entry.runConfig = undefined;
         const pty = entry.terminal instanceof PtyTerminal;
         void entry.terminal
-          .stop("Configuração trocada (modelo, esforço, conta ou acesso)")
+          .stop("Configuração trocada (modelo, esforço, conta, acesso ou Remote Control)")
           .then(() => {
             if (pty) this.refreshMaestro();
           })
@@ -762,7 +783,7 @@ export const STOP_REASONS = { user: "Parado por você", idle: "Parado por ociosi
 
 /** Nome padrão da sessão do Remote Control do Maestro (o que aparece no app do Claude e em claude.ai/code). */
 /** O Remote Control está ligado? Sem valor (testes antigos) = ligado, como era; a configuração do app passa uma função. */
-function remoteControlOn(value: boolean | (() => boolean) | undefined): boolean {
+export function remoteControlOn(value: boolean | (() => boolean) | undefined): boolean {
   return typeof value === "function" ? value() : value !== false;
 }
 

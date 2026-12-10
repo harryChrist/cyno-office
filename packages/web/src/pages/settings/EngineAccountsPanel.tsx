@@ -23,6 +23,8 @@ import {
   isDefaultAccount,
   MAX_ACCOUNT_LABEL_LENGTH,
   SINGLE_LOGIN_WARNING,
+  LOGIN_SWAP_WARNING,
+  canSwitchAccount,
   validateAccountLabel,
   warnsBeforeLogin,
   type EngineAccountsGroup,
@@ -579,7 +581,7 @@ export type EngineAccountsPanelProps = {
  * com instalação pelo servidor quando o motor ainda não está instalado e login pelo mini terminal.
  */
 export function EngineAccountsPanel({ statuses, onEnginesChanged }: EngineAccountsPanelProps) {
-  const { accounts, loading, error, unavailable, singleLogin, refresh, createAccount, renameAccount, deleteAccount, activateAccount } = useEngineAccounts();
+  const { accounts, loading, error, unavailable, singleLogin, loginSwap, refresh, createAccount, renameAccount, deleteAccount, activateAccount } = useEngineAccounts();
   const [loginTarget, setLoginTarget] = useState<LoginTarget | null>(null);
   /** Login que espera o "sim" do aviso de login único (Antigravity no Windows). */
   const [confirmLogin, setConfirmLogin] = useState<LoginTarget | null>(null);
@@ -654,11 +656,11 @@ export function EngineAccountsPanel({ statuses, onEnginesChanged }: EngineAccoun
               status={statusOf(group.engine)}
               onLogin={(target) => {
                 setNotice(null);
-                if (warnsBeforeLogin(target.engine, target.accountId, singleLogin)) setConfirmLogin(target);
+                if (warnsBeforeLogin(target.engine, target.accountId, singleLogin, loginSwap)) setConfirmLogin(target);
                 else setLoginTarget(target);
               }}
               onCreate={createAccount}
-              onActivate={singleLogin.includes(group.engine) ? undefined : (id) => activateAccount(group.engine, id)}
+              onActivate={canSwitchAccount(group.engine, singleLogin, loginSwap) ? (id) => activateAccount(group.engine, id) : undefined}
               onRename={renameAccount}
               onAskDelete={setDeleting}
               onInstalled={handleInstalled}
@@ -680,7 +682,7 @@ export function EngineAccountsPanel({ statuses, onEnginesChanged }: EngineAccoun
       {confirmLogin && (
         <ConfirmDialog
           title={`Entrar na conta "${confirmLogin.label}"`}
-          message={<p>{SINGLE_LOGIN_WARNING}</p>}
+          message={<p>{loginSwap.includes(confirmLogin.engine) ? LOGIN_SWAP_WARNING : SINGLE_LOGIN_WARNING}</p>}
           confirmLabel="Entrar assim mesmo"
           pendingLabel="Abrindo…"
           onConfirm={async () => setLoginTarget(confirmLogin)}

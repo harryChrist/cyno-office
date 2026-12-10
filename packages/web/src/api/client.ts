@@ -342,7 +342,7 @@ export const api = {
   updateWorkspaceGestao: (id: string, gestao: { dailyAt?: string | null; weekly?: string; ai?: { daily?: boolean; weekly?: boolean } }) =>
     requestJson<Workspace>(`/api/workspaces/${segment(id)}`, { method: "PATCH", body: { gestao } }),
   /** Manter o terminal do Maestro (Claude Code) sempre rodando: sobe com o server e nunca para por ociosidade. */
-  updateWorkspaceMaestro: (id: string, maestro: { keepAlive?: boolean; sessionName?: string }) => requestJson<Workspace>(`/api/workspaces/${segment(id)}`, { method: "PATCH", body: { maestro } }),
+  updateWorkspaceMaestro: (id: string, maestro: { keepAlive?: boolean; sessionName?: string; remoteControl?: boolean }) => requestJson<Workspace>(`/api/workspaces/${segment(id)}`, { method: "PATCH", body: { maestro } }),
   /** Acesso dos agentes do workspace (só os campos enviados mudam; os terminais reiniciam quando livres). */
   updateWorkspaceAccess: (id: string, access: UpdateWorkspaceAccessBody) => requestJson<Workspace>(workspaceAccessPath(id), { method: "PUT", body: access }),
   /** Pastas de trabalho do workspace: cadastrar (o servidor confere o caminho), mudar nome/uso/modo e tirar (nada é apagado do disco). */

@@ -36,7 +36,7 @@ describe("seletor Conta do agente", () => {
   it("Antigravity no Windows (login único): não oferece as contas extras e diz por quê; o Claude Code segue igual", () => {
     const win = { ...list, singleLogin: ["gemini" as const] };
     expect(agentAccountChoices(win, "gemini", "")).toEqual({ options: [{ value: "", label: "Padrão" }], note: SINGLE_LOGIN_NOTE });
-    expect(agentAccountChoices(win, "gemini", "google-2")?.options[1]).toEqual({ value: "google-2", label: "google-2 (não vale no Windows: usa a padrão)" });
+    expect(agentAccountChoices(win, "gemini", "google-2")?.options[1]).toEqual({ value: "google-2", label: "google-2 (não vale no Windows: usa a conta em uso)" });
     expect(agentAccountChoices(win, "claude", "")?.options).toHaveLength(3);
   });
 });

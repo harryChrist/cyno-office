@@ -15,7 +15,8 @@ import type { EngineAccountStore } from "../engines/accounts/account-store";
 import { DEFAULT_ACCOUNT_LABEL, type AccountLoginChecker } from "../engines/accounts/login-status";
 import { findExecutable } from "../engines/terminals/engine-status";
 import type { EngineBinary } from "../engines/terminals/engines";
-import { LoginSessionBusyError, type LoginSession, type LoginSessionManager } from "../engines/terminals/login-session";
+import { LoginSessionBusyError, type LoginSession, type LoginSessionManager, type OpenLoginSessionInput } from "../engines/terminals/login-session";
+import type { AgyLoginVault } from "../engines/accounts/agy-vault";
 
 /** Junta pedaços de saída do PTY por ~8 ms antes de mandar (igual ao terminal do Maestro). */
 const OUTPUT_BATCH_MS = 8;
@@ -33,6 +34,13 @@ export type EngineLoginRoutesDeps = {
   authEnabled: () => Promise<boolean>;
   /** Flag explícita só para testes sem senha; em produção sempre `false`/ausente. */
   allowWithoutAuth?: boolean;
+  /**
+   * Windows: troca de contas do Antigravity. O login de qualquer conta tira o login em uso do lugar (guardado na
+   * conta em uso), o `agy` pede login, e a conta que entrou passa a ser a em uso. Sem login, volta o anterior.
+   */
+  agyVault?: AgyLoginVault;
+  /** A conta em uso de um motor mudou (os terminais reiniciam quando livres). */
+  onActiveChanged?: () => void;
 };
 
 type ResolvedTarget = {
@@ -49,6 +57,60 @@ function send(socket: WebSocket, message: EngineLoginServerMessage): void {
 function isWebSocketUpgrade(request: FastifyRequest): boolean {
   const upgrade = request.headers.upgrade;
   return typeof upgrade === "string" && upgrade.toLowerCase() === "websocket";
+}
+
+type LoginHooks = Pick<OpenLoginSessionInput, "cwd" | "profileEnv" | "checkLogin" | "onLoginDetected" | "prepare" | "onEnd">;
+
+/** Login com perfil isolado: a conta extra roda na própria pasta e o login é visto pelo `loginChecker`. */
+function isolatedLogin(target: ResolvedTarget, deps: EngineLoginRoutesDeps): LoginHooks {
+  return {
+    ...(target.isDefault ? {} : { cwd: deps.store.profileDir({ id: target.accountId, engine: target.engine }) }),
+    ...(target.isDefault ? {} : { profileEnv: deps.store.profileEnv({ id: target.accountId, engine: target.engine }) }),
+    checkLogin: () => deps.loginChecker.checkFresh({ engine: target.engine, accountId: target.accountId, isDefault: target.isDefault }),
+    onLoginDetected: () => deps.loginChecker.setCached(target.engine, target.accountId, true),
+  };
+}
+
+/**
+ * Login do Antigravity no Windows (um login só para todo o `agy`): roda com o HOME real, como os agentes; o login
+ * está feito quando a credencial do `agy` reaparece. Aí a cópia dela fica guardada na conta, que passa a ser a em uso.
+ */
+function vaultLogin(vault: AgyLoginVault, accountId: string, deps: EngineLoginRoutesDeps, request: FastifyRequest): LoginHooks {
+  let previous: string | undefined;
+  let saved: Promise<boolean> | undefined;
+  // Só diz "login feito" depois de guardar o login na conta e marcá-la em uso (a tela recarrega a lista logo em seguida).
+  const save = (): Promise<boolean> =>
+    vault.finishLogin(accountId).then(
+      () => {
+        deps.loginChecker.invalidateEngine("gemini");
+        deps.onActiveChanged?.();
+        return true;
+      },
+      (error: unknown) => {
+        request.log.warn({ err: error }, "não deu para guardar o login novo do Antigravity");
+        saved = undefined;
+        return false;
+      },
+    );
+  return {
+    prepare: async () => {
+      previous = await vault.beginLogin();
+      deps.loginChecker.invalidateEngine("gemini");
+    },
+    checkLogin: async () => {
+      if (saved) return saved;
+      if (!(await vault.liveExists().catch(() => false))) return false;
+      saved = save();
+      return saved;
+    },
+    onEnd: (loggedIn) => {
+      if (loggedIn || previous === undefined) return;
+      vault.abortLogin(previous).then(
+        () => deps.loginChecker.invalidateEngine("gemini"),
+        (error: unknown) => request.log.warn({ err: error }, "não deu para pôr de volta o login anterior do Antigravity"),
+      );
+    },
+  };
 }
 
 /**
@@ -112,16 +174,14 @@ export function registerEngineLoginRoutes(app: FastifyInstance, deps: EngineLogi
         }
 
         if (isWebSocketUpgrade(request)) {
+          const vault = target.engine === "gemini" ? deps.agyVault : undefined;
           try {
             const { session } = await deps.sessions.openOrReconnect({
               engine: target.engine,
               accountId: target.accountId,
               label: target.label,
               binary,
-              ...(target.isDefault ? {} : { cwd: deps.store.profileDir({ id: target.accountId, engine: target.engine }) }),
-              ...(target.isDefault ? {} : { profileEnv: deps.store.profileEnv({ id: target.accountId, engine: target.engine }) }),
-              checkLogin: () => deps.loginChecker.checkFresh({ engine: target.engine, accountId: target.accountId, isDefault: target.isDefault }),
-              onLoginDetected: () => deps.loginChecker.setCached(target.engine, target.accountId, true),
+              ...(vault ? vaultLogin(vault, target.accountId, deps, request) : isolatedLogin(target, deps)),
             });
             prepared.set(request, session);
           } catch (error) {

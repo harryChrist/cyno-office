@@ -71,10 +71,15 @@ export type ActiveEngineAccountBody = z.input<typeof activeEngineAccountSchema>;
 export type EngineAccountsResponse = {
   accounts: EngineAccountView[];
   /**
-   * Motores com um login só para todas as contas neste servidor: os agentes deles usam sempre a conta padrão
-   * e entrar numa conta extra troca o login da padrão (o Antigravity no Windows guarda o login no Gerenciador de Credenciais).
+   * Motores com um login só para todas as contas neste servidor (o Antigravity no Windows guarda o login no Gerenciador
+   * de Credenciais): todos os agentes deles usam a mesma conta, sem escolha por agente.
    */
   singleLogin?: AccountEngine[];
+  /**
+   * Dos `singleLogin`, os que trocam de conta mesmo assim: o servidor guarda o login de cada conta e põe o da conta
+   * escolhida no lugar. Entrar em qualquer conta deles tira o login em uso do lugar (guardado) até o login novo terminar.
+   */
+  loginSwap?: AccountEngine[];
 };
 export type EngineAccountResponse = { account: EngineAccountView };
 

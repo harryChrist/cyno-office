@@ -7,6 +7,7 @@ import { writeJsonAtomic } from "../../store/atomic-write";
 import type { ToolsWait, ToolsWaitOutcome } from "../../mcp/tokens";
 import { errorMessage } from "../../util/text";
 import { ClaudeTranscriptParser, claudeTranscriptDir } from "./claude-transcript";
+import { ensureRemoteControlFolder } from "./remote-control-folder";
 import { TranscriptTail } from "./transcript-tail";
 import type { SendOptions, SessionInfo, TerminalAgent, TerminalEvent, TerminalListener, TerminalSpec, ToolsGate } from "./types";
 import { killPty } from "../../platform/os";
@@ -322,6 +323,12 @@ export class PtyTerminal implements TerminalAgent {
    * um `/rename <nome>` quando o terminal estiver livre: o Claude Code renomeia a conversa ao vivo
    * (a sessão do Remote Control acompanha), sem reiniciar. Parado, a próxima subida já usa o nome novo.
    */
+  /** O processo de pé subiu com Remote Control? (undefined = sem processo: a próxima subida relê a escolha) */
+  remoteControlRunning(): boolean | undefined {
+    if (!this.pty) return undefined;
+    return this.remoteName !== undefined;
+  }
+
   renameRemote(): void {
     if (this.disposed || !this.remoteName) return;
     const name = this.options.remoteControlName?.();
@@ -428,6 +435,8 @@ export class PtyTerminal implements TerminalAgent {
       this.remoteName = this.options.remoteControlName?.();
       // Subindo já com o nome novo: o `/rename` pendente não precisa mais.
       if (this.pendingRename === this.remoteName) this.pendingRename = undefined;
+      // Com Remote Control, a sessão aparece na pasta "Cyno" do app do Claude (e não em "Nenhuma pasta").
+      if (this.remoteName) await ensureRemoteControlFolder(spec.cwd).catch(() => false);
       const { command, args } = this.options.adapter.interactiveCommand(spec, { sessionId: session.sessionId, resume: session.started }, this.remoteName ? { remoteControl: this.remoteName } : {});
       const spawn = this.options.spawn ?? (await loadNodePty());
       this.resumed = session.started;

@@ -1,4 +1,4 @@
-import { agentAccountId, ENGINE_LABELS, isAccountEngine, type AccountEngine, type Agent, type AgentEngine, type EngineAccount } from "@cyno/shared";
+import { agentAccountId, DEFAULT_ACCOUNT_ID, ENGINE_LABELS, isAccountEngine, type AccountEngine, type Agent, type AgentEngine, type EngineAccount } from "@cyno/shared";
 import { isWindows } from "../../platform/os";
 import type { EngineAccountStore } from "./account-store";
 
@@ -17,7 +17,7 @@ export function singleLoginEngines(platform: NodeJS.Platform = process.platform)
 }
 
 export const SINGLE_LOGIN_ERROR =
-  "No Windows o Antigravity guarda um login só para todas as contas (no Gerenciador de Credenciais): os agentes dele usam sempre a conta padrão.";
+  "No Windows o Antigravity usa uma conta por vez para todos os agentes (o login fica no Gerenciador de Credenciais): troque a conta em uso em Configurações > Motores.";
 
 /** Por que a conta `accountId` não serve para um agente do motor `engine` (undefined = serve). */
 export function agentAccountError(engine: AgentEngine | undefined, accountId: string, accounts: AgentAccounts | undefined): string | undefined {
@@ -27,6 +27,18 @@ export function agentAccountError(engine: AgentEngine | undefined, accountId: st
   const account = accounts?.store.get(accountId);
   if (!account || account.engine !== motor) return `Conta "${accountId}" não encontrada no ${ENGINE_LABELS[motor]}.`;
   return undefined;
+}
+
+/**
+ * Com que login o agente sobe, para reiniciar quando muda: a conta dele, ou, num motor de login único, a conta em
+ * uso do motor (trocar a conta em uso troca o login de todos os agentes dele).
+ */
+export function agentLoginKey(agent: Pick<Agent, "engine" | "account">, accounts: AgentAccounts | undefined): string {
+  const engine = agent.engine;
+  if (engine && isAccountEngine(engine) && singleLoginEngines(accounts?.platform).includes(engine)) {
+    return `em-uso:${accounts?.store.activeId?.(engine) ?? DEFAULT_ACCOUNT_ID}`;
+  }
+  return agentAccountFor(agent, accounts).account?.id ?? "";
 }
 
 /**

@@ -11,6 +11,8 @@ export type EngineAccountsHook = {
   unavailable: boolean;
   /** Motores com um login só para todas as contas neste servidor (o Antigravity no Windows). */
   singleLogin: AccountEngine[];
+  /** Dos `singleLogin`, os que trocam de conta pelo login guardado de cada uma (o Antigravity no Windows). */
+  loginSwap: AccountEngine[];
   refresh: () => Promise<void>;
   createAccount: (engine: AccountEngine, label: string) => Promise<EngineAccountView>;
   renameAccount: (id: string, label: string) => Promise<EngineAccountView>;
@@ -28,6 +30,7 @@ export function useEngineAccounts(): EngineAccountsHook {
   const alive = useRef(true);
   const [unavailable, setUnavailable] = useState(false);
   const [singleLogin, setSingleLogin] = useState<AccountEngine[]>([]);
+  const [loginSwap, setLoginSwap] = useState<AccountEngine[]>([]);
 
   const load = useCallback(async (showLoading: boolean) => {
     if (showLoading) dispatch({ type: "loading" });
@@ -36,6 +39,7 @@ export function useEngineAccounts(): EngineAccountsHook {
       if (!alive.current) return;
       dispatch({ type: "loaded", accounts: response.accounts });
       setSingleLogin(response.singleLogin ?? []);
+      setLoginSwap(response.loginSwap ?? []);
     } catch (failure) {
       if (!alive.current) return;
       if (failure instanceof ApiRequestError && failure.status === 404) setUnavailable(true);
@@ -50,6 +54,8 @@ export function useEngineAccounts(): EngineAccountsHook {
         if (!alive.current) return;
         dispatch({ type: "loaded", accounts: response.accounts });
         setSingleLogin(response.singleLogin ?? []);
+      setLoginSwap(response.loginSwap ?? []);
+        setLoginSwap(response.loginSwap ?? []);
       },
       (failure: unknown) => {
         if (!alive.current) return;
@@ -104,6 +110,7 @@ export function useEngineAccounts(): EngineAccountsHook {
     error: state.error,
     unavailable,
     singleLogin,
+    loginSwap,
     refresh,
     createAccount,
     renameAccount,

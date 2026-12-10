@@ -5,6 +5,7 @@ import {
   createEngineAccountSchema,
   engineAccountIdSchema,
   patchEngineAccountSchema,
+  type AccountEngine,
   type ApiErrorBody,
   type EngineAccount,
   type EngineAccountResponse,
@@ -17,6 +18,7 @@ import type { EngineAccountStore } from "../engines/accounts/account-store";
 import { SINGLE_LOGIN_ERROR, singleLoginEngines } from "../engines/accounts/agent-account";
 import { HttpError } from "../platform/http/errors";
 import type { AccountLoginChecker } from "../engines/accounts/login-status";
+import type { AgyLoginVault } from "../engines/accounts/agy-vault";
 
 export type EngineAccountRoutesDeps = {
   store: EngineAccountStore;
@@ -28,6 +30,8 @@ export type EngineAccountRoutesDeps = {
   onActiveChanged?: () => void;
   /** Plataforma do servidor (padrão: process.platform): diz quais motores têm um login só (`singleLogin`). */
   platform?: NodeJS.Platform;
+  /** Windows: troca de contas do Antigravity pelo login guardado de cada conta (sem ele, fica sempre a padrão). */
+  agyVault?: Pick<AgyLoginVault, "switchTo" | "forget">;
 };
 
 /**
@@ -41,20 +45,30 @@ export type EngineAccountRoutesDeps = {
  */
 export function registerEngineAccountRoutes(app: FastifyInstance, deps: EngineAccountRoutesDeps): void {
   const singleLogin = singleLoginEngines(deps.platform);
+  // Motor de login único que mesmo assim troca de conta (o Antigravity no Windows, pelo login guardado de cada conta).
+  const switchable = (engine: AccountEngine) => !singleLogin.includes(engine) || (engine === "gemini" && deps.agyVault !== undefined);
   const list = async (): Promise<EngineAccountsResponse> => ({
     // A conta em uso de cada motor (a dos agentes sem conta própria).
     accounts: (await deps.loginChecker.listWithStatus()).map((account) => {
-      const used = singleLogin.includes(account.engine) ? DEFAULT_ACCOUNT_ID : (deps.store.activeId(account.engine) ?? DEFAULT_ACCOUNT_ID);
+      const used = switchable(account.engine) ? (deps.store.activeId(account.engine) ?? DEFAULT_ACCOUNT_ID) : DEFAULT_ACCOUNT_ID;
       return account.id === used ? { ...account, active: true as const } : account;
     }),
     ...(singleLogin.length > 0 ? { singleLogin } : {}),
+    ...(singleLogin.includes("gemini") && deps.agyVault ? { loginSwap: ["gemini" as const] } : {}),
   });
   app.get(ENGINE_ACCOUNTS_PATH, list);
 
   app.put(ENGINE_ACTIVE_ACCOUNT_PATH, async (request): Promise<EngineAccountsResponse> => {
     const { engine, id } = activeEngineAccountSchema.parse(request.body ?? {});
-    if (singleLogin.includes(engine) && id !== DEFAULT_ACCOUNT_ID) throw new HttpError(400, SINGLE_LOGIN_ERROR);
-    await deps.store.setActive(engine, id);
+    if (!switchable(engine) && id !== DEFAULT_ACCOUNT_ID) throw new HttpError(400, SINGLE_LOGIN_ERROR);
+    if (id !== DEFAULT_ACCOUNT_ID && deps.store.get(id)?.engine !== engine) throw new HttpError(404, `Conta "${id}" não encontrada.`);
+    if (singleLogin.includes(engine) && engine === "gemini" && deps.agyVault) {
+      // Põe o login guardado da conta no lugar do login do `agy` (e guarda o que estava em uso).
+      await deps.agyVault.switchTo(id);
+      deps.loginChecker.invalidateEngine(engine);
+    } else {
+      await deps.store.setActive(engine, id);
+    }
     // Quem usa "a conta do motor" reinicia quando estiver livre.
     deps.onActiveChanged?.();
     const label = id === DEFAULT_ACCOUNT_ID ? "padrão" : (deps.store.get(id)?.label ?? id);
@@ -106,10 +120,16 @@ export function registerEngineAccountRoutes(app: FastifyInstance, deps: EngineAc
     }
     const existing = deps.store.get(id);
     if (!existing) return reply.code(404).send({ error: `Conta "${id}" não encontrada.` } satisfies ApiErrorBody);
+    const vault = existing.engine === "gemini" && singleLogin.includes("gemini") ? deps.agyVault : undefined;
+    if (vault && deps.store.activeId("gemini") === existing.id) {
+      // O login do `agy` agora é o desta conta: apagá-la deixaria os agentes numa conta que não aparece mais.
+      return reply.code(409).send({ error: `"${existing.label}" é a conta em uso do Antigravity: passe para outra antes de apagar.` } satisfies ApiErrorBody);
+    }
     // Para o poller antes de apagar a pasta de perfil para não correr contra uma consulta em curso.
     await deps.onRemoved?.(existing);
     const removed = await deps.store.remove(id);
     deps.loginChecker.invalidate(removed.engine, removed.id);
+    if (vault) await vault.forget(removed.id).catch((error: unknown) => request.log.warn({ err: error }, "não deu para apagar o login guardado da conta"));
     deps.record?.("conta_motor_removida", `Você removeu a conta "${removed.label}" do ${ENGINE_LABELS[removed.engine]}`, {
       accountId: removed.id,
       engine: removed.engine,

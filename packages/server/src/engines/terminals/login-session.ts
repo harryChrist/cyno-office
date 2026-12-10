@@ -398,6 +398,10 @@ export type OpenLoginSessionInput = {
   profileEnv?: Record<string, string>;
   checkLogin: () => Promise<boolean>;
   onLoginDetected?: () => void;
+  /** Roda antes de abrir uma sessão NOVA (não numa reconexão); se falhar, a sessão não abre. */
+  prepare?: () => Promise<void>;
+  /** A sessão acabou (saiu, foi encerrada ou o login terminou); `loggedIn` diz se o login foi visto. */
+  onEnd?: (loggedIn: boolean) => void;
 };
 
 /**
@@ -407,7 +411,8 @@ export type OpenLoginSessionInput = {
  */
 export class LoginSessionManager {
   private active: LoginSession | undefined;
-  private starting = false;
+  /** A sessão que está subindo (o `prepare` pode levar segundos): outro pedido da mesma conta espera e reconecta. */
+  private starting: { engine: AccountEngine; accountId: string; label: string; done: Promise<unknown> } | undefined;
 
   constructor(private readonly options: LoginSessionManagerOptions) {}
 
@@ -418,8 +423,8 @@ export class LoginSessionManager {
   /** Verifica se é possível abrir ou reconectar para `(engine, accountId)`; lança 409 se ocupado. */
   assertAvailable(engine: AccountEngine, accountId: string): void {
     if (this.starting) {
-      const current = this.active;
-      throw new LoginSessionBusyError(current?.engine ?? engine, current?.label ?? "outra conta");
+      if (this.starting.engine === engine && this.starting.accountId === accountId) return;
+      throw new LoginSessionBusyError(this.starting.engine, this.starting.label);
     }
     const current = this.current();
     if (!current) return;
@@ -430,43 +435,58 @@ export class LoginSessionManager {
   /** Abre uma nova sessão de login ou reconecta à sessão existente da mesma conta (se desconectada). */
   async openOrReconnect(input: OpenLoginSessionInput): Promise<{ session: LoginSession; reconnected: boolean }> {
     this.assertAvailable(input.engine, input.accountId);
+    if (this.starting) {
+      // A mesma conta já está subindo (a tela conectou duas vezes): espera e reconecta nela.
+      await this.starting.done.catch(() => undefined);
+      return this.openOrReconnect(input);
+    }
     const existing = this.current();
     if (existing && existing.engine === input.engine && existing.accountId === input.accountId && existing.clientCount() === 0) {
       return { session: existing, reconnected: true };
     }
 
-    this.starting = true;
+    let finished!: () => void;
+    this.starting = { engine: input.engine, accountId: input.accountId, label: input.label, done: new Promise<void>((resolve) => (finished = resolve)) };
     try {
+      await input.prepare?.();
       const cwd = input.cwd ?? path.join(this.options.dataDir, "platform", "engines", "login-tmp");
-      const session = await LoginSession.start({
-        engine: input.engine,
-        accountId: input.accountId,
-        label: input.label,
-        binary: input.binary,
-        cwd,
-        ...(input.profileEnv ? { profileEnv: input.profileEnv } : {}),
-        ...(this.options.env ? { env: this.options.env } : {}),
-        checkLogin: input.checkLogin,
-        onLoginDetected: () => {
-          input.onLoginDetected?.();
-          this.options.record?.(
-            "conta_motor_login_concluido",
-            `Login concluído para ${ENGINE_LABELS[input.engine]} / ${input.label}`,
-            { engine: input.engine, accountId: input.accountId, label: input.label },
-          );
-        },
-        onDone: () => {
-          if (this.active === session) this.active = undefined;
-        },
-        ...(this.options.spawn ? { spawn: this.options.spawn } : {}),
-        ...(this.options.clock ? { clock: this.options.clock } : {}),
-        ...(this.options.replayBytes !== undefined ? { replayBytes: this.options.replayBytes } : {}),
-        ...(this.options.idleTimeoutMs !== undefined ? { idleTimeoutMs: this.options.idleTimeoutMs } : {}),
-        ...(this.options.maxLifetimeMs !== undefined ? { maxLifetimeMs: this.options.maxLifetimeMs } : {}),
-        ...(this.options.pollIntervalMs !== undefined ? { pollIntervalMs: this.options.pollIntervalMs } : {}),
-        ...(this.options.successGraceMs !== undefined ? { successGraceMs: this.options.successGraceMs } : {}),
-        ...(this.options.detachGraceMs !== undefined ? { detachGraceMs: this.options.detachGraceMs } : {}),
-      });
+      let session: LoginSession;
+      try {
+        session = await LoginSession.start({
+          engine: input.engine,
+          accountId: input.accountId,
+          label: input.label,
+          binary: input.binary,
+          cwd,
+          ...(input.profileEnv ? { profileEnv: input.profileEnv } : {}),
+          ...(this.options.env ? { env: this.options.env } : {}),
+          checkLogin: input.checkLogin,
+          onLoginDetected: () => {
+            input.onLoginDetected?.();
+            this.options.record?.(
+              "conta_motor_login_concluido",
+              `Login concluído para ${ENGINE_LABELS[input.engine]} / ${input.label}`,
+              { engine: input.engine, accountId: input.accountId, label: input.label },
+            );
+          },
+          onDone: () => {
+            if (this.active === session) this.active = undefined;
+            input.onEnd?.(session.loggedIn());
+          },
+          ...(this.options.spawn ? { spawn: this.options.spawn } : {}),
+          ...(this.options.clock ? { clock: this.options.clock } : {}),
+          ...(this.options.replayBytes !== undefined ? { replayBytes: this.options.replayBytes } : {}),
+          ...(this.options.idleTimeoutMs !== undefined ? { idleTimeoutMs: this.options.idleTimeoutMs } : {}),
+          ...(this.options.maxLifetimeMs !== undefined ? { maxLifetimeMs: this.options.maxLifetimeMs } : {}),
+          ...(this.options.pollIntervalMs !== undefined ? { pollIntervalMs: this.options.pollIntervalMs } : {}),
+          ...(this.options.successGraceMs !== undefined ? { successGraceMs: this.options.successGraceMs } : {}),
+          ...(this.options.detachGraceMs !== undefined ? { detachGraceMs: this.options.detachGraceMs } : {}),
+        });
+      } catch (error) {
+        // O `prepare` pode ter mexido em algo (o login em uso do Antigravity no Windows): desfaz.
+        input.onEnd?.(false);
+        throw error;
+      }
       this.active = session;
       this.options.record?.(
         "conta_motor_login_aberto",
@@ -475,8 +495,27 @@ export class LoginSessionManager {
       );
       return { session, reconnected: false };
     } finally {
-      this.starting = false;
+      this.starting = undefined;
+      finished();
     }
+  }
+
+  /**
+   * Encerra a sessão de login de `(engine, accountId)`, se houver, e espera o processo sair (até `timeoutMs`).
+   * Usado antes de apagar a conta: no Windows a CLI aberta segura arquivos na pasta do perfil e impede apagá-la.
+   */
+  async endFor(engine: AccountEngine, accountId: string, timeoutMs = 5_000): Promise<void> {
+    const current = this.current();
+    if (!current || current.engine !== engine || current.accountId !== accountId) return;
+    const clock = this.options.clock ?? realLoginClock;
+    await new Promise<void>((resolve) => {
+      const timer = clock.setTimeout(resolve, timeoutMs);
+      current.onExit(() => {
+        clock.clearTimeout(timer);
+        resolve();
+      });
+      current.kill();
+    });
   }
 
   /** Encerra qualquer sessão ativa no fechamento do servidor. */

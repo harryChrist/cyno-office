@@ -63,6 +63,13 @@ if (process.env.FAKE_CLI_LOG) {
   appendFileSync(process.env.FAKE_CLI_LOG, `${JSON.stringify({ argv, cwd: process.cwd(), env: process.env })}\n`);
 }
 
+// Como o claude de verdade: o arquivo de instruções tem que existir (senão sai antes de qualquer resposta).
+const promptFile = arg("--append-system-prompt-file");
+if (promptFile && !existsSync(promptFile)) {
+  process.stderr.write(`Error: Append system prompt file not found: ${promptFile}\n`);
+  process.exit(1);
+}
+
 const resume = arg("--resume");
 const sessionId = resume ?? arg("--session-id") ?? "sem-sessao";
 if (resume && !existsSync(path.join(stateDir, "sessions", resume))) {

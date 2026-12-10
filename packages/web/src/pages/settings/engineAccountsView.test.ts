@@ -19,6 +19,8 @@ import {
   SINGLE_LOGIN_WARNING,
   validateAccountLabel,
   warnsBeforeLogin,
+  canSwitchAccount,
+  LOGIN_SWAP_WARNING,
 } from "./engineAccountsView";
 
 const CLAUDE_DEFAULT: EngineAccountView = {
@@ -187,5 +189,15 @@ describe("EngineAccountsCard: renderização do cartão de contas", () => {
     expect(warnsBeforeLogin("claude", "trabalho", ["gemini"])).toBe(false);
     expect(warnsBeforeLogin("gemini", "google-2", [])).toBe(false);
     expect(SINGLE_LOGIN_WARNING).toMatch(/troca o login da conta padrão/);
+  });
+
+  it("troca de contas do Antigravity no Windows: avisa em qualquer conta dele e deixa trocar a conta em uso", () => {
+    expect(warnsBeforeLogin("gemini", "padrao", ["gemini"], ["gemini"])).toBe(true);
+    expect(warnsBeforeLogin("gemini", "google-2", ["gemini"], ["gemini"])).toBe(true);
+    expect(warnsBeforeLogin("claude", "trabalho", ["gemini"], ["gemini"])).toBe(false);
+    expect(canSwitchAccount("gemini", ["gemini"], ["gemini"])).toBe(true);
+    expect(canSwitchAccount("gemini", ["gemini"], [])).toBe(false);
+    expect(canSwitchAccount("claude", ["gemini"], [])).toBe(true);
+    expect(LOGIN_SWAP_WARNING).toMatch(/guarda o login em uso/);
   });
 });

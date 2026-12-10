@@ -1,6 +1,6 @@
 # Andamento do trabalho
 
-Onde o trabalho parou, o que falta e o que já foi decidido. Atualizado em 08/12/2026, branch `windows-app`.
+Onde o trabalho parou, o que falta e o que já foi decidido. Atualizado em 10/12/2026, branch `windows-app`.
 O que mudou em cada entrega fica no [CHANGELOG](../CHANGELOG.md); como usar, em [usando-o-escritorio](usando-o-escritorio.md).
 
 ## Testado no app instalado no Windows
@@ -9,7 +9,7 @@ O que mudou em cada entrega fica no [CHANGELOG](../CHANGELOG.md); como usar, em 
 - Página **Navegador**: o Chromium do Cyno abre sites.
 - **Maestro**: o terminal liga e responde.
 - **Pacote leve** (09/12/2026, com pacotes de teste postos à mão): o app subiu pelo pacote mais novo, voltou sozinho ao anterior quando o pacote estava quebrado, e o comando de reiniciar trocou o servidor sem fechar a janela. **Falta ver o caminho real**: baixar um pacote publicado pelo GitHub.
-- **Duas contas do Antigravity ao mesmo tempo não dá no Windows** (09/12/2026): o `agy` guarda um login só no Gerenciador de Credenciais. A troca manual dele (guardar e restaurar o login) fica para depois de um teste com a segunda conta.
+- **Troca de contas do Antigravity no Windows** (10/12/2026, pelo código, com o Gerenciador de Credenciais de verdade e o login do dono guardado antes em `cyno-office-backup:antigravity`): sem a credencial `gemini:antigravity` o `agy` mostra "You are currently not signed in" e oferece o login Google; com ela de volta o Cyno viu o login, guardou na conta e a marcou em uso; "Usar esta" trocou nos dois sentidos (2 a 3 s cada); a conta em uso não se apaga; apagar a outra levou junto o login guardado dela. Depois o dono entrou com duas contas Google de verdade numa instância de teste pelo código e trocou entre elas sem problema. **Falta ver no app instalado.**
 - **Chat do Cyno**: mostra uma imagem que já estava na Mídia de um workspace (`show_workspace_media`).
 - O servidor do app encerra sozinho se o programa que o abriu cair.
 - **Copiar o link** de um arquivo do Cyno: colado no navegador do computador, abriu sem pedir senha (08/12/2026).
@@ -27,6 +27,9 @@ O que mudou em cada entrega fica no [CHANGELOG](../CHANGELOG.md); como usar, em 
 
 - **Links, seletor de pastas e notificações** no app: corrigidos (os comandos nativos eram recusados). Testado no app gerado, com dados descartáveis: link e `window.open` abrem janela do app. No app instalado, abrir uma imagem em outra aba abriu uma janela do app, já logada (08/12/2026). Falta ver: um endereço de fora abrir no navegador, o seletor de pastas e uma notificação.
 - **Apps da Biblioteca**: ainda não instalam no Windows (receitas e runtimes só têm alvos de Linux). O `uv` usa a própria lista de certificados: numa rede que inspeciona o HTTPS, instalar o Python pode falhar (não testado; a saída provável é mandar o `uv` usar os certificados do sistema).
+- **Apagar conta extra do Antigravity** dava "O servidor teve um problema" (10/12/2026): o `agy` da janela Entrar (vivo por 60 s depois de fechada) segurava logs na pasta da conta. Agora o Apagar encerra essa sessão antes, tenta de novo por alguns instantes e, se ainda travar, diz que um programa usa a pasta. Testado pelo código no Windows (10/12/2026): com o `agy` do login segurando 6 arquivos, o Apagar respondeu em 1,7 s e a pasta sumiu. Falta ver no app instalado.
+- **Entrar numa conta do Antigravity com agentes dele trabalhando**: o `agy` de um agente que renova o login nesse meio-tempo pode gravar o login antigo de volta, e o Cyno o tomaria pelo login novo. Não visto; por ora, entrar com os agentes do Antigravity parados.
+- **Cópia de segurança do login do Antigravity** feita no teste de 10/12/2026 (`cyno-office-backup:antigravity` no Gerenciador de Credenciais): apagar depois que a troca for vista no app instalado.
 - **Desinstalação** apagando a pasta `componentes`: o gancho do instalador foi escrito, mas não testado.
 
 ### Entrega e publicação
@@ -61,7 +64,10 @@ Fechar um terminal derrubava o processo inteiro (0xC0000374) quando outro abria 
 
 - **O app de Windows se atualiza pela `main`** (09/12/2026): pacote leve (servidor + tela) publicado a cada push com CI verde, sem instalador. A `main` só recebe o que o dono manda, e o que vai para ela chega a quem usa o app. Falta publicar o primeiro instalador 1.0.1, que é o primeiro a saber receber os pacotes: a 1.0.0 publicada não sabe.
 
-- **Conta do motor por agente** (09/12/2026): vale para Claude Code e Antigravity; sem escolha, a conta padrão. No Windows o `agy` guarda um login só (no Gerenciador de Credenciais), então os agentes do Antigravity ficam sempre na padrão, e entrar numa conta extra dele troca o login da padrão (a tela avisa antes).
+- **Conta do motor por agente** (09/12/2026): vale para Claude Code e Antigravity; sem escolha, a conta em uso do motor. No Windows o `agy` guarda um login só (no Gerenciador de Credenciais), então os agentes do Antigravity usam todos a conta em uso, sem escolha por agente.
+- **Troca de contas do Antigravity no Windows** (10/12/2026): o Cyno guarda uma cópia do login de cada conta no próprio Gerenciador de Credenciais (`cyno-office:antigravity:<conta>`) e põe a da conta escolhida em `gemini:antigravity`; o segredo nunca passa pelo servidor (o PowerShell copia de uma credencial para a outra). Entrar em qualquer conta dele guarda o login em uso e o tira do lugar, para o `agy` pedir login; se a janela fechar sem login, o anterior volta. A conta em uso não pode ser apagada.
+- **Remote Control por workspace** (10/12/2026): a chave da plataforma é o padrão; cada workspace pode ligar ou desligar o do próprio Maestro. Escolher o mesmo que o padrão apaga a escolha (volta a seguir a plataforma). Vale na hora: o Maestro do outro jeito reinicia quando livre.
+- **Maestro na pasta "Cyno" do app do Claude** (10/12/2026): o app do Claude agrupa as sessões do Remote Control pelo nome do repositório do GitHub no `origin` do git (testado: sem git, sem `origin`, endereço fora do GitHub ou nome com espaço caem em "Nenhuma pasta"; o repositório não precisa existir). Com o Remote Control ligado, a pasta do Maestro vira um repositório vazio com `origin` `https://github.com/cyno_office/Cyno.git` (dono com `_`, que o GitHub não aceita) e `info/exclude` com `*`. Uma pasta só para os Maestros de todos os workspaces, escolha do dono.
 - O Cyno usa **só o próprio Chromium**, nunca o Chrome ou o Edge do computador.
 - **Docker fica fora** do plano de dependências (o `Dockerfile` continua no repositório).
 - Os programas que o Cyno usa ficam em `packages/server/src/platform/components/catalog.json`: no Windows o app baixa (sha256 fixado), no Linux e no Mac mostra o comando para copiar. O app nunca roda esses comandos.

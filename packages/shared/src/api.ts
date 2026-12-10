@@ -144,7 +144,7 @@ export const workspaceSchema = z.object({
   name: workspaceNameSchema,
   createdAt: z.iso.datetime(),
   models: modelDefaultsSchema.optional(),
-  maestro: z.object({ keepAlive: z.boolean().optional(), sessionName: z.string().optional() }).optional(),
+  maestro: z.object({ keepAlive: z.boolean().optional(), sessionName: z.string().optional(), remoteControl: z.boolean().optional() }).optional(),
   dispatch: z.object({ maxRunning: z.number().int().optional(), perAgent: z.number().int().optional() }).optional(),
   gestao: z.object({ dailyAt: z.string().nullable().optional(), weekly: z.string().optional(), ai: z.object({ daily: z.boolean().optional(), weekly: z.boolean().optional() }).optional() }).optional(),
   access: workspaceAccessSchema.optional(),
@@ -715,7 +715,8 @@ export type NewWorkspaceMaestro = z.output<typeof newWorkspaceMaestroSchema>;
 /**
  * PATCH /api/workspaces/:ws: renomear, trocar os modelos padrão (objeto inteiro; não mexe nos agentes
  * existentes) e/ou as configurações do Maestro (`maestro.keepAlive`: manter o terminal dele sempre rodando;
- * `maestro.sessionName`: nome da sessão no Remote Control, vazio = o padrão).
+ * `maestro.sessionName`: nome da sessão no Remote Control, vazio = o padrão; `maestro.remoteControl`: o Remote Control do
+ * Maestro deste workspace, sem valor = segue a plataforma).
  */
 /** Campos do workspace que herdam da plataforma e podem "voltar ao padrão" (o PATCH com `reset` apaga o valor próprio). */
 export const WORKSPACE_RESETTABLE_FIELDS = [
@@ -726,6 +727,7 @@ export const WORKSPACE_RESETTABLE_FIELDS = [
   "gestao.ai",
   "maestro.keepAlive",
   "maestro.sessionName",
+  "maestro.remoteControl",
   "access.internet",
   "access.browser",
   "access.terminal",
@@ -744,8 +746,8 @@ export const updateWorkspaceBodySchema = z
     reset: z.array(z.enum(WORKSPACE_RESETTABLE_FIELDS)).min(1).max(WORKSPACE_RESETTABLE_FIELDS.length).optional(),
     models: modelDefaultsSchema.optional(),
     maestro: z
-      .strictObject({ keepAlive: z.boolean().optional(), sessionName: maestroSessionNameSchema.optional() })
-      .refine((maestro) => maestro.keepAlive !== undefined || maestro.sessionName !== undefined, { message: "Nada para mudar no Maestro" })
+      .strictObject({ keepAlive: z.boolean().optional(), sessionName: maestroSessionNameSchema.optional(), remoteControl: z.boolean().optional() })
+      .refine((maestro) => maestro.keepAlive !== undefined || maestro.sessionName !== undefined || maestro.remoteControl !== undefined, { message: "Nada para mudar no Maestro" })
       .optional(),
     /** Paralelismo da distribuição dos planos (tarefas rodando no workspace e por agente). */
     dispatch: z

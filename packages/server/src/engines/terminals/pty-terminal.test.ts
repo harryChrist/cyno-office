@@ -250,6 +250,15 @@ describe("PtyTerminal (Maestro interativo com a CLI falsa)", () => {
     expect(terminal.remote()?.pendingName).toBeUndefined();
   });
 
+  it("com Remote Control a pasta do Maestro ganha o repositório da pasta \"Cyno\"; sem, fica sem .git", async () => {
+    const withRemote = await setup();
+    await withRemote.terminal.ensureRunning();
+    expect(await readFile(path.join(withRemote.cwd, ".git", "config"), "utf8")).toContain("github.com/cyno_office/Cyno.git");
+    const withoutRemote = await setup({ remoteControlName: () => undefined });
+    await withoutRemote.terminal.ensureRunning();
+    await expect(readFile(path.join(withoutRemote.cwd, ".git", "config"), "utf8")).rejects.toThrow();
+  });
+
   it("nome trocado com o terminal parado: a próxima subida já nasce com o nome novo", async () => {
     let name = "Maestro · Teste";
     const { terminal, spawnLog } = await setup({ remoteControlName: () => name });

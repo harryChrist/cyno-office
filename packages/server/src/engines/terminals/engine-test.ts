@@ -50,7 +50,8 @@ function adapterFor(options: EngineTestOptions): CliAdapter {
 /** Texto curto do erro da CLI para o dono ("login expirado", "limite", "não achei o comando"…). */
 export function describeTestFailure(raw: string, engine: SupportedEngineId): string {
   const text = raw.trim();
-  if (/ENOENT|not found|não encontrado/i.test(text)) return "Não achei o executável. Confira o caminho em Configurar.";
+  // Só o erro de subir o programa: outros "not found" (arquivo, modelo, sessão) seguem com o texto da CLI.
+  if (/^ENOENT$|spawn .* ENOENT|command not found|is not recognized as an internal or external command/i.test(text)) return "Não achei o executável. Confira o caminho em Configurar.";
   if (/not logged|log ?in|sign ?in|authenticat|unauthori[sz]ed|credential|expired/i.test(text)) {
     return `Sem login ou login expirado. Rode \`${engine === "claude" ? "claude" : "agy"}\` no terminal e entre de novo.`;
   }
@@ -90,6 +91,8 @@ export async function runEngineTest(options: EngineTestOptions): Promise<EngineT
       ...(defaults.effort ? { effort: defaults.effort } : {}),
       tools: [],
     };
+    // As instruções vão por arquivo (`--append-system-prompt-file <cwd>/CLAUDE.md`): sem ele a CLI recusa o pedido.
+    await writeFile(path.join(cwd, "CLAUDE.md"), `${spec.systemPrompt}\n`);
     const sessionId = adapter.newSessionId();
     const { command, args } = adapter.command(spec, { sessionId, resume: false });
     return await new Promise<EngineTestResult>((resolve) => {

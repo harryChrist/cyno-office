@@ -26,7 +26,7 @@ import type { LibraryService } from "../library/library-service";
  * - POST  /api/settings/retention/cleanup  -> RetentionResponse (limpa agora; `lastCleanup` é esta)
  * - GET   /api/settings/models             -> ModelDefaultsResponse (modelos padrão globais)
  * - GET/PUT/DELETE /api/settings/connectors-stdio -> ConnectorsStdioResponse (conectores locais ligados? PUT liga/desliga; DELETE volta ao `.env`)
- * - GET/PUT/DELETE /api/settings/remote-control -> RemoteControlSettingResponse (Remote Control do Claude Code nos Maestros; padrão desligado; vale na próxima subida do terminal)
+ * - GET/PUT/DELETE /api/settings/remote-control -> RemoteControlSettingResponse (Remote Control do Claude Code nos Maestros; padrão desligado; o padrão dos workspaces sem escolha própria, e o Maestro vivo reinicia quando livre)
  * - PUT   /api/settings/models             -> ModelDefaultsResponse (troca tudo; só vale para workspaces novos)
  */
 export function registerSettingsRoutes(
@@ -34,7 +34,7 @@ export function registerSettingsRoutes(
   retention: RetentionService,
   models: ModelDefaultsStore,
   stdio?: { settings: PlatformSettings; library: LibraryService; envDefault: boolean },
-  remote?: { settings: PlatformSettings; envDefault: boolean },
+  remote?: { settings: PlatformSettings; envDefault: boolean; onChange?: () => void },
 ): void {
   if (remote) {
     const view = (): RemoteControlSettingResponse => {
@@ -45,10 +45,12 @@ export function registerSettingsRoutes(
     app.put(REMOTE_CONTROL_PATH, async (request): Promise<RemoteControlSettingResponse> => {
       const { enabled } = updateRemoteControlBodySchema.parse(request.body ?? {});
       await remote.settings.setRemoteControl(enabled);
+      remote.onChange?.();
       return view();
     });
     app.delete(REMOTE_CONTROL_PATH, async (): Promise<RemoteControlSettingResponse> => {
       await remote.settings.setRemoteControl(undefined);
+      remote.onChange?.();
       return view();
     });
   }
