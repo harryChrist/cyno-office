@@ -16,6 +16,8 @@ import WebSocket from "ws";
 import { buildApp } from "../app";
 import { useTempDirs } from "../dev/test-utils";
 import { agyTokenFile } from "../engines/accounts/login-status";
+import { AGY_LIVE_TARGET, agySlotTarget } from "../engines/accounts/agy-vault";
+import { MemoryCredentialStore } from "../platform/windows-credentials";
 import { AuthStore } from "../platform/auth/store";
 import { ActivityLog, setActivityLog } from "../workspace/activity/log";
 import { seedDataDir } from "../workspace/office/seed";
@@ -262,6 +264,66 @@ describe("WebSocket de login de contas (/api/engines/accounts/:id/login)", () =>
       expect(joined).not.toContain("https://claude.ai");
     } finally {
       await activityLog.close();
+      await app.close();
+    }
+  }, 60_000);
+
+  it("Windows com troca de contas do Antigravity: o login guarda o anterior, a conta nova vira a em uso e fechar sem login devolve o anterior", async () => {
+    const root = await tempDir();
+    const dataDir = path.join(root, "data");
+    const fakeHome = path.join(root, "fake-home");
+    const binDir = path.join(root, "bin");
+    await mkdir(fakeHome, { recursive: true });
+    await seedDataDir(dataDir);
+    const authStore = new AuthStore(dataDir);
+    await authStore.setPassword(PASSWORD);
+    const credentials = new MemoryCredentialStore();
+    credentials.entries.set(AGY_LIVE_TARGET, "login-pessoal");
+
+    const app = await buildApp({
+      dataDir,
+      auth: { open: false, failDelayMs: 0, blocksFile: null },
+      engineAccounts: { realHomeDir: fakeHome, loginCacheTtlMs: 0, platform: "win32", credentials },
+      engineTools: { pathEnv: binDir, homeDir: fakeHome, probe: async () => ({ ok: false, stdout: "" }) },
+      engineLogin: { pollIntervalMs: 80, successGraceMs: 100, detachGraceMs: 5_000 },
+      terminals: { gemini: { command: process.execPath, prefixArgs: [FAKE_LOGIN] } },
+    });
+    await app.listen({ port: 0, host: "127.0.0.1" });
+    const host = `127.0.0.1:${(app.server.address() as AddressInfo).port}`;
+    try {
+      const cookie = await loginCookie(app);
+      const created = await app.inject({ method: "POST", url: ENGINE_ACCOUNTS_PATH, headers: { cookie }, payload: { engine: "gemini", label: "Trabalho" } });
+      const { account } = created.json<EngineAccountResponse>();
+      const activeGemini = async () =>
+        (await app.inject({ method: "GET", url: ENGINE_ACCOUNTS_PATH, headers: { cookie } })).json<EngineAccountsResponse>().accounts.find((a) => a.engine === "gemini" && a.active)?.id;
+
+      // Abre o login: o login em uso fica guardado na padrão e sai do lugar.
+      const conn = await wsConnect(`ws://${host}${engineAccountLoginPath(account.id)}`, { cookie });
+      expect(conn.status).toBe(101);
+      await waitFor(() => conn.messages.find((m) => m.type === "hello"));
+      expect(credentials.entries.has(AGY_LIVE_TARGET)).toBe(false);
+      expect(credentials.entries.get(agySlotTarget("padrao"))).toBe("login-pessoal");
+
+      // O "agy" grava o login novo no Gerenciador de Credenciais: login visto, guardado na conta e ela vira a em uso.
+      credentials.entries.set(AGY_LIVE_TARGET, "login-trabalho");
+      await waitFor(() => conn.messages.find((m) => m.type === "login" && m.loggedIn === true));
+      await waitFor(() => credentials.entries.get(agySlotTarget(account.id)) === "login-trabalho");
+      await waitFor(() => conn.messages.find((m) => m.type === "exit"));
+      conn.socket!.close();
+      expect(await activeGemini()).toBe(account.id);
+
+      // Entrar de novo e fechar sem terminar: o login da conta em uso volta para o lugar.
+      const retry = await wsConnect(`ws://${host}${engineAccountLoginPath("padrao", "gemini")}`, { cookie });
+      expect(retry.status).toBe(101);
+      await waitFor(() => retry.messages.find((m) => m.type === "hello"));
+      expect(credentials.entries.has(AGY_LIVE_TARGET)).toBe(false);
+      const deleted = await app.inject({ method: "DELETE", url: `${ENGINE_ACCOUNTS_PATH}/${account.id}`, headers: { cookie } });
+      expect(deleted.statusCode).toBe(409); // a conta em uso não se apaga
+      // Fecha a janela: passados os segundos de reconexão a sessão acaba e o login da conta em uso volta.
+      retry.socket!.close();
+      await waitFor(() => credentials.entries.get(AGY_LIVE_TARGET) === "login-trabalho", 15_000);
+      expect(await activeGemini()).toBe(account.id);
+    } finally {
       await app.close();
     }
   }, 60_000);

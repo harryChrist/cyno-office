@@ -5,8 +5,8 @@ import { Field } from "./widgets";
 
 export type AgentAccountChoices = { options: { value: string; label: string }[]; note?: string };
 
-/** Antigravity no Windows: o `agy` guarda um login só (no Gerenciador de Credenciais) para todas as contas. */
-export const SINGLE_LOGIN_NOTE = "No Windows o Antigravity guarda um login só para todas as contas: os agentes dele usam sempre a conta padrão.";
+/** Antigravity no Windows: o `agy` guarda um login só (no Gerenciador de Credenciais), o da conta em uso. */
+export const SINGLE_LOGIN_NOTE = "No Windows o Antigravity usa uma conta por vez para todos os agentes: troque a conta em uso em Configurações > Motores.";
 
 /**
  * As opções do seletor "Conta" de um agente ("Padrão" primeiro). undefined = o campo não aparece: motor sem contas
@@ -18,7 +18,7 @@ export function agentAccountChoices(response: EngineAccountsResponse | undefined
   if (extras.length === 0 && !current) return undefined;
   const single = response.singleLogin?.includes(engine) === true;
   const offered = single ? [] : extras.map((account) => ({ value: account.id, label: account.loggedIn ? account.label : `${account.label} (sem login)` }));
-  const stale = current && !offered.some((option) => option.value === current) ? [{ value: current, label: single ? `${current} (não vale no Windows: usa a padrão)` : `${current} (não existe mais: usa a padrão)` }] : [];
+  const stale = current && !offered.some((option) => option.value === current) ? [{ value: current, label: single ? `${current} (não vale no Windows: usa a conta em uso)` : `${current} (não existe mais: usa a padrão)` }] : [];
   return { options: [{ value: "", label: "Padrão" }, ...offered, ...stale], ...(single ? { note: SINGLE_LOGIN_NOTE } : {}) };
 }
 

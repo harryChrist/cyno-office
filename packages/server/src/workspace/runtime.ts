@@ -399,6 +399,7 @@ export class WorkspaceRuntime {
       subagentDefaults: () => options.workspaceModels?.(id)?.subagentes,
       maestroKeepAlive: () => maestroKeepAlive(options.workspaceMaestro?.(id)),
       maestroSessionName: () => maestroSessionName(options.workspaceMaestro?.(id), options.workspaceName?.(id) ?? id),
+      maestroRemoteControl: () => options.workspaceMaestro?.(id)?.remoteControl,
       access: () => workspaceAccess(options.workspaceAccess?.(id)),
       folders: () => options.workspaceFolders?.(id) ?? [],
       browserFor: (agent) => this.browser !== undefined && effectiveAccess(this.access(), agent).browser,

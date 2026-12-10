@@ -6,6 +6,10 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
 ### Adicionado
 
+- **Várias contas do Antigravity no Windows:** dá para entrar em outra conta Google e trocar a conta em uso com **Usar esta**, como no Claude Code. O `agy` guarda um login só no Windows, então o Cyno guarda o de cada conta no Gerenciador de Credenciais e põe o escolhido no lugar; todos os agentes do Antigravity usam a conta em uso. Entrar numa conta avisa antes, e fechar sem terminar devolve o login anterior.
+- **Remote Control por workspace:** em Configurações › Modelos e Maestro, cada workspace liga ou desliga o Remote Control do próprio Maestro (dá para deixar só um ligado). Sem escolha, vale a chave da plataforma, que vira o padrão; escolher o mesmo que o padrão volta a segui-lo, e "Voltar ao padrão" apaga a escolha. A troca vale na hora: o Maestro reinicia quando estiver livre, na mesma conversa. Mudar a chave da plataforma também reinicia os Maestros que seguem o padrão.
+- **Maestro na pasta "Cyno" do app do Claude:** com o Remote Control ligado, a sessão do Maestro aparece na pasta **Cyno** do app do Claude e do claude.ai/code, em vez de "Nenhuma pasta". O app agrupa as sessões pelo repositório do GitHub do `origin` do git, então o Cyno deixa a pasta do Maestro como um repositório vazio com `origin` `github.com/cyno_office/Cyno` (um dono que o GitHub não aceita, então nunca é o repositório de alguém) e o git ignora todos os arquivos dela. Um `.git` que já existia ali e não é do Cyno fica como está.
+- **Janela de login maior:** o terminal de entrar numa conta acompanha o tamanho da tela (cerca de 85% dela, até 1180 × 860), em vez de uma caixa fixa pequena onde o link do login mal cabia.
 - **Preparando o Cyno:** o app confere o navegador dele (um Chromium próprio, nunca o Chrome ou o Edge do computador) e, como recomendados, git, ffmpeg e uv. No Windows baixa o que faltar, a pedido, conferindo o sha256; no Linux e no Mac mostra o comando para copiar. O mesmo fica em Configurações › Sistema › Componentes; o catálogo é um `catalog.json` dentro do app. O instalador passa a levar o `playwright-core`, e a desinstalação apaga o que foi baixado.
 - **Modelo do Claude Code em lista:** Haiku, Sonnet, Opus, Fable ou "Outro" para digitar o nome, no lugar do campo de texto; o esforço some no Haiku.
 - **Modelo e esforço do Antigravity:** cada modelo aparece uma vez e o campo **Esforço** mostra só os níveis dele, em vez de um item por nível e um esforço à parte que não valia.
@@ -38,6 +42,8 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
 ### Corrigido
 
+- **"Testar" do Claude Code dizia "Não achei o executável"** com o Claude instalado e funcionando: o teste não criava o arquivo de instruções que a CLI passou a exigir (`--append-system-prompt-file`), e qualquer "not found" no erro virava "executável não achado". Agora o teste cria o arquivo, e só o erro de abrir o programa vira essa mensagem; os outros aparecem como a CLI os escreveu.
+- **Apagar uma conta extra do Antigravity no Windows** dava "O servidor teve um problema" logo depois de abrir o Entrar: a janela de login ainda aberta segurava arquivos da pasta da conta. Agora o Apagar fecha essa janela antes.
 - **"Copiar o link" de um arquivo do Cyno abre no navegador do computador**, que não está logado: o link vale 24 horas, só nesta máquina, e vence quando o app reinicia. De outro aparelho continua pedindo a senha.
 - **Windows: o app podia fechar sozinho** quando um terminal (Maestro, Freebuff, login de um motor) era fechado enquanto outro abria ou fechava.
 - **Endereço do Cyno aberto no navegador sem login** (a volta do login de um conector, o link de um arquivo) mostrava um erro; agora pede o login e segue para ele. No app de Windows isso impedia entrar com a conta em um conector.

@@ -44,7 +44,12 @@ export type Workspace = {
  * disponível); desligado, ele sobe sob demanda e para depois do tempo ocioso. `sessionName`: nome
  * da sessão no Remote Control do Claude Code (ausente ou vazio = "Maestro · <workspace>").
  */
-export type MaestroSettings = { keepAlive?: boolean; sessionName?: string };
+export type MaestroSettings = {
+  keepAlive?: boolean;
+  sessionName?: string;
+  /** Remote Control do Maestro deste workspace ligado ou desligado (ausente = segue a chave da plataforma). */
+  remoteControl?: boolean;
+};
 
 /** Tamanho máximo do nome da sessão do Remote Control. */
 export const MAESTRO_SESSION_NAME_MAX = 80;
@@ -58,6 +63,11 @@ export function defaultMaestroSessionName(workspaceName: string): string {
 export function maestroSessionName(settings: MaestroSettings | undefined, workspaceName: string): string {
   const custom = settings?.sessionName?.trim();
   return custom ? custom.slice(0, MAESTRO_SESSION_NAME_MAX) : defaultMaestroSessionName(workspaceName);
+}
+
+/** O Remote Control do Maestro do workspace está ligado? A escolha dele ou, sem escolha, a da plataforma. */
+export function maestroRemoteControl(settings: MaestroSettings | undefined, platformDefault: boolean): boolean {
+  return settings?.remoteControl ?? platformDefault;
 }
 
 /** O Maestro fica sempre rodando? (ausente = sim) */

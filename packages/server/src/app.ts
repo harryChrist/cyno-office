@@ -74,6 +74,8 @@ import { DEFAULT_TERMINALS_CONFIG, type TerminalsConfig } from "./engines/termin
 import type { AgentRunner } from "./engines/runner/types";
 import { EngineAccountStore } from "./engines/accounts/account-store";
 import { AccountLoginChecker } from "./engines/accounts/login-status";
+import { AgyLoginVault } from "./engines/accounts/agy-vault";
+import type { CredentialStore } from "./platform/windows-credentials";
 import { LoginSessionManager, type LoginClock } from "./engines/terminals/login-session";
 import type { PtySpawnFn } from "./engines/terminals/pty-terminal";
 import { AccountUsagePoller, type AccountUsagePollerOptions } from "./engines/usage/account-poller";
@@ -93,7 +95,7 @@ import { OneShotEngines, type OneShotEnginesDeps } from "./engines/terminals/one
 import { readOpenclawBase } from "./engines/terminals/openclaw-adapter";
 import { OpenRouterModelsCache, type OpenRouterClientOptions } from "./platform/openrouter/client";
 import { OpenRouterKeyStore } from "./platform/openrouter/key-store";
-import { readPathEnv } from "./platform/os";
+import { isWindows, readPathEnv } from "./platform/os";
 import { SpendSettingsStore } from "./engines/usage/spend-settings";
 import { SubscriptionUsageTracker } from "./engines/usage/subscription-usage";
 import { loadUsageFile, persistUsage } from "./engines/usage/usage-file";
@@ -174,7 +176,8 @@ export type AppDeps = {
   antigravityUsage?: Omit<AntigravityUsagePollerOptions, "tracker" | "now" | "log">;
   /** Contas extras dos motores: `realHomeDir` falso nos testes para nunca tocar o HOME real. */
   /** `platform`: a do servidor (padrão: process.platform; nos testes, o caminho do Windows em qualquer máquina). */
-  engineAccounts?: { realHomeDir?: string; defaultClaudeConfigDir?: string; loginCacheTtlMs?: number; platform?: NodeJS.Platform };
+  /** `credentials`: Gerenciador de Credenciais do Windows (troca de contas do Antigravity); só o start.ts passa o de verdade. */
+  engineAccounts?: { realHomeDir?: string; defaultClaudeConfigDir?: string; loginCacheTtlMs?: number; platform?: NodeJS.Platform; credentials?: CredentialStore };
   /** Sessão de login pelo mini terminal (PTY avulso): injeções de teste (spawn, relógio, flag explícita sem senha). */
   engineLogin?: {
     spawn?: PtySpawnFn;
@@ -350,8 +353,13 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     now,
     log: app.log,
   });
+  // Windows: o `agy` tem um login só; a troca de contas guarda o login de cada uma no Gerenciador de Credenciais.
+  const agyVault =
+    deps.engineAccounts?.credentials && isWindows(deps.engineAccounts.platform ?? process.platform)
+      ? new AgyLoginVault(deps.engineAccounts.credentials, engineAccounts)
+      : undefined;
   // A conta escolhida em cada agente: os terminais sobem com ela e a API confere se ela existe.
-  terminals.engineAccounts = { store: engineAccounts, ...(deps.engineAccounts?.platform ? { platform: deps.engineAccounts.platform } : {}) };
+  terminals.engineAccounts ={ store: engineAccounts, ...(deps.engineAccounts?.platform ? { platform: deps.engineAccounts.platform } : {}) };
   const claudeAccountPoller =deps.accountUsage ? (({ credentialsFile: _credentialsFile, ...rest }) => rest)(deps.accountUsage) : undefined;
   const geminiAccountPoller = deps.antigravityUsage
     ? {
@@ -855,7 +863,13 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     ...(deps.engineAccounts?.loginCacheTtlMs !== undefined ? { cacheTtlMs: deps.engineAccounts.loginCacheTtlMs } : {}),
     probe: deps.engineTools?.probe ?? defaultProbe,
     now: () => now().getTime(),
+    ...(deps.engineAccounts?.platform ? { platform: deps.engineAccounts.platform } : {}),
+    ...(agyVault ? { agyVault } : {}),
   });
+  const onEngineAccountChanged = () => {
+    for (const workspace of manager.list()) manager.find(workspace.id)?.terminals.syncAll();
+    cyno.syncAccounts();
+  };
   const loginSessions = new LoginSessionManager({
     dataDir: deps.dataDir,
     ...(deps.engineLogin?.spawn ? { spawn: deps.engineLogin.spawn } : {}),
@@ -873,13 +887,15 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     store: engineAccounts,
     loginChecker,
     onCreated: (account) => accountPollers.add(account),
-    onRemoved: (account) => accountPollers.remove(account),
-    onActiveChanged: () => {
-      for (const workspace of manager.list()) manager.find(workspace.id)?.terminals.syncAll();
-      cyno.syncAccounts();
+    onRemoved: async (account) => {
+      // A janela de login aberta (ou nos 60 s de reconexão) segura a pasta da conta no Windows.
+      await loginSessions.endFor(account.engine, account.id);
+      await accountPollers.remove(account);
     },
+    onActiveChanged: onEngineAccountChanged,
     record,
     ...(deps.engineAccounts?.platform ? { platform: deps.engineAccounts.platform } : {}),
+    ...(agyVault ? { agyVault } : {}),
   });
   registerEngineLoginRoutes(app, {
     store: engineAccounts,
@@ -891,6 +907,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     authOff: deps.auth?.open === true,
     authEnabled: () => authStore.enabled(),
     ...(deps.engineLogin?.allowWithoutAuth ? { allowWithoutAuth: true } : {}),
+    ...(agyVault ? { agyVault } : {}),
+    onActiveChanged: onEngineAccountChanged,
   });
   oneShotEngines = new OneShotEngines({
     dataDir: deps.dataDir,
@@ -1013,7 +1031,13 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       },
     },
     planLimits: { view: () => usageGuard.view(), setRule: (body) => usageGuard.setRule(body), release: (key) => usageGuard.release(key) },
-    remoteControl: { get: () => platformSettings.remoteControlChoice() ?? remoteControlEnvDefault, set: (enabled) => platformSettings.setRemoteControl(enabled) },
+    remoteControl: {
+      get: () => platformSettings.remoteControlChoice() ?? remoteControlEnvDefault,
+      set: async (enabled) => {
+        await platformSettings.setRemoteControl(enabled);
+        manager.syncMaestroRemote();
+      },
+    },
     localConnectors: {
       get: () => library.stdioAllowed(),
       set: async (enabled) => {
@@ -1022,7 +1046,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       },
     },
   });
-  registerSettingsRoutes(app, retention, modelDefaults, { settings: platformSettings, library, envDefault: deps.connectors?.allowStdio ?? true }, { settings: platformSettings, envDefault: remoteControlEnvDefault });
+  registerSettingsRoutes(app, retention, modelDefaults, { settings: platformSettings, library, envDefault: deps.connectors?.allowStdio ?? true }, { settings: platformSettings, envDefault: remoteControlEnvDefault, onChange: () => manager.syncMaestroRemote() });
   registerEngineStorageRoutes(app, engineStorage);
   registerSystemActivityRoutes(app, deps.dataDir);
   // Entradas do servidor (sem workspace) vão ao vivo para todos os sockets.

@@ -275,6 +275,99 @@ describe("LoginSession e LoginSessionManager (PTY avulso com spawn falso)", () =
     expect(manager.current()).toBeUndefined();
   });
 
+  it("endFor encerra só a sessão da conta pedida e espera o processo sair", async () => {
+    const dataDir = await temp();
+    const clock = new VirtualClock();
+    const { spawn, spawned } = createFakeSpawn();
+    const manager = new LoginSessionManager({ dataDir, spawn, clock });
+    const { session } = await manager.openOrReconnect({
+      engine: "gemini",
+      accountId: "extra",
+      label: "Extra",
+      binary: { command: "/opt/agy" },
+      checkLogin: async () => false,
+    });
+    session.attach()();
+
+    // Outra conta: não mexe na sessão aberta.
+    await manager.endFor("gemini", "outra");
+    await manager.endFor("claude", "extra");
+    expect(session.alive()).toBe(true);
+
+    await manager.endFor("gemini", "extra");
+    expect(spawned[0]!.killed).toBe(true);
+    expect(session.alive()).toBe(false);
+    expect(manager.current()).toBeUndefined();
+  });
+
+  it("prepare roda só em sessão nova e onEnd avisa o fim (sem login, e também quando a subida falha)", async () => {
+    const dataDir = await temp();
+    const clock = new VirtualClock();
+    const { spawn, spawned } = createFakeSpawn();
+    const manager = new LoginSessionManager({ dataDir, spawn, clock });
+    const events: string[] = [];
+    const input = {
+      engine: "gemini" as const,
+      accountId: "extra",
+      label: "Extra",
+      binary: { command: "/opt/agy" },
+      checkLogin: async () => false,
+      prepare: async () => {
+        events.push("prepare");
+      },
+      onEnd: (loggedIn: boolean) => events.push(`fim:${loggedIn}`),
+    };
+    const { session } = await manager.openOrReconnect(input);
+    session.attach()();
+    const again = await manager.openOrReconnect(input);
+    expect(again.reconnected).toBe(true);
+    expect(events).toEqual(["prepare"]);
+    await manager.endFor("gemini", "extra");
+    expect(events).toEqual(["prepare", "fim:false"]);
+    expect(spawned).toHaveLength(1);
+
+    const broken = new LoginSessionManager({
+      dataDir,
+      clock,
+      spawn: () => {
+        throw new Error("sem binário");
+      },
+    });
+    await expect(broken.openOrReconnect(input)).rejects.toThrow();
+    expect(events).toEqual(["prepare", "fim:false", "prepare", "fim:false"]);
+  });
+
+  it("dois pedidos da mesma conta enquanto ela sobe: um prepare só e o segundo reconecta; outra conta recebe 409", async () => {
+    const dataDir = await temp();
+    const { spawn, spawned } = createFakeSpawn();
+    const manager = new LoginSessionManager({ dataDir, spawn, clock: new VirtualClock() });
+    let release!: () => void;
+    let prepares = 0;
+    const input = {
+      engine: "gemini" as const,
+      accountId: "extra",
+      label: "Extra",
+      binary: { command: "/opt/agy" },
+      checkLogin: async () => false,
+      prepare: () => {
+        prepares += 1;
+        return new Promise<void>((resolve) => (release = resolve));
+      },
+    };
+    const first = manager.openOrReconnect(input);
+    await Promise.resolve();
+    expect(() => manager.assertAvailable("gemini", "extra")).not.toThrow();
+    expect(() => manager.assertAvailable("claude", "outra")).toThrow(LoginSessionBusyError);
+    const second = manager.openOrReconnect(input);
+    release();
+    const [a, b] = await Promise.all([first, second]);
+    expect(b.session).toBe(a.session);
+    expect(b.reconnected).toBe(true);
+    expect(prepares).toBe(1);
+    expect(spawned).toHaveLength(1);
+    manager.close();
+  });
+
   it("timeouts com relógio injetado: encerra em 10 min de inatividade e no máximo em 30 min de vida", async () => {
     const dataDir = await temp();
     const clock = new VirtualClock();

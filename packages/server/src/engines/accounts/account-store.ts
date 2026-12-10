@@ -350,7 +350,19 @@ export class EngineAccountStore {
       throw new HttpError(400, "Recusado remover pasta que alcança o HOME real.");
     }
     // `rm -rf` no Node desfaz symlinks internos sem entrar nem apagar o alvo deles.
-    await rm(realTarget, { recursive: true, force: true });
+    // No Windows um processo que acabou de sair pode segurar arquivos por instantes: tenta de novo algumas vezes.
+    try {
+      await rm(realTarget, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "EBUSY" || code === "EPERM" || code === "ENOTEMPTY") {
+        throw new HttpError(
+          409,
+          "Um programa ainda está usando a pasta dessa conta (talvez um terminal do motor aberto). Feche-o e tente de novo.",
+        );
+      }
+      throw error;
+    }
   }
 
   private async save(): Promise<void> {

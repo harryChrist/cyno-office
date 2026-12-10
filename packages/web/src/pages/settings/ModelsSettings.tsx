@@ -1,6 +1,6 @@
-import { AGENT_EFFORTS, cynoChoiceOf, describeModelChoice, maestroKeepAlive, type AgentEffort, type ModelChoice, type ModelDefaults, type Workspace, modelAtLevel, modelFamilies, splitModelLevel } from "@cyno/shared";
+import { AGENT_EFFORTS, cynoChoiceOf, describeModelChoice, maestroKeepAlive, maestroRemoteControl, REMOTE_CONTROL_PATH, type RemoteControlSettingResponse, type AgentEffort, type ModelChoice, type ModelDefaults, type Workspace, modelAtLevel, modelFamilies, splitModelLevel } from "@cyno/shared";
 import { useEffect, useRef, useState } from "react";
-import { api, describeError } from "../../api/client";
+import { api, describeError, requestJson } from "../../api/client";
 import { EngineFields, effortOptionLabel, useEngines, NamedModelField } from "../../ui/EngineFields";
 import { ErrorText, Field } from "../../ui/widgets";
 import { ResetDefaultButton } from "./ResetDefault";
@@ -351,6 +351,41 @@ function CynoModelCard({ value, onSaved }: { value: ModelChoice; onSaved: () => 
  * dizem o modelo dos subagentes) e se o Maestro daqui fica sempre rodando. Salvos no próprio
  * workspace (data/workspaces.json); os agentes que já existem não mudam.
  */
+/**
+ * Remote Control do Maestro deste workspace. Sem escolha própria, segue a chave da plataforma (Configurações > Remote Control);
+ * escolher o mesmo que a plataforma volta ao padrão (o servidor apaga a escolha). Vale na hora: o Maestro reinicia quando livre.
+ */
+function MaestroRemoteSwitch({ workspace }: { workspace: Workspace }) {
+  const [platform, setPlatform] = useState<boolean | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    requestJson<RemoteControlSettingResponse>(REMOTE_CONTROL_PATH).then(
+      (data) => alive && setPlatform(data.enabled),
+      (caught: unknown) => alive && setError(describeError(caught)),
+    );
+    return () => {
+      alive = false;
+    };
+  }, []);
+  if (platform === null) return <ErrorText>{error}</ErrorText>;
+  const own = workspace.maestro?.remoteControl;
+  return (
+    <>
+      <SettingSwitch
+        title="Remote Control deste Maestro"
+        line={`A conversa do Maestro aparece no app do Claude e em claude.ai/code. O padrão da plataforma está ${platform ? "ligado" : "desligado"}; vale na hora (o Maestro reinicia quando estiver livre).`}
+        seal="workspace"
+        checked={maestroRemoteControl(workspace.maestro, platform)}
+        inherited={own === undefined}
+        onToggle={(remoteControl) => api.updateWorkspaceMaestro(workspace.id, { remoteControl })}
+        testId="settings-maestro-remote"
+      />
+      <ResetDefaultButton workspaceId={workspace.id} fields={["maestro.remoteControl"]} own={own !== undefined} testId="settings-maestro-remote-reset" />
+    </>
+  );
+}
+
 export function WorkspaceModelsSettings({ workspace, onOpenGlobalModels }: { workspace: Workspace; onOpenGlobalModels: () => void }) {
   const workspaceId = workspace.id;
   return (
@@ -392,6 +427,7 @@ export function WorkspaceModelsSettings({ workspace, onOpenGlobalModels }: { wor
           </p>
         </details>
         <ResetDefaultButton workspaceId={workspaceId} fields={["maestro.keepAlive"]} own={workspace.maestro?.keepAlive !== undefined} testId="settings-maestro-reset" />
+        <MaestroRemoteSwitch workspace={workspace} />
       </section>
       <SeeAlso action="Abrir Modelos padrão" onClick={onOpenGlobalModels} testId="settings-models-to-global">
         Os padrões dos workspaces novos ficam em "Da plataforma".

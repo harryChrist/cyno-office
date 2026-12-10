@@ -87,6 +87,9 @@ describe("describeTestFailure", () => {
     expect(describeTestFailure("Please sign in", "gemini")).toMatch(/agy/);
     expect(describeTestFailure("429 rate limit", "claude")).toMatch(/cota/);
     expect(describeTestFailure("spawn x ENOENT", "claude")).toMatch(/executável/);
+    expect(describeTestFailure("ENOENT", "claude")).toMatch(/executável/);
+    // Outro "not found" (arquivo, modelo) não é o executável: vai o texto da CLI.
+    expect(describeTestFailure("Error: Append system prompt file not found: C:\\x\\CLAUDE.md", "claude")).toMatch(/Append system prompt file not found/);
     expect(describeTestFailure("", "claude")).toBe("O motor não respondeu.");
   });
 });

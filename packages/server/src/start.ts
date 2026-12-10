@@ -7,6 +7,7 @@ import { startActivity, type ActivityHandle } from "./platform/activity/system";
 import { updateConfigFromEnv } from "./platform/version/checker";
 import { readAppBuild } from "./platform/version/package-updater";
 import { updateApplyFromEnv } from "./platform/version/run-mode";
+import { windowsCredentialStore } from "./platform/windows-credentials";
 import { migrateLegacyLayout } from "./store/legacy-layout";
 import { migrateActivity } from "./workspace/activity/migrate";
 import { seedDataDir } from "./workspace/office/seed";
@@ -78,6 +79,8 @@ export async function startServer(options: StartServerOptions = {}): Promise<Run
       // Retenção do histórico (conversas das CLIs dos nossos agentes e logs de tarefas): boot + diária.
       retention: { claudeProjectsDir: config.retention.claudeProjectsDir, autoRun: config.retention.autoRun },
       engineStorage: config.engineStorage,
+      // Windows: troca de contas do Antigravity pelo Gerenciador de Credenciais (os testes nunca tocam o de verdade).
+      ...(process.platform === "win32" ? { engineAccounts: { credentials: windowsCredentialStore() } } : {}),
       connectors: { allowStdio: config.connectorsStdio },
       // Aviso de atualização: CYNO_UPDATE_CHECK=off|0 desliga a verificação automática; CYNO_UPDATE_BRANCH troca o ramo (padrão main);
       // CYNO_UPDATE_APPLY=off|0 desliga o botão que baixa a atualização.

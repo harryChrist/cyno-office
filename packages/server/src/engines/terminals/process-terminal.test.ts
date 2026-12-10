@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { useTempDirs } from "../../dev/test-utils";
@@ -48,6 +48,9 @@ async function setup(options: { idleMs?: number; maxRetries?: number; env?: Node
   const dir = await tempDir();
   const cwd = path.join(dir, "agents", "redator");
   const logFile = path.join(dir, "spawns.jsonl");
+  // As instruções vão por arquivo (`--append-system-prompt-file`): no app quem grava é o `agentFiles` na subida.
+  await mkdir(cwd, { recursive: true });
+  await writeFile(path.join(cwd, "CLAUDE.md"), "Você é o Redator.\n");
   const make = () =>
     new ProcessTerminal({
       adapter: new ClaudeCliAdapter({ command: process.execPath, prefixArgs: [FAKE_CLI] }),

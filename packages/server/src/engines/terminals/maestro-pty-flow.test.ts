@@ -62,6 +62,16 @@ async function setup(env?: Env, extra: Partial<TerminalsConfig> = {}, dataDir?: 
   return { ...testApp, root, projects, tuiLog, cliLog };
 }
 
+/** As subidas da CLI interativa falsa (argv de cada uma), esperando chegar a `count`. */
+async function tuiSpawns(testApp: TestApp & Env, count: number, timeoutMs = 10_000): Promise<string[][]> {
+  const started = Date.now();
+  for (;;) {
+    const lines = (await readFile(testApp.tuiLog, "utf8").catch(() => "")).trim().split("\n").filter(Boolean);
+    if (lines.length >= count || Date.now() - started > timeoutMs) return lines.map((line) => (JSON.parse(line) as { argv: string[] }).argv);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+  }
+}
+
 async function patchAgent(testApp: TestApp, id: string, body: Record<string, unknown>) {
   const response = await testApp.app.inject({ method: "PATCH", url: `${API}/agents/${id}`, payload: body });
   expect(response.statusCode).toBe(200);
@@ -288,6 +298,26 @@ describe("Maestro no terminal interativo (pty) de ponta a ponta", () => {
     const bad = await testApp.app.inject({ method: "PATCH", url: "/api/workspaces/principal", payload: { maestro: { sessionName: "linha\n/exit" } } });
     expect(bad.statusCode).toBe(400);
   }, 20_000);
+
+  it("Remote Control por workspace: desligar reinicia o Maestro sem ele; escolher o mesmo que a plataforma volta ao padrão", async () => {
+    const testApp = await setup(undefined, useFakeTui());
+    await patchAgent(testApp, "maestro", { engine: "claude" });
+    await waitTerminal(testApp, (info) => info.status === "idle" && info.remote?.active === true);
+    const off = await testApp.app.inject({ method: "PATCH", url: "/api/workspaces/principal", payload: { maestro: { remoteControl: false } } });
+    expect(off.statusCode).toBe(200);
+    expect((off.json() as Workspace).maestro).toEqual({ remoteControl: false });
+    const spawnsOff = await tuiSpawns(testApp, 2);
+    expect(spawnsOff).toHaveLength(2);
+    expect(spawnsOff[1]).not.toContain("--remote-control");
+
+    // A plataforma está ligada (padrão dos testes): ligar no workspace é voltar ao padrão, sem escolha guardada.
+    const on = await testApp.app.inject({ method: "PATCH", url: "/api/workspaces/principal", payload: { maestro: { remoteControl: true } } });
+    expect((on.json() as Workspace).maestro).toEqual({});
+    const spawnsOn = await tuiSpawns(testApp, 3);
+    await waitTerminal(testApp, (info) => info.status === "idle" && info.remote?.active === true, 10_000);
+    expect(spawnsOn).toHaveLength(3);
+    expect(spawnsOn[2]).toContain("--remote-control");
+  }, 30_000);
 
   it("reiniciar o server: o Maestro sobe sozinho na MESMA conversa (--resume) com o Remote Control; o pedido aberto e a conversa continuam", async () => {
     const first = await setup(undefined, useFakeTui());

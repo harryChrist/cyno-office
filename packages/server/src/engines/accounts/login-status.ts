@@ -11,6 +11,7 @@ import { isWindows, userHomeDir } from "../../platform/os";
 import { defaultProbe, type EngineBinary, type EngineProbe } from "../terminals/engines";
 import { parseLoggedIn } from "../terminals/engine-status";
 import type { EngineAccountStore } from "./account-store";
+import type { AgyLoginVault } from "./agy-vault";
 
 /** Validade do cache de estado de login por conta (10 s: abrir a tela não dispara processos repetidos). */
 export const LOGIN_CACHE_TTL_MS = 10_000;
@@ -64,6 +65,8 @@ export type AccountLoginCheckerOptions = {
   /** Ambiente e plataforma opcionais (para simular Windows/Linux nos testes). */
   env?: NodeJS.ProcessEnv;
   platform?: NodeJS.Platform;
+  /** Windows: troca de contas do Antigravity (a conta em uso responde pelo `agy`; as outras pelo login guardado). */
+  agyVault?: Pick<AgyLoginVault, "current" | "hasSaved" | "liveExists">;
 };
 
 type CacheEntry = { loggedIn: boolean; at: number };
@@ -140,6 +143,12 @@ export class AccountLoginChecker {
     this.cache.delete(this.key(engine, accountId));
   }
 
+  /** Esquece o estado de todas as contas de um motor (ex.: o login em uso do Antigravity trocou de conta). */
+  invalidateEngine(engine: AccountEngine): void {
+    for (const key of [...this.cache.keys()]) if (key.startsWith(`${engine}:`)) this.cache.delete(key);
+    if (engine === "gemini") this.agyWindows = undefined;
+  }
+
   /** Monta a lista de `GET /api/engines/accounts`: contas padrão sintéticas + contas extras, todas com `loggedIn`. */
   async listWithStatus(): Promise<EngineAccountView[]> {
     const extras = this.options.store.list();
@@ -180,6 +189,14 @@ export class AccountLoginChecker {
 
   private async compute(target: LoginTarget): Promise<boolean> {
     if (target.engine === "gemini") {
+      const vault = isWindows(this.options.platform) ? this.options.agyVault : undefined;
+      if (vault) {
+        // O login em uso é o da conta em uso; as outras só têm o que o Cyno guardou delas (conferir pelo nome é instantâneo;
+        // perguntar ao `agy` leva segundos a cada troca).
+        const accountId = target.isDefault ? DEFAULT_ACCOUNT_ID : target.accountId;
+        const saved = vault.current() === accountId ? vault.liveExists() : vault.hasSaved(accountId);
+        return saved.catch(() => false);
+      }
       const profile = target.isDefault ? undefined : this.options.store.profileEnv({ id: target.accountId, engine: "gemini" });
       const homeDir = target.isDefault ? this.realHomeDir : (profile?.USERPROFILE ?? profile?.HOME)!;
       if (await fileExists(agyTokenFile(homeDir))) return true;

@@ -63,7 +63,7 @@ export function RemoteControlSettings() {
         </details>
         <SettingSwitch
           title="Remote Control nos Maestros"
-          line="Vale na próxima vez que o terminal do Maestro subir (para o Maestro e abra de novo, ou reinicie o app)."
+          line="É o padrão: cada workspace pode ligar ou desligar o Maestro dele em Modelos e Maestro. Vale na hora (o Maestro reinicia quando estiver livre)."
           seal="plataforma"
           checked={data.enabled}
           inherited={data.source === "env"}

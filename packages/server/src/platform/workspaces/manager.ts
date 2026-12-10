@@ -38,6 +38,7 @@ import { SubscriptionUsageTracker } from "../../engines/usage/subscription-usage
 import { checkWorkFolderPath, FOLDER_ERRORS, newFolderId } from "./folders";
 import { emptyOffice, welcomeNotes, writeWorkspaceData } from "./init";
 import { WorkspaceRuntime, type RuntimeOptions } from "../../workspace/runtime";
+import { remoteControlOn } from "../../engines/terminals/manager";
 import { activeActivity } from "../../workspace/activity/log";
 
 type GestaoPatch = GestaoOverrides;
@@ -215,6 +216,11 @@ export class WorkspaceManager {
       const merged: MaestroSettings = { ...workspace.maestro };
       if (change.maestro.keepAlive !== undefined) merged.keepAlive = change.maestro.keepAlive;
       if (change.maestro.sessionName !== undefined) merged.sessionName = change.maestro.sessionName;
+      // Escolher o mesmo que a plataforma é voltar ao padrão: o workspace passa a seguir a chave da plataforma de novo.
+      if (change.maestro.remoteControl !== undefined) {
+        if (change.maestro.remoteControl === this.platformRemoteControl()) delete merged.remoteControl;
+        else merged.remoteControl = change.maestro.remoteControl;
+      }
       const custom = merged.sessionName?.trim();
       if (custom) merged.sessionName = custom;
       else delete merged.sessionName;
@@ -236,7 +242,7 @@ export class WorkspaceManager {
     if (reset.size > 0 && workspace.dispatch && Object.keys(workspace.dispatch).length === 0) delete workspace.dispatch;
     for (const key of resetOf("gestao")) if (workspace.gestao) delete workspace.gestao[key as "dailyAt" | "weekly" | "ai"];
     if (reset.size > 0 && workspace.gestao && Object.keys(workspace.gestao).length === 0) delete workspace.gestao;
-    for (const key of resetOf("maestro")) if (workspace.maestro) delete workspace.maestro[key as "keepAlive" | "sessionName"];
+    for (const key of resetOf("maestro")) if (workspace.maestro) delete workspace.maestro[key as "keepAlive" | "sessionName" | "remoteControl"];
     if (reset.size > 0 && workspace.maestro && Object.keys(workspace.maestro).length === 0) delete workspace.maestro;
     const accessReset = resetOf("access");
     if (accessReset.length > 0 && workspace.access) {
@@ -253,7 +259,19 @@ export class WorkspaceManager {
     // "Manter o Maestro sempre rodando" mudou: sobe agora ou volta a contar a ociosidade.
     if (change.maestro !== undefined || resetOf("maestro").length > 0) runtime.terminals.refreshMaestro();
     if (maestroSessionName(workspace.maestro, workspace.name) !== sessionBefore) runtime.terminals.renameMaestroSession();
+    // Remote Control do Maestro ligado ou desligado: o terminal vivo do outro jeito reinicia quando estiver livre.
+    if (change.maestro?.remoteControl !== undefined || reset.has("maestro.remoteControl")) runtime.terminals.syncMaestroRemote();
     return workspace;
+  }
+
+  /** A chave de Remote Control da plataforma (o padrão dos workspaces sem escolha própria). */
+  platformRemoteControl(): boolean {
+    return remoteControlOn(this.options.terminals.maestroPty?.remoteControl);
+  }
+
+  /** A chave da plataforma mudou: os Maestros que seguem o padrão e estão do outro jeito reiniciam quando livres. */
+  syncMaestroRemote(): void {
+    for (const runtime of this.runtimes.values()) runtime.terminals.syncMaestroRemote();
   }
 
   /**

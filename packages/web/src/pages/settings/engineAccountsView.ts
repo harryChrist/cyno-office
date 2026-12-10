@@ -21,9 +21,24 @@ export const ACCOUNTS_HELP_LINE =
 export const SINGLE_LOGIN_WARNING =
   "No Windows o Antigravity guarda um login só para todas as contas (no Gerenciador de Credenciais). Entrar nesta conta troca o login da conta padrão: os agentes do Antigravity passam a usar a conta em que você entrar agora.";
 
-/** Avisar antes de entrar? Só numa conta extra de um motor com um login só neste servidor. */
-export function warnsBeforeLogin(engine: AccountEngine, accountId: string, singleLogin: readonly AccountEngine[]): boolean {
+/** Antigravity no Windows com troca de contas: entrar em qualquer conta tira o login em uso do lugar (guardado). */
+export const LOGIN_SWAP_WARNING =
+  "No Windows o Antigravity usa uma conta por vez para todos os agentes. Ao entrar aqui, o Cyno guarda o login em uso e abre o Antigravity sem login, para você entrar com a conta certa (para outra conta Google, abra o link numa janela anônima). Terminado o login, esta vira a conta em uso; se você fechar antes, o login anterior volta.";
+
+/** Avisar antes de entrar? Num motor com um login só: em qualquer conta se ele troca de conta, senão só nas extras. */
+export function warnsBeforeLogin(
+  engine: AccountEngine,
+  accountId: string,
+  singleLogin: readonly AccountEngine[],
+  loginSwap: readonly AccountEngine[] = [],
+): boolean {
+  if (loginSwap.includes(engine)) return true;
   return accountId !== DEFAULT_ACCOUNT_ID && singleLogin.includes(engine);
+}
+
+/** Dá para trocar a conta em uso deste motor? (Num motor de login único, só se ele troca pelo login guardado.) */
+export function canSwitchAccount(engine: AccountEngine, singleLogin: readonly AccountEngine[], loginSwap: readonly AccountEngine[]): boolean {
+  return !singleLogin.includes(engine) || loginSwap.includes(engine);
 }
 
 export const ACCOUNT_DELETE_WARNING =
