@@ -1,4 +1,4 @@
-import { boardExportQuerySchema, boardFileName, boardParamsSchema, buildBoardDocument, BOARD_CSP_HEADER, publicBoardMeta, setBoardShareBodySchema, type BoardShare } from "@cyno/shared";
+import { boardExportQuerySchema, boardFileName, boardParamsSchema, buildBoardDocument, boardCspHeader, publicBoardMeta, setBoardShareBodySchema, type BoardShare } from "@cyno/shared";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { clientIp } from "../platform/auth/routes";
 import { HttpError } from "../platform/http/errors";
@@ -21,7 +21,7 @@ function attachment(fileName: string): string {
 }
 
 /** O documento HTML de um quadro (página + dados do disco, meta pública), como o link e o PDF mostram. */
-async function boardDocument(runtime: WorkspaceRuntime, id: string): Promise<{ html: string; title: string }> {
+async function boardDocument(runtime: WorkspaceRuntime, id: string): Promise<{ html: string; title: string; network?: { domains: string[] } }> {
   const board = runtime.boards.get(id);
   const [html, dataText] = await Promise.all([runtime.boards.readPage(id), runtime.boards.readData(id)]);
   const data = ((): unknown => {
@@ -31,7 +31,8 @@ async function boardDocument(runtime: WorkspaceRuntime, id: string): Promise<{ h
       return {};
     }
   })();
-  return { html: buildBoardDocument({ html, data, meta: publicBoardMeta(board) }), title: board.title };
+  // A internet do quadro (se o dono ligou) vale no link e no PDF: a página carrega os arquivos de fora de que precisa.
+  return { html: buildBoardDocument({ html, data, meta: publicBoardMeta(board), ...(board.network ? { network: board.network } : {}) }), title: board.title, ...(board.network ? { network: board.network } : {}) };
 }
 
 /**
@@ -74,11 +75,12 @@ export function registerBoardShareRoutes(scope: FastifyInstance, runtimeOf: Runt
   scope.get("/boards/:id/export", async (request, reply) => {
     const { id } = boardParamsSchema.parse(request.params);
     boardExportQuerySchema.parse(request.query ?? {});
-    // O PDF não usa o navegador dos agentes do workspace: abre um Chromium próprio, sem rede, só com o documento do quadro.
-    const { html, title } = await boardDocument(runtimeOf(request), id);
+    // O PDF não usa o navegador dos agentes do workspace: abre um Chromium próprio, só com o documento do quadro e, se a
+    // internet do quadro está ligada, os endereços liberados (nunca a rede local por "*").
+    const { html, title, network } = await boardDocument(runtimeOf(request), id);
     let pdf: Buffer;
     try {
-      pdf = await renderBoardPdf(html);
+      pdf = await renderBoardPdf(html, undefined, network);
     } catch (error) {
       if (error instanceof BoardPdfTimeoutError || (error instanceof Error && error.name === "BoardPdfTimeoutError")) return reply.code(504).send({ error: "O PDF demorou demais para ficar pronto. Tente de novo ou use um quadro menor." });
       const reason = error instanceof Error ? (error.message.split("\n")[0] ?? "") : String(error);
@@ -156,7 +158,7 @@ export function registerPublicBoardRoute(app: FastifyInstance, manager: Workspac
     if (board.dataBytes > PUBLIC_BOARD_MAX_DATA_BYTES) return sealed(reply, "default-src 'none'; style-src 'unsafe-inline'").code(413).send(TOO_BIG_PAGE);
     const dataText = await runtime.boards.readData(board.id);
     if (Buffer.byteLength(dataText) > PUBLIC_BOARD_MAX_DATA_BYTES) return sealed(reply, "default-src 'none'; style-src 'unsafe-inline'").code(413).send(TOO_BIG_PAGE);
-    const { html } = await boardDocument(runtime, board.id);
-    return sealed(reply, BOARD_CSP_HEADER).code(200).send(html);
+    const { html, network } = await boardDocument(runtime, board.id);
+    return sealed(reply, boardCspHeader(network)).code(200).send(html);
   });
 }

@@ -1,6 +1,7 @@
 import type { Board } from "@cyno/shared";
 import { describe, expect, it } from "vitest";
 import { accentIndex, applyBoardEvent, boardCountLabel, filterBoards, initialOf, moveIndex, normalizeText, resolveRoute, sortBoards, touchedAt, authorLabel, boardIdFromSub, dataAgeLabel, deleteMessage, liveAction, parseFrameMessage, pickBoard, relativeTime, currentExpiryOption, expiryOptionLabel, isLocalHostname, shareExpiryLabel, shareLink } from "./quadroView";
+import { parseDomainList } from "./QuadroNetwork";
 
 const board = (id: string, title = id): Board => ({ id, title, description: "", createdBy: "clara", createdAt: "2026-11-16T10:00:00.000Z", pageUpdatedAt: "2026-11-16T10:00:00.000Z", dataUpdatedAt: "2026-11-16T10:00:00.000Z", pageBytes: 10, dataBytes: 10 });
 
@@ -192,5 +193,22 @@ describe("compartilhar por link", () => {
   it("a confirmação de apagar avisa do link só quando há compartilhamento", () => {
     expect(deleteMessage("X")).not.toContain("link compartilhado");
     expect(deleteMessage("X", true)).toContain("O link compartilhado deste quadro para de funcionar.");
+  });
+});
+
+describe("internet do quadro na tela", () => {
+  it("o pedido de Quadro.fetch do iframe vira uma busca; pedido sem id é ignorado", () => {
+    expect(parseFrameMessage({ type: "quadro:fetch", requestId: "f1", request: { url: "https://api.clickup.com/v2/team", method: "GET", headers: { Authorization: "{{secret:clickup}}" } } })).toEqual({
+      type: "fetch",
+      requestId: "f1",
+      request: { url: "https://api.clickup.com/v2/team", method: "GET", headers: { Authorization: "{{secret:clickup}}" } },
+    });
+    expect(parseFrameMessage({ type: "quadro:fetch", request: { url: "https://x.com" } })).toBeNull();
+  });
+
+  it("a lista de endereços aceita um por linha, vírgula ou espaço, normaliza e recusa o inválido", () => {
+    expect(parseDomainList("https://API.clickup.com/v2\n*.exemplo.com, *  api.clickup.com")).toEqual({ domains: ["api.clickup.com", "exemplo.com", "*"] });
+    expect(parseDomainList("isso não é")).toHaveProperty("error");
+    expect(parseDomainList("")).toEqual({ domains: [] });
   });
 });

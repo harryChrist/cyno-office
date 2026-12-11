@@ -3,6 +3,7 @@ import path from "node:path";
 import {
   applyMergePatch,
   BOARD_LIMITS,
+  BOARD_NETWORK_LIMITS,
   boardActivityAt,
   boardsFileSchema,
   nextBoardId,
@@ -205,6 +206,54 @@ export class BoardService {
     });
   }
 
+  /** O dono liga ou desliga a internet do quadro e escolhe os endereços liberados. */
+  setNetwork(id: string, input: { enabled: boolean; domains: readonly string[] }): Promise<Board> {
+    return this.run(async () => {
+      const board = this.ownerMust(id);
+      const domains = [...new Set(input.domains)];
+      if (input.enabled && domains.length === 0) throw new HttpError(400, "Escolha pelo menos um endereço (ou * para qualquer site).");
+      if (input.enabled) board.network = { domains };
+      else delete board.network;
+      await this.writeIndex();
+      this.deps.publish({ type: "board:upserted", board: structuredClone(board), changed: ["meta"] });
+      return structuredClone(board);
+    });
+  }
+
+  /** Os segredos do quadro (nome -> valor). Só o servidor lê: nunca vão para a tela, os eventos nem os agentes. */
+  async readSecrets(id: string): Promise<Record<string, string>> {
+    this.get(id);
+    try {
+      const parsed: unknown = JSON.parse(await readFile(this.secretsFile(id), "utf8"));
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+      return Object.fromEntries(Object.entries(parsed as Record<string, unknown>).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+    } catch {
+      return {};
+    }
+  }
+
+  /** O dono guarda (ou troca) um segredo. */
+  setSecret(id: string, name: string, value: string): Promise<Board> {
+    return this.run(async () => {
+      const board = this.ownerMust(id);
+      const secrets = await this.readSecrets(id);
+      if (!(name in secrets) && Object.keys(secrets).length >= BOARD_NETWORK_LIMITS.secrets) throw new HttpError(400, `Este quadro já tem ${BOARD_NETWORK_LIMITS.secrets} segredos (o máximo).`);
+      secrets[name] = value;
+      return this.writeSecrets(board, secrets);
+    });
+  }
+
+  /** O dono apaga um segredo. */
+  deleteSecret(id: string, name: string): Promise<Board> {
+    return this.run(async () => {
+      const board = this.ownerMust(id);
+      const secrets = await this.readSecrets(id);
+      if (!(name in secrets)) throw new HttpError(404, `O segredo "${name}" não existe neste quadro.`);
+      delete secrets[name];
+      return this.writeSecrets(board, secrets);
+    });
+  }
+
   /** Apaga o quadro e a pasta dele (só o dono, pela rota). */
   async delete(id: string): Promise<void> {
     await this.deps.queue.enqueue(async () => {
@@ -227,6 +276,27 @@ export class BoardService {
         result = await task();
       })
       .then(() => result);
+  }
+
+  private ownerMust(id: string): Board {
+    const board = this.items.find((item) => item.id === id);
+    if (!board) throw new HttpError(404, `Quadro "${id}" não encontrado`);
+    return board;
+  }
+
+  private secretsFile(id: string): string {
+    return path.join(this.deps.boardDir(id), "secrets.json");
+  }
+
+  private async writeSecrets(board: Board, secrets: Record<string, string>): Promise<Board> {
+    await mkdir(this.deps.boardDir(board.id), { recursive: true });
+    await writeJsonAtomic(this.secretsFile(board.id), secrets);
+    const names = Object.keys(secrets).sort();
+    if (names.length > 0) board.secretNames = names;
+    else delete board.secretNames;
+    await this.writeIndex();
+    this.deps.publish({ type: "board:upserted", board: structuredClone(board), changed: ["meta"] });
+    return structuredClone(board);
   }
 
   private must(id: string): Board {

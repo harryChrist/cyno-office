@@ -33,6 +33,10 @@ export async function startServer(options: StartServerOptions = {}): Promise<Run
   const { loadEnvFile = true } = options;
   let system: ActivityHandle | undefined;
   try {
+    // O agy que o Cyno abre (agentes, consulta de cota, login) não se atualiza sozinho: o atualizador dele (`agy --bg-updater`)
+    // sobe num processo à parte que o Cyno não esconde, e no Windows aparecia como um terminal piscando na tela. A atualização
+    // do agy fica com quem o usa direto no terminal (ou `agy update`). Quem quiser o contrário define a variável no ambiente.
+    process.env.AGY_CLI_DISABLE_AUTO_UPDATE ??= "1";
     // Datas do app (calendário, "hoje", "amanhã") no fuso do usuário, não no da máquina (UTC). As CLIs
     // dos agentes herdam. TZ=... no ambiente troca.
     if (loadEnvFile) loadRootEnvFile();

@@ -26,19 +26,74 @@ import { BOARD_KIT_JS } from "./js";
  * JS do kit e, por fim, o HTML do agente (os scripts dele já encontram `window.Quadro`).
  */
 
-/** Sem rede: nada de fetch/XHR/WebSocket/formulário; imagens só https/data/blob; fonte só data:. */
-export const BOARD_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src https: data: blob:; font-src data:; base-uri 'none'; form-action 'none'";
+/**
+ * Quadro sem internet: nada de fetch/XHR/WebSocket/formulário nem arquivo de fora; imagens só https/data/blob; fonte só
+ * data:. `unsafe-eval` fica liberado (algumas bibliotecas usam): a página é isolada, não alcança nada a mais com ele.
+ */
+export const BOARD_CSP = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src https: data: blob:; font-src data:; base-uri 'none'; form-action 'none'";
+
+/** O que a página pode fazer além de rodar scripts (nunca `allow-same-origin`: com ele a página alcançaria a sessão do app). */
+export const BOARD_SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox allow-forms allow-modals allow-downloads";
+
+/** A internet do quadro (Board.network): os endereços liberados, ou "*". */
+export type BoardNetwork = { domains: readonly string[] };
+
+/** As origens que a CSP libera para um quadro com internet: "*" = qualquer site; um domínio vale também para os subdomínios. */
+export function boardNetworkSources(domains: readonly string[]): string[] {
+  if (domains.includes("*")) return ["https:", "http:", "wss:", "ws:"];
+  const out = new Set<string>();
+  for (const raw of domains) {
+    const entry = raw.trim().toLowerCase();
+    if (!/^[a-z0-9.\-:[\]]+$/.test(entry)) continue;
+    const ipOrPort = /:\d+$/.test(entry) || entry.startsWith("[") || /^\d+\.\d+\.\d+\.\d+$/.test(entry);
+    for (const scheme of ["https", "http", "wss", "ws"]) {
+      out.add(`${scheme}://${entry}`);
+      if (!ipOrPort) out.add(`${scheme}://*.${entry}`);
+    }
+  }
+  return [...out];
+}
 
 /**
- * A CSP do documento servido como PÁGINA (o link público), no cabeçalho HTTP: `sandbox allow-scripts` dá à página uma
- * origem opaca (sem cookies e sem acesso ao app, como o iframe da tela), o que um `<meta>` não consegue fazer.
+ * A CSP de um quadro: sem internet, `BOARD_CSP`. Com internet (o dono liga e escolhe os endereços), a página pode carregar
+ * scripts, estilos, fontes, vídeo/áudio e iframes desses endereços e conversar direto com eles (fetch, WebSocket), além
+ * do `Quadro.fetch` pelo servidor (que é o caminho dos segredos e das APIs que recusam chamada do navegador).
  */
-export const BOARD_CSP_HEADER = `sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox; ${BOARD_CSP}`;
+export function boardCsp(network?: BoardNetwork): string {
+  const sources = network?.domains.length ? boardNetworkSources(network.domains) : [];
+  if (sources.length === 0) return BOARD_CSP;
+  const src = sources.join(" ");
+  return [
+    "default-src 'none'",
+    `script-src 'unsafe-inline' 'unsafe-eval' blob: ${src}`,
+    `style-src 'unsafe-inline' ${src}`,
+    `img-src https: http: data: blob:`,
+    `font-src data: ${src}`,
+    `connect-src ${src}`,
+    `media-src data: blob: ${src}`,
+    `frame-src ${src}`,
+    `worker-src blob: ${src}`,
+    "base-uri 'none'",
+    `form-action ${src}`,
+  ].join("; ");
+}
+
+/** A CSP enviada como cabeçalho (link público, PDF): com o sandbox, que um `<meta>` não consegue aplicar. */
+export function boardCspHeader(network?: BoardNetwork): string {
+  return `sandbox ${BOARD_SANDBOX}; ${boardCsp(network)}`;
+}
+
+/**
+ * A CSP do documento servido como PÁGINA (link público de um quadro sem internet), no cabeçalho HTTP: o `sandbox` dá à
+ * página uma origem opaca (sem cookies e sem acesso ao app, como o iframe da tela), o que um `<meta>` não consegue fazer.
+ */
+export const BOARD_CSP_HEADER = boardCspHeader();
 
 /** O que a página enxerga em `Quadro.meta` (um recorte do Board: tudo opcional, para pré-visualizações). */
-export type BoardMeta = Partial<Pick<Board, "id" | "title" | "description" | "source" | "createdBy" | "createdAt" | "pageUpdatedAt" | "dataUpdatedAt" | "pageBytes" | "dataBytes">>;
+export type BoardMeta = Partial<Pick<Board, "id" | "title" | "description" | "source" | "createdBy" | "createdAt" | "pageUpdatedAt" | "dataUpdatedAt" | "pageBytes" | "dataBytes" | "network" | "secretNames">>;
 
-export type BuildBoardDocumentInput = { html: string; data: unknown; meta?: BoardMeta };
+/** `network`: a internet do quadro (padrão: a de `meta.network`; sem nenhuma, a página não carrega nada de fora). */
+export type BuildBoardDocumentInput = { html: string; data: unknown; meta?: BoardMeta; network?: BoardNetwork };
 
 /** JSON seguro dentro de uma tag <script>: nada de "<" (fecharia a tag com </script> ou abriria <!--), nem U+2028/2029. */
 export function jsonForScript(value: unknown): string {
@@ -48,7 +103,7 @@ export function jsonForScript(value: unknown): string {
 
 const escapeText = (text: string): string => text.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
-export function buildBoardDocument({ html, data, meta }: BuildBoardDocumentInput): string {
+export function buildBoardDocument({ html, data, meta, network }: BuildBoardDocumentInput): string {
   const envelope = jsonForScript({ data: data ?? {}, meta: meta ?? {} });
   return [
     "<!doctype html>",
@@ -56,7 +111,7 @@ export function buildBoardDocument({ html, data, meta }: BuildBoardDocumentInput
     "<head>",
     '<meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
-    `<meta http-equiv="Content-Security-Policy" content="${BOARD_CSP}">`,
+    `<meta http-equiv="Content-Security-Policy" content="${boardCsp(network ?? meta?.network)}">`,
     `<title>${escapeText(meta?.title ?? "Quadro")}</title>`,
     `<style id="quadro-kit">${BOARD_KIT_CSS}</style>`,
     "</head>",

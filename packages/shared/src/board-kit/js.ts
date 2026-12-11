@@ -9,6 +9,8 @@
  *                       { type: "quadro:height", height: n }      altura do conteúdo em px (opcional: use para ajustar a altura do iframe)
  *                       { type: "quadro:error", message: "..." }  erro de script da página do agente (opcional: mostre um aviso)
  *                       { type: "quadro:export-result", requestId, format, ok: true, text } | { ..., ok: false, error }  resposta ao pedido de exportação
+ *                       { type: "quadro:fetch", requestId, request: { url, method, headers, body } }  Quadro.fetch (a mãe busca pelo servidor)
+ *   mãe para o iframe:  { type: "quadro:fetch-result", requestId, ok: true, response } | { ..., ok: false, error }  resposta do Quadro.fetch
  *   mãe para o iframe:  { type: "quadro:data", data: <json>, meta?: <BoardMeta> }  dados novos: o kit troca Quadro.data e chama os Quadro.onData
  *                       { type: "quadro:export", requestId, format: "md" | "csv" }  pede o quadro em Markdown ou CSV (veja Quadro.toMarkdown/toCsv)
  * Também expõe window.__quadroSettled (true quando o primeiro desenho terminou: serve para PDF e capturas).
@@ -767,9 +769,55 @@ export const BOARD_KIT_JS = String.raw`
   /** Roda fn quando o HTML terminou de carregar (para scripts colocados antes dos elementos). */
   Q.ready = whenReady;
 
+  /* ---------- Internet do quadro (pelo servidor do Cyno) ---------- */
+  var fetches = {}, fetchSeq = 0;
+  /**
+   * Busca um endereço pela internet do quadro: quem busca é o servidor do Cyno, só nos endereços que o dono liberou.
+   * Segredos entram como {{secret:NOME}} na URL, nos cabeçalhos ou no corpo (o servidor troca pelo valor).
+   * opts: { method, headers, body } (body em texto; objeto vira JSON). Devolve { ok, status, statusText, headers, text(), json(), truncated }.
+   * Fora do Cyno (link público, arquivo baixado) não há internet: a promessa falha com uma mensagem clara.
+   */
+  Q.fetch = function (url, opts) {
+    opts = opts || {};
+    return new Promise(function (resolve, reject) {
+      if (window.parent === window) { reject(new Error("Este quadro só busca dados de fora quando aberto dentro do Cyno.")); return; }
+      var body = opts.body;
+      if (body != null && typeof body !== "string") body = JSON.stringify(body);
+      var headers = {};
+      if (opts.headers) Object.keys(opts.headers).forEach(function (k) { headers[k] = String(opts.headers[k]); });
+      fetchSeq++;
+      var id = "f" + Date.now().toString(36) + "-" + fetchSeq;
+      var timer = setTimeout(function () { delete fetches[id]; reject(new Error("Sem resposta da internet do quadro em 60 s.")); }, 60000);
+      fetches[id] = { resolve: resolve, reject: reject, timer: timer };
+      var request = { url: String(url), method: String(opts.method || "GET").toUpperCase(), headers: headers };
+      if (body != null) request.body = body;
+      try { window.parent.postMessage({ type: "quadro:fetch", requestId: id, request: request }, "*"); }
+      catch (err) { clearTimeout(timer); delete fetches[id]; reject(err); }
+    });
+  };
+  function settleFetch(m) {
+    var p = fetches[m.requestId];
+    if (!p) return;
+    delete fetches[m.requestId];
+    clearTimeout(p.timer);
+    if (!m.ok) { p.reject(new Error(String(m.error || "A busca falhou."))); return; }
+    var r = m.response || {};
+    var text = String(r.body == null ? "" : r.body);
+    p.resolve({
+      ok: r.status >= 200 && r.status < 300,
+      status: r.status,
+      statusText: r.statusText || "",
+      headers: r.headers || {},
+      truncated: !!r.truncated,
+      text: function () { return Promise.resolve(text); },
+      json: function () { try { return Promise.resolve(JSON.parse(text)); } catch (err) { return Promise.reject(err); } },
+    });
+  }
+
   window.addEventListener("message", function (e) {
     var m = e.data;
     if (e.source !== window.parent || !m || typeof m !== "object") return;
+    if (m.type === "quadro:fetch-result") { settleFetch(m); return; }
     if (m.type === "quadro:data") {
       Q.data = m.data == null ? {} : m.data;
       if (m.meta) Q.meta = m.meta;

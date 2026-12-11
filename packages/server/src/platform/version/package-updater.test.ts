@@ -82,6 +82,15 @@ describe("atualização pelo pacote leve", () => {
     expect((await none.updates.check()).status).toBe("up-to-date");
   });
 
+  it("mostra a versão do pacote em uso; sem ela (pacote antigo), a do instalador", async () => {
+    const key = signer();
+    const base = { appDir: await tempDir(), shellVersion: "1.0.1", publicKey: key.publicKey, fetch: await publish(10), url: "https://exemplo/app.json" };
+    const withVersion = new PackageUpdateService({ ...base, running: { build: 10, commit: "0123456789", date: "2026-12-09T00:00:00Z", version: "1.0.2" } });
+    expect((await withVersion.view()).version.version).toBe("1.0.2");
+    const old = new PackageUpdateService({ ...base, running: { build: 10, commit: "0123456789", date: "2026-12-09T00:00:00Z" } });
+    expect((await old.view()).version.version).toBe("1.0.1");
+  });
+
   it("a chave embutida é a mesma que o instalador usa", () => {
     const config = JSON.parse(readFileSync(path.join(repo, "packages/desktop/src-tauri/tauri.conf.json"), "utf8")) as { plugins: { updater: { pubkey: string } } };
     expect(PACKAGE_PUBLIC_KEY).toBe(config.plugins.updater.pubkey);

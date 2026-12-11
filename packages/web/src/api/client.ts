@@ -129,7 +129,25 @@ import { ENGINE_ACCOUNTS_PATH, ENGINE_ACTIVE_ACCOUNT_PATH, engineAccountItemPath
 import { ENGINE_STATUS_PATH, OPENROUTER_KEY_PATH, OPENROUTER_MODELS_PATH, engineAccountPath, engineProgramDetectPath, engineProgramModelsPath, engineConfigPath, engineInstallPath, engineInstallPlanPath, engineTestPath, engineVerifyPath, AUTH_LOGOUT_ALL_PATH, AUTH_LOGOUT_PATH, AUTH_PASSWORD_PATH, ENGINE_RETRY_PATH, MODEL_DEFAULTS_PATH, RETENTION_CLEANUP_PATH, RETENTION_PATH, VERSION_CHECK_PATH, VERSION_PATH, VERSION_UPDATE_PATH, ACTIVITY_SYSTEM_PATH, USAGE_REFRESH_PATH, workspaceAccessPath, workFolderPath, workFoldersPath } from "@cyno/shared";
 import type { ActivityQueryInput, ActivityResponse, ActivitySummary, ActivitySystemResponse, ChangePasswordBody, SecurityState, TwoFactorEnabled, TwoFactorSetup } from "@cyno/shared";
 import { AUTH_2FA_DISABLE_PATH, AUTH_2FA_ENABLE_PATH, AUTH_2FA_SETUP_PATH, AUTH_SECURITY_PATH, AUTH_UNBLOCK_PATH } from "@cyno/shared";
-import { boardDataPath, boardExportPath, boardPagePath, boardPath, boardSharePath, boardShareRotatePath, boardsPath, type Board, type BoardShare, type SetBoardShareBody, type UpdateBoardBody } from "@cyno/shared";
+import {
+  boardDataPath,
+  boardExportPath,
+  boardFetchPath,
+  boardNetworkPath,
+  boardPagePath,
+  boardPath,
+  boardSecretPath,
+  boardSharePath,
+  boardShareRotatePath,
+  boardsPath,
+  type Board,
+  type BoardFetchBody,
+  type BoardFetchResponse,
+  type BoardShare,
+  type SetBoardNetworkBody,
+  type SetBoardShareBody,
+  type UpdateBoardBody,
+} from "@cyno/shared";
 import { fileCountPath, fileCreatePath, fileDeletePath, fileListPath, fileRawPath, fileReadPath, fileRenamePath, fileRootsPath, fileSearchPath, fileUploadPath, fileWritePath } from "@cyno/shared";
 import type { FileCountResponse, FileCreateBody, FileCreateResponse, FileDeleteBody, FileDeleteResponse, FileListResponse, FileReadResponse, FileRenameBody, FileRenameResponse, FileRootsResponse, FileSearchResponse, FileWriteBody, FileWriteResponse } from "@cyno/shared";
 import { fsBrowsePath, type FsBrowseResponse } from "@cyno/shared";
@@ -701,6 +719,11 @@ export const api = {
   rotateBoardShare: (id: string) => requestJson<BoardShare>(`${ws()}${boardShareRotatePath(id)}`, { method: "POST" }),
   deleteBoardShare: (id: string) => requestJson<void>(`${ws()}${boardSharePath(id)}`, { method: "DELETE" }),
   /** O quadro em PDF, gerado pelo servidor (pode levar alguns segundos). */
+  setBoardNetwork: (id: string, body: SetBoardNetworkBody) => requestJson<Board>(`${ws()}${boardNetworkPath(id)}`, { method: "PUT", body }),
+  setBoardSecret: (id: string, name: string, value: string) => requestJson<Board>(`${ws()}${boardSecretPath(id, name)}`, { method: "PUT", body: { value } }),
+  deleteBoardSecret: (id: string, name: string) => requestJson<Board>(`${ws()}${boardSecretPath(id, name)}`, { method: "DELETE" }),
+  /** O Quadro.fetch da página do quadro: o servidor busca pela internet do quadro. */
+  boardFetch: (id: string, body: BoardFetchBody) => requestJson<BoardFetchResponse>(`${ws()}${boardFetchPath(id)}`, { method: "POST", body }),
   downloadBoardPdf: (id: string) => requestBlob(`${ws()}${boardExportPath(id, "pdf")}`),
   /** Espaço em disco do workspace e das pastas de trabalho (responde na hora; mede em segundo plano). */
   storageOf: (workspaceId: string) => requestJson<StorageResponse>(`/api/w/${segment(workspaceId)}/storage`),

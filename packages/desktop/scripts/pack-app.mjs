@@ -71,7 +71,8 @@ const git = (...args) => execFileSync("git", args, { cwd: REPO_ROOT, encoding: "
 
 function main() {
   const app = JSON.parse(readFileSync(path.join(RESOURCES, "app-version.json"), "utf8"));
-  const version = JSON.parse(readFileSync(path.join(DESKTOP_DIR, "src-tauri", "tauri.conf.json"), "utf8")).version;
+  // A versão do produto (veja build-resources.mjs); pacotes antigos, sem ela, usam a do instalador.
+  const version = app.version ?? JSON.parse(readFileSync(path.join(DESKTOP_DIR, "src-tauri", "tauri.conf.json"), "utf8")).version;
   const names = ["app-version.json", ...files(path.join(RESOURCES, "server"), "server"), ...files(path.join(RESOURCES, "web"), "web")];
   rmSync(OUT, { recursive: true, force: true });
   mkdirSync(OUT, { recursive: true });

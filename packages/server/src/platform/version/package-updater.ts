@@ -36,7 +36,13 @@ export const packageManifestSchema = z.object({
 export type PackageManifest = z.infer<typeof packageManifestSchema>;
 
 /** O que veio dentro do instalador (`resources/app-version.json`) ou do pacote em uso. */
-export const appBuildSchema = z.object({ build: z.number().int().nonnegative(), commit: z.string(), date: z.string() });
+export const appBuildSchema = z.object({
+  build: z.number().int().nonnegative(),
+  commit: z.string(),
+  date: z.string(),
+  /** A versão do produto (package.json da raiz) com que o pacote foi gerado; pacotes antigos não têm. */
+  version: z.string().regex(/^\d+\.\d+\.\d+$/).optional(),
+});
 export type AppBuild = z.infer<typeof appBuildSchema>;
 
 export function readAppBuild(root: string): AppBuild {
@@ -100,7 +106,8 @@ export class PackageUpdateService {
     const restartNeeded = ready.build > running.build;
     const short = (hash: string) => (hash ? { hash, short: hash.slice(0, 7) } : null);
     const commit = running.commit ? { hash: running.commit, short: running.commit.slice(0, 7), date: running.date, subject: "" } : null;
-    const info = { version: shellVersion, build: running.build || null, commit, dirty: false };
+    // A versão que a tela mostra é a do pacote em uso (chega pela atualização); sem ela, a do instalador.
+    const info = { version: running.version ?? shellVersion, build: running.build || null, commit, dirty: false };
     return {
       version: { ...info, branch: "main", source: "file", repoUrl: "https://github.com/harryChrist/cyno-office", label: formatVersionLabel(info) },
       check: { ...this.state, checking: this.inFlight !== null },

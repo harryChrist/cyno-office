@@ -1,4 +1,5 @@
-import { BOARD_CSP_HEADER } from "@cyno/shared";
+import { boardCspHeader, type BoardNetwork } from "@cyno/shared";
+import { checkBoardUrl } from "../board/board-fetch";
 import type { Browser } from "playwright-core";
 import { enqueueRender, launchRenderBrowser, type RenderLauncher } from "./render";
 
@@ -24,11 +25,20 @@ export class BoardPdfTimeoutError extends Error {
  * mídia "print", espera o primeiro desenho, mostra todas as linhas das tabelas e imprime em A4 paisagem.
  * Uma renderização por vez (fila compartilhada com as imagens) e o contexto é sempre fechado.
  */
-export function renderBoardPdf(documentHtml: string, launch: RenderLauncher = launchRenderBrowser): Promise<Buffer> {
-  return enqueueRender(() => render(documentHtml, launch));
+export function renderBoardPdf(documentHtml: string, launch: RenderLauncher = launchRenderBrowser, network?: BoardNetwork): Promise<Buffer> {
+  return enqueueRender(() => render(documentHtml, launch, network));
 }
 
-async function render(documentHtml: string, launch: RenderLauncher): Promise<Buffer> {
+/** Um pedido da página do quadro pode sair? Só com a internet do quadro ligada e para um endereço liberado (a mesma regra do Quadro.fetch). */
+async function allowedOut(url: string, network: BoardNetwork | undefined): Promise<boolean> {
+  if (!network?.domains.length) return false;
+  return checkBoardUrl(url, network.domains).then(
+    () => true,
+    () => false,
+  );
+}
+
+async function render(documentHtml: string, launch: RenderLauncher, network?: BoardNetwork): Promise<Buffer> {
   let browser: Browser | undefined;
   const work = (async () => {
     browser = await launch();
@@ -43,8 +53,9 @@ async function render(documentHtml: string, launch: RenderLauncher): Promise<Buf
     try {
       await context.route("**/*", async (route) => {
         if (route.request().url() === BOARD_URL) {
-          await route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", headers: { "content-security-policy": BOARD_CSP_HEADER }, body: documentHtml });
-        } else await route.abort("blockedbyclient");
+          await route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", headers: { "content-security-policy": boardCspHeader(network) }, body: documentHtml });
+        } else if (await allowedOut(route.request().url(), network)) await route.continue();
+        else await route.abort("blockedbyclient");
       });
       const page = await context.newPage();
       await page.emulateMedia({ media: "print" });

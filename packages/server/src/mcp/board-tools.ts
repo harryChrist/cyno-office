@@ -33,6 +33,10 @@ const describeBoard = (board: Board): string =>
     `data ${kb(board.dataBytes)} (updated ${board.dataUpdatedAt})`,
     `by ${board.createdBy}`,
     board.source ? `source: ${board.source}` : "source: (not set)",
+    // Só o dono liga a internet e guarda segredos; o agente só fica sabendo, para usar Quadro.fetch (veja o guia).
+    board.network
+      ? `internet: on (Quadro.fetch allowed for ${board.network.domains.join(", ")}${board.secretNames?.length ? `; secrets: ${board.secretNames.map((name) => `{{secret:${name}}}`).join(", ")}` : "; no secrets"})`
+      : "internet: off (only the owner can turn it on)",
   ].join(" · ");
 
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text);

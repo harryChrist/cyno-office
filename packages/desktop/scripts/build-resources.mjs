@@ -237,10 +237,14 @@ async function bundleServer(esbuild) {
   return outfile;
 }
 
-/** O que este pacote é: o app compara este número com o publicado para saber o que é mais novo. */
+/**
+ * O que este pacote é: o app compara o `build` com o publicado para saber o que é mais novo, e mostra a `version` (a do
+ * produto, no package.json da raiz), que chega junto com o pacote, sem precisar de instalador novo.
+ */
 function writeAppVersion() {
   const git = (...args) => runCommandOrFail("git", args, `git ${args[0]}`);
-  const info = { build: Number(git("rev-list", "--count", "HEAD")), commit: git("rev-parse", "HEAD"), date: git("log", "-1", "--format=%cI") };
+  const version = JSON.parse(readFileSync(path.join(REPO_ROOT, "package.json"), "utf8")).version;
+  const info = { build: Number(git("rev-list", "--count", "HEAD")), commit: git("rev-parse", "HEAD"), date: git("log", "-1", "--format=%cI"), version };
   writeFileSync(path.join(RESOURCES_DIR, "app-version.json"), `${JSON.stringify(info)}\n`, "utf8");
   return info;
 }

@@ -1,8 +1,28 @@
 import { describe, expect, it } from "vitest";
-import { BOARD_CSP, BOARD_EXAMPLE_CATALOG_HTML, BOARD_EXAMPLE_STUDY_HTML, BOARD_GUIDE, BOARD_KIT_CSS, BOARD_KIT_JS, buildBoardDocument, exampleCatalogData, exampleStudyData, jsonForScript } from "./index";
+import { BOARD_CSP, BOARD_CSP_HEADER, boardCsp, boardCspHeader, BOARD_EXAMPLE_CATALOG_HTML, BOARD_EXAMPLE_STUDY_HTML, BOARD_GUIDE, BOARD_KIT_CSS, BOARD_KIT_JS, buildBoardDocument, exampleCatalogData, exampleStudyData, jsonForScript } from "./index";
 
 const LS = String.fromCharCode(0x2028);
 const PS = String.fromCharCode(0x2029);
+
+describe("a regra de segurança da página (CSP)", () => {
+  it("sem internet não carrega nada de fora; com internet libera os endereços do quadro (e subdomínios) para scripts, estilos, fontes e conexões", () => {
+    expect(boardCsp()).toBe(BOARD_CSP);
+    expect(boardCspHeader()).toBe(BOARD_CSP_HEADER);
+    expect(BOARD_CSP).not.toMatch(/connect-src|https:\/\/cdn/);
+    const csp = boardCsp({ domains: ["cdn.jsdelivr.net", "127.0.0.1:8080"] });
+    for (const directive of ["script-src", "style-src", "font-src", "connect-src", "frame-src"]) {
+      const part = csp.split("; ").find((item) => item.startsWith(directive))!;
+      expect(part).toContain("https://cdn.jsdelivr.net");
+      expect(part).toContain("https://*.cdn.jsdelivr.net");
+      expect(part).toContain("http://127.0.0.1:8080");
+      expect(part).not.toContain("*.127.0.0.1");
+    }
+    expect(boardCsp({ domains: ["*"] })).toContain("script-src 'unsafe-inline' 'unsafe-eval' blob: https: http:");
+    expect(boardCspHeader({ domains: ["*"] })).not.toContain("allow-same-origin");
+    // O documento usa a internet que vier em meta.network.
+    expect(buildBoardDocument({ html: "", data: {}, meta: { network: { domains: ["cdn.jsdelivr.net"] } } })).toContain("connect-src https://cdn.jsdelivr.net");
+  });
+});
 
 describe("buildBoardDocument", () => {
   const doc = buildBoardDocument({ html: '<p id="x">oi</p>', data: { a: 1 }, meta: { id: "Q-0001", title: "Obras <b>" } });
@@ -13,7 +33,7 @@ describe("buildBoardDocument", () => {
     expect(order.every((index) => index >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(doc).toContain(`content="${BOARD_CSP}"`);
-    expect(BOARD_CSP).toContain("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src https: data: blob:; font-src data:");
+    expect(BOARD_CSP).toContain("default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src https: data: blob:; font-src data:");
     expect(doc).toContain("<title>Obras &lt;b&gt;</title>");
     expect(doc).toContain(BOARD_KIT_CSS);
   });

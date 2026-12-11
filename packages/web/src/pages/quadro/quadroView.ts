@@ -1,4 +1,4 @@
-import { BOARD_ID_PATTERN, BOARD_KIT_EXPORT_FORMATS, type Board, type BoardChange, type BoardExportResultMessage, type BoardKitExportFormat, type BoardShare, type ServerEvent } from "@cyno/shared";
+import { BOARD_ID_PATTERN, BOARD_KIT_EXPORT_FORMATS, boardFetchBodySchema, type Board, type BoardFetchBody, type BoardChange, type BoardExportResultMessage, type BoardKitExportFormat, type BoardShare, type ServerEvent } from "@cyno/shared";
 import { BOARD_USER_CREATOR } from "@cyno/shared";
 
 /** Lógica pura da tela do Quadro (endereço, lista de abas, o que cada evento faz, mensagens do iframe e textos). */
@@ -41,7 +41,12 @@ export function liveAction(changed: readonly BoardChange[]): LiveAction {
 }
 
 /** Mensagens que o iframe manda para a página-mãe (o kit do Quadro). */
-export type FrameMessage = { type: "ready" } | { type: "height"; height: number } | { type: "error"; message: string } | { type: "export-result"; result: BoardExportResultMessage };
+export type FrameMessage =
+  | { type: "ready" }
+  | { type: "height"; height: number }
+  | { type: "error"; message: string }
+  | { type: "export-result"; result: BoardExportResultMessage }
+  | { type: "fetch"; requestId: string; request: BoardFetchBody };
 
 export function parseFrameMessage(data: unknown): FrameMessage | null {
   if (typeof data !== "object" || data === null) return null;
@@ -56,6 +61,13 @@ export function parseFrameMessage(data: unknown): FrameMessage | null {
     const kind = format as BoardKitExportFormat;
     if (record.ok === true) return typeof record.text === "string" ? { type: "export-result", result: { type: "quadro:export-result", requestId, format: kind, ok: true, text: record.text } } : null;
     if (record.ok === false) return { type: "export-result", result: { type: "quadro:export-result", requestId, format: kind, ok: false, error: typeof record.error === "string" && record.error.trim() ? record.error.trim().slice(0, 400) : "Não deu para exportar o quadro." } };
+  }
+  if (record.type === "quadro:fetch") {
+    const { requestId } = record;
+    if (typeof requestId !== "string" || !requestId || requestId.length > 100) return null;
+    // A forma do pedido é conferida de novo no servidor; aqui só o básico para não repassar lixo.
+    const parsed = boardFetchBodySchema.safeParse(record.request);
+    return parsed.success ? { type: "fetch", requestId, request: parsed.data } : { type: "fetch", requestId, request: { url: "" } };
   }
   return null;
 }

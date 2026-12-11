@@ -311,7 +311,7 @@ describe("AntigravityCliAdapter", () => {
       },
       spec,
     );
-    expect(env).toEqual({ PATH: "/usr/bin", HOME: "/home/x", DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1000/bus", GIT_CEILING_DIRECTORIES: "/dados/workspaces/lab/agents" });
+    expect(env).toEqual({ PATH: "/usr/bin", HOME: "/home/x", DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1000/bus", AGY_CLI_DISABLE_AUTO_UPDATE: "1", GIT_CEILING_DIRECTORIES: "/dados/workspaces/lab/agents" });
     expect(sanitizeChildEnv({}, { GEMINI_API_KEY: "x", GOOGLE_API_KEY: "y", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" })).toEqual({ CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" });
     expect(isStrippedEnvName("GEMINI_API_KEY")).toBe(true);
   });

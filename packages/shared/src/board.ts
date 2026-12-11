@@ -54,6 +54,10 @@ export const boardSchema = z.object({
   dataUpdatedAt: z.iso.datetime(),
   pageBytes: z.number().int().min(0),
   dataBytes: z.number().int().min(0),
+  /** Internet do quadro (ausente = desligada): os endereços que a página pode buscar com `Quadro.fetch`. Só o dono liga. */
+  network: z.object({ domains: z.array(z.string()) }).optional(),
+  /** Os NOMES dos segredos guardados para este quadro (os valores nunca saem do servidor). */
+  secretNames: z.array(z.string()).optional(),
 });
 export type Board = z.output<typeof boardSchema>;
 
@@ -70,6 +74,83 @@ export const updateBoardBodySchema = z
   })
   .refine((body) => Object.values(body).some((value) => value !== undefined), { message: "Nada para mudar" });
 export type UpdateBoardBody = z.input<typeof updateBoardBodySchema>;
+
+// ---------- Internet e segredos do quadro ----------
+
+/**
+ * Internet do quadro: a página continua SEM rede (CSP sem conexões); ela pede com `Quadro.fetch(url, opções)`, a tela
+ * repassa ao servidor e o servidor busca, só nos endereços que o dono liberou. Os segredos (token do ClickUp, chave de
+ * uma API) ficam no servidor: a página escreve `{{secret:NOME}}` (ou `{{segredo:NOME}}`) na URL, nos cabeçalhos ou no
+ * corpo e o servidor troca pelo valor na hora de buscar, então o valor nunca chega à página, ao link público nem ao
+ * arquivo baixado (lá o `Quadro.fetch` não existe). Ligar a internet, escolher os endereços e guardar segredos é só do
+ * dono, pela tela; os agentes só veem se está ligada, quais endereços e os nomes dos segredos.
+ */
+export const BOARD_NETWORK_LIMITS = {
+  /** Endereços liberados por quadro. */
+  domains: 50,
+  /** Segredos por quadro. */
+  secrets: 30,
+  secretValueChars: 8 * 1024,
+  /** Corpo do pedido (bytes). */
+  requestBytes: 5 * 1024 * 1024,
+  /** Corpo da resposta (bytes): acima disso volta cortado, com `truncated`. */
+  responseBytes: 20 * 1024 * 1024,
+  timeoutMs: 30_000,
+} as const;
+
+/** "Qualquer site da internet" (os endereços da rede local continuam bloqueados, a menos que listados por nome). */
+export const BOARD_ANY_DOMAIN = "*";
+export const BOARD_SECRET_NAME_PATTERN = /^[A-Za-z0-9_-]{1,40}$/;
+/** O marcador que o servidor troca pelo segredo: `{{secret:NOME}}` ou `{{segredo:NOME}}`. */
+export const BOARD_SECRET_PLACEHOLDER = /\{\{\s*(?:secret|segredo)\s*:\s*([A-Za-z0-9_-]{1,40})\s*\}\}/g;
+
+/** Um endereço liberado: "*", um domínio ("api.clickup.com", que vale também para os subdomínios), "*.exemplo.com" ou um IP. */
+export const boardDomainSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .max(253)
+  .transform((value) => (value === BOARD_ANY_DOMAIN ? value : value.replace(/^[a-z]+:\/\//, "").replace(/[/?#].*$/, "").replace(/^\*\./, "").replace(/\.$/, "")))
+  .refine((value) => value === BOARD_ANY_DOMAIN || /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:\d{1,5})?$/.test(value) || /^\[[0-9a-f:]+\](:\d{1,5})?$/.test(value), {
+    message: "Endereço inválido: use um domínio como api.clickup.com, um IP ou * para qualquer site.",
+  });
+
+/** PUT /boards/:id/network: o dono liga ou desliga a internet do quadro e escolhe os endereços. */
+export const setBoardNetworkBodySchema = z.strictObject({
+  enabled: z.boolean(),
+  domains: z.array(boardDomainSchema).max(BOARD_NETWORK_LIMITS.domains, `Até ${BOARD_NETWORK_LIMITS.domains} endereços.`).default([]),
+});
+export type SetBoardNetworkBody = z.input<typeof setBoardNetworkBodySchema>;
+
+export const boardSecretParamsSchema = z.object({ id: boardIdSchema, name: z.string().regex(BOARD_SECRET_NAME_PATTERN, "Nome do segredo: letras, números, - e _ (até 40).") });
+/** PUT /boards/:id/secrets/:name: guarda (ou troca) o valor de um segredo. */
+export const setBoardSecretBodySchema = z.strictObject({
+  value: z.string().min(1, "O valor do segredo está vazio.").max(BOARD_NETWORK_LIMITS.secretValueChars, `O valor pode ter até ${BOARD_NETWORK_LIMITS.secretValueChars} caracteres.`),
+});
+
+export const BOARD_FETCH_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"] as const;
+/** POST /boards/:id/fetch: o pedido que a página fez com `Quadro.fetch` (a tela repassa como veio). */
+export const boardFetchBodySchema = z.strictObject({
+  url: z.string().min(1).max(8192),
+  method: z.enum(BOARD_FETCH_METHODS).optional(),
+  headers: z.record(z.string().max(200), z.string().max(16 * 1024)).optional(),
+  body: z.string().max(BOARD_NETWORK_LIMITS.requestBytes).optional(),
+});
+export type BoardFetchBody = z.input<typeof boardFetchBodySchema>;
+/** A resposta que volta para a página (texto; `truncated` quando passou de `responseBytes`). Os valores dos segredos vêm mascarados. */
+export type BoardFetchResponse = { status: number; statusText: string; headers: Record<string, string>; body: string; truncated?: true };
+
+export const boardNetworkPath = (id: string) => `${boardPath(id)}/network`;
+export const boardSecretPath = (id: string, name: string) => `${boardPath(id)}/secrets/${encodeURIComponent(name)}`;
+export const boardFetchPath = (id: string) => `${boardPath(id)}/fetch`;
+
+/**
+ * `Quadro.fetch` dentro do iframe:
+ *   iframe para a mãe:  { type: "quadro:fetch", requestId, request: BoardFetchBody }
+ *   mãe para o iframe:  { type: "quadro:fetch-result", requestId, ok: true, response: BoardFetchResponse } ou { ..., ok: false, error }
+ */
+export type BoardFetchRequestMessage = { type: "quadro:fetch"; requestId: string; request: BoardFetchBody };
+export type BoardFetchResultMessage = { type: "quadro:fetch-result"; requestId: string } & ({ ok: true; response: BoardFetchResponse } | { ok: false; error: string });
 
 /** O que mudou num `board:upserted`: a interface só recarrega o que mudou (dados = reenviar por postMessage, sem recarregar o iframe). */
 export type BoardChange = "meta" | "page" | "data";

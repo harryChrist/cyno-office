@@ -17,6 +17,7 @@ const ICONS = {
   share: ["M18 2a3 3 0 1 0 0 6a3 3 0 1 0 0-6Z", "M6 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6Z", "M18 16a3 3 0 1 0 0 6a3 3 0 1 0 0-6Z", "m8.6 13.5 6.8 4", "m15.4 6.5-6.8 4"],
   download: ["M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4", "m7 10 5 5 5-5", "M12 15V3"],
   info: ["M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0-20Z", "M12 16v-4", "M12 8h.01"],
+  globe: ["M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0-20Z", "M2 12h20", "M12 2a15.3 15.3 0 0 1 4 10a15.3 15.3 0 0 1-4 10a15.3 15.3 0 0 1-4-10a15.3 15.3 0 0 1 4-10Z"],
 } as const;
 
 export function QIcon({ name }: { name: keyof typeof ICONS }) {
@@ -153,7 +154,7 @@ export function DownloadMenu({ board, source, exportAs }: { board: Board; source
       } else if (!source) {
         throw new Error("O quadro ainda está abrindo. Tente de novo em instantes.");
       } else if (format === "html") {
-        saveFile(boardFileName(board.title, "html"), buildBoardDocument({ html: source.html, data: source.data, meta: publicBoardMeta(board) }), "text/html");
+        saveFile(boardFileName(board.title, "html"), buildBoardDocument({ html: source.html, data: source.data, meta: publicBoardMeta(board), ...(board.network ? { network: board.network } : {}) }), "text/html");
       } else if (format === "json") {
         saveFile(boardFileName(board.title, "json"), JSON.stringify(source.data ?? null, null, 2), "application/json");
       } else {

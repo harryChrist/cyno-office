@@ -1,4 +1,4 @@
-import type { Board, BoardKitExportFormat } from "@cyno/shared";
+import type { Board, BoardFetchBody, BoardKitExportFormat } from "@cyno/shared";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
 import { useBoardStore } from "../../store/boardStore";
@@ -10,6 +10,7 @@ import { ConfirmDialog } from "../../ui/widgets";
 import { QuadroExample, QuadroEmpty } from "./QuadroEmpty";
 import { QuadroFrame, type QuadroFrameHandle } from "./QuadroFrame";
 import { QuadroHome } from "./QuadroHome";
+import { NetworkDialog } from "./QuadroNetwork";
 import { QuadroPicker } from "./QuadroPicker";
 import { DownloadMenu, QIcon, RenameDialog, ShareDialog, useNow } from "./QuadroParts";
 import { authorLabel, boardIdFromSub, dataAgeLabel, deleteMessage, resolveRoute, type ExampleId } from "./quadroView";
@@ -110,6 +111,10 @@ function BoardView({ board, boards }: { board: Board; boards: readonly Board[] }
   const [renaming, setRenaming] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const [networking, setNetworking] = useState(false);
+  // O Quadro.fetch da página: o servidor busca pela internet do quadro (ele confere se está ligada e os endereços).
+  const boardId = board.id;
+  const fetchForPage = useCallback((request: BoardFetchBody) => api.boardFetch(boardId, request), [boardId]);
   // Ao abrir a confirmação de apagar, vê se o quadro está compartilhado (para avisar que o link para de funcionar).
   const [deleteShared, setDeleteShared] = useState(false);
   const frameRef = useRef<QuadroFrameHandle>(null);
@@ -142,6 +147,16 @@ function BoardView({ board, boards }: { board: Board; boards: readonly Board[] }
             <div className="quadro-head__actions">
               <button type="button" className="ui-icon-button" onClick={reload} aria-label="Recarregar o quadro" title="Recarregar" data-testid="quadro-reload">
                 <QIcon name="refresh" />
+              </button>
+              <button
+                type="button"
+                className={`ui-icon-button${board.network ? " quadro-head__on" : ""}`}
+                onClick={() => setNetworking(true)}
+                aria-label={board.network ? "Internet e segredos do quadro (internet ligada)" : "Internet e segredos do quadro"}
+                title={board.network ? "Internet ligada" : "Internet e segredos"}
+                data-testid="quadro-network"
+              >
+                <QIcon name="globe" />
               </button>
               <button type="button" className="ui-icon-button" onClick={() => setSharing(true)} aria-label="Compartilhar o quadro" title="Compartilhar" data-testid="quadro-share">
                 <QIcon name="share" />
@@ -205,10 +220,11 @@ function BoardView({ board, boards }: { board: Board; boards: readonly Board[] }
             </button>
           </div>
         )}
-        {content.status === "ready" && <QuadroFrame ref={frameRef} key={content.nonce} title={`Quadro: ${board.title}`} doc={content.doc} payload={content.payload} />}
+        {content.status === "ready" && <QuadroFrame ref={frameRef} key={content.nonce} title={`Quadro: ${board.title}`} doc={content.doc} payload={content.payload} onFetch={fetchForPage} />}
       </div>
       {renaming && <RenameDialog board={board} onSubmit={(body) => useBoardStore.getState().rename(board.id, body)} onClose={() => setRenaming(false)} />}
       {sharing && <ShareDialog board={board} onClose={() => setSharing(false)} />}
+      {networking && <NetworkDialog board={board} onClose={() => setNetworking(false)} />}
       {deleting && (
         <ConfirmDialog
           title="Apagar o quadro"

@@ -1,4 +1,4 @@
-import { buildBoardDocument, type BoardKitExportFormat, type BoardMeta } from "@cyno/shared";
+import { BOARD_SANDBOX, buildBoardDocument, type BoardFetchBody, type BoardFetchResponse, type BoardKitExportFormat, type BoardMeta } from "@cyno/shared";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { parseFrameMessage } from "./quadroView";
 
@@ -16,18 +16,25 @@ export type QuadroFrameHandle = { exportAs: (format: BoardKitExportFormat) => Pr
 
 type PendingExport = { resolve: (text: string) => void; reject: (error: Error) => void; timer: number };
 
+/** Faz a busca de um `Quadro.fetch` pela internet do quadro (o servidor do Cyno busca). Ausente = o quadro não tem internet aqui. */
+export type QuadroFetcher = (request: BoardFetchBody) => Promise<BoardFetchResponse>;
+
 /**
- * O quadro num iframe isolado (`sandbox="allow-scripts"`, sem `allow-same-origin`): rola por dentro e ocupa a área toda.
+ * O quadro num iframe isolado (`BOARD_SANDBOX`: scripts, popups e formulários, mas nunca `allow-same-origin`): rola por dentro e ocupa a área toda.
  * `doc` só muda quando a página muda (recarrega); `payload` mudando manda dados novos por postMessage.
  * Quem usa põe `key` para recomeçar o estado (carregando, aviso de erro) quando a página recarrega.
  */
-export const QuadroFrame = forwardRef<QuadroFrameHandle, { title: string; doc: string; payload: FramePayload; testId?: string }>(function QuadroFrame({ title, doc, payload, testId = "quadro-frame" }, handle) {
+export const QuadroFrame = forwardRef<QuadroFrameHandle, { title: string; doc: string; payload: FramePayload; testId?: string; onFetch?: QuadroFetcher }>(function QuadroFrame({ title, doc, payload, testId = "quadro-frame", onFetch }, handle) {
   const ref = useRef<HTMLIFrameElement>(null);
   const pending = useRef(new Map<string, PendingExport>());
   const counter = useRef(0);
   const [loaded, setLoaded] = useState(false);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const fetcher = useRef(onFetch);
+  useEffect(() => {
+    fetcher.current = onFetch;
+  });
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
@@ -38,7 +45,18 @@ export const QuadroFrame = forwardRef<QuadroFrameHandle, { title: string; doc: s
         setReady(true);
         setLoaded(true);
       } else if (message.type === "error") setError(message.message);
-      else if (message.type === "export-result") {
+      else if (message.type === "fetch") {
+        const target = event.source as Window;
+        const reply = (result: { ok: true; response: BoardFetchResponse } | { ok: false; error: string }) => target.postMessage({ type: "quadro:fetch-result", requestId: message.requestId, ...result }, "*");
+        if (!fetcher.current) {
+          reply({ ok: false, error: "Este quadro não tem internet aqui." });
+          return;
+        }
+        fetcher.current(message.request).then(
+          (response) => reply({ ok: true, response }),
+          (caught: unknown) => reply({ ok: false, error: caught instanceof Error ? caught.message : String(caught) }),
+        );
+      } else if (message.type === "export-result") {
         const request = pending.current.get(message.result.requestId);
         if (!request) return;
         pending.current.delete(message.result.requestId);
@@ -86,7 +104,7 @@ export const QuadroFrame = forwardRef<QuadroFrameHandle, { title: string; doc: s
 
   return (
     <div className="quadro-frame" data-testid={`${testId}-box`}>
-      <iframe ref={ref} className="quadro-frame__iframe" title={title} sandbox="allow-scripts" srcDoc={doc} onLoad={() => setLoaded(true)} data-testid={testId} data-ready={ready ? "true" : "false"} />
+      <iframe ref={ref} className="quadro-frame__iframe" title={title} sandbox={BOARD_SANDBOX} srcDoc={doc} onLoad={() => setLoaded(true)} data-testid={testId} data-ready={ready ? "true" : "false"} />
       {!loaded && (
         <div className="quadro-frame__loading" role="status" data-testid="quadro-loading">
           <span className="quadro-spinner" aria-hidden="true" />

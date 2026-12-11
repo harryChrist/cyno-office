@@ -105,6 +105,75 @@
   background: var(--ui-danger-bg);
 }
 
+/* Internet do quadro ligada: o globo fica aceso. */
+.quadro-head__actions .ui-icon-button.quadro-head__on {
+  color: var(--ui-accent);
+}
+
+/* Diálogo "Internet e segredos". */
+.quadro-network__intro,
+.quadro-network__hint {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ui-text-2);
+}
+
+.quadro-network__toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.quadro-network__saved {
+  margin-right: auto;
+  font-size: 13px;
+  color: var(--ui-ok);
+}
+
+.quadro-network__secrets {
+  display: grid;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--ui-border);
+}
+
+.quadro-network__title {
+  margin: 0;
+  font-size: 14px;
+}
+
+.quadro-network__list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.quadro-network__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--ui-surface-2);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-sm);
+}
+
+.quadro-network__actions {
+  display: flex;
+  gap: 6px;
+}
+
+.quadro-network__new {
+  display: grid;
+  gap: 10px;
+}
+
 /* "Como é atualizado": um detalhe que abre um cartinho sobre o conteúdo. */
 .quadro-how summary {
   display: inline-flex;

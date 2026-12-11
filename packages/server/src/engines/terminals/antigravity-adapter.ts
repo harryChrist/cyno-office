@@ -188,7 +188,8 @@ export class AntigravityCliAdapter implements CliAdapter {
 
   env(base: NodeJS.ProcessEnv, spec: TerminalSpec): NodeJS.ProcessEnv {
     // Mantém HOME/USERPROFILE/DBUS (o login do agy fica no chaveiro do sistema ou no perfil da conta); tira toda chave de API.
-    return sanitizeChildEnv(base, { ...(spec.profileEnv ?? {}), GIT_CEILING_DIRECTORIES: path.dirname(spec.cwd) });
+    // Sem o atualizador automático do agy (veja start.ts): ele abria um terminal visível no Windows.
+    return sanitizeChildEnv(base, { AGY_CLI_DISABLE_AUTO_UPDATE: "1", ...(spec.profileEnv ?? {}), GIT_CEILING_DIRECTORIES: path.dirname(spec.cwd) });
   }
 
   createParser(spec?: TerminalSpec): CliEventParser {
