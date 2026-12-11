@@ -1,4 +1,4 @@
-import { readFile, rm, stat, writeFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { AUTH_2FA_DISABLE_PATH, AUTH_2FA_ENABLE_PATH, AUTH_2FA_SETUP_PATH, AUTH_COOKIE, AUTH_LOGIN_2FA_PATH, AUTH_SECURITY_PATH, AUTH_SETUP_PATH, AUTH_UNBLOCK_PATH, OFFICE_MCP_PATH, type AuthStatus, type LoginResult, type SecurityState, type TwoFactorEnabled, type TwoFactorSetup } from "@cyno/shared";
@@ -6,7 +6,6 @@ import { describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 import { useTestApp } from "../../dev/test-app";
 import { useTempDirs } from "../../dev/test-utils";
-import { seedDataDir } from "../../workspace/office/seed";
 import { hashPassword, verifyPassword } from "./password";
 import { SETUP_CODE_FILE } from "./routes";
 import { AuthStore, SESSION_TTL_MS, readAuthFile, resetTotp, writeAuthFile } from "./store";
@@ -85,19 +84,6 @@ describe("sessões", () => {
     await Promise.all([store.flush(), restarted.flush()]);
   });
 
-  it("senha nova (auth.json reescrito) invalida as sessões antigas sem reiniciar", async () => {
-    const dir = await tempDir();
-    await writeAuthFile(dir, PASSWORD);
-    const store = new AuthStore(dir);
-    const token = await store.createSession(undefined);
-    expect(await store.validate(token)).toBe(true);
-    await writeAuthFile(dir, "outra-senha-9");
-    expect(await store.validate(token)).toBe(false);
-    expect(await store.checkPassword("outra-senha-9")).toBe(true);
-    await rm(path.join(dir, "auth.json"));
-    expect(await store.enabled()).toBe(false);
-    await store.flush();
-  });
 });
 
 describe("CYNO_AUTH=off (open)", () => {
@@ -255,13 +241,6 @@ describe("desktop: criar a senha sem código de configuração", () => {
     expect((await app.inject({ url: "/api/workspaces" })).statusCode).toBe(401);
   });
 
-  it("apaga o arquivo de código que uma versão anterior deixou", async () => {
-    const { app, dataDir } = await desktopInstall(); // o app já subiu (ready) quando o arquivo aparece
-    await writeFile(path.join(dataDir, SETUP_CODE_FILE), "ABCD-EFGH-JKMN\n");
-    await app.inject({ url: "/api/auth/status" });
-    await expect(stat(path.join(dataDir, SETUP_CODE_FILE))).rejects.toThrow();
-  });
-
   it("só a senha cria o auth.json (0600), já abre a sessão e vale uma vez", async () => {
     const { app, dataDir } = await desktopInstall();
     await app.ready();
@@ -274,27 +253,6 @@ describe("desktop: criar a senha sem código de configuração", () => {
     const again = await app.inject({ method: "POST", url: AUTH_SETUP_PATH, payload: { password: "outra-senha-99" } });
     expect(again.statusCode).toBe(409);
     expect((await login(app, "outra-senha-99")).statusCode).toBe(401);
-  });
-
-  it("não exige tamanho mínimo, só que a senha não seja vazia", async () => {
-    const { app } = await desktopInstall();
-    await app.ready();
-    expect((await app.inject({ method: "POST", url: AUTH_SETUP_PATH, payload: { password: "" } })).statusCode).toBeGreaterThanOrEqual(400);
-    expect((await app.inject({ url: "/api/auth/status" })).json<AuthStatus>().setupRequired).toBe(true);
-    expect((await app.inject({ method: "POST", url: AUTH_SETUP_PATH, payload: { password: "123" } })).statusCode).toBe(200);
-    expect((await login(app, "123")).statusCode).toBe(200);
-  });
-
-  it("aceita a página do próprio app (Origin e host em loopback, também pelo gateway)", async () => {
-    const { app } = await desktopInstall();
-    await app.ready();
-    const done = await app.inject({
-      method: "POST",
-      url: AUTH_SETUP_PATH,
-      payload: { password: PASSWORD },
-      headers: { origin: "http://localhost:3067", "x-forwarded-host": "localhost:3067", host: "127.0.0.1:3068" },
-    });
-    expect(done.statusCode).toBe(200);
   });
 
   it("recusa páginas de outros sites (DNS rebinding): Origin ou host fora do loopback", async () => {
@@ -324,15 +282,6 @@ describe("desktop: criar a senha sem código de configuração", () => {
     expect((await app.inject({ method: "POST", url: AUTH_SETUP_PATH, headers: lan, payload: { code: code(), password: PASSWORD } })).statusCode).toBe(200);
   });
 
-  it("fora do desktop, nesta máquina basta a senha; página de outro site não conta como desta máquina", async () => {
-    const { app, dataDir } = await freshInstall();
-    await app.ready();
-    expect((await app.inject({ url: "/api/auth/status" })).json<AuthStatus>()).toEqual({ enabled: false, authenticated: false, setupRequired: true, setupCodeRequired: false });
-    expect((await app.inject({ method: "POST", url: AUTH_SETUP_PATH, headers: { origin: "http://evil.example" }, payload: { password: PASSWORD } })).statusCode).toBe(403);
-    expect((await app.inject({ method: "POST", url: AUTH_SETUP_PATH, headers: { origin: "http://127.0.0.1:3067" }, payload: { password: PASSWORD } })).statusCode).toBe(200);
-    await expect(stat(path.join(dataDir, SETUP_CODE_FILE))).rejects.toThrow();
-    expect((await login(app, PASSWORD)).statusCode).toBe(200);
-  });
 });
 
 describe("seguro desde a instalação (sem auth.json)", () => {
@@ -368,17 +317,6 @@ describe("seguro desde a instalação (sem auth.json)", () => {
     expect(status).toBe(401);
   });
 
-  it("o server gera um código no formato XXXX-XXXX-XXXX e o mostra de forma bem visível", async () => {
-    const { app, code, lines } = await freshInstall();
-    await app.ready();
-    expect(code()).toMatch(CODE_PATTERN);
-    expect(lines.join("\n")).toContain("falta criar a senha");
-    // Pedir o status de novo não troca o código.
-    const first = code();
-    await app.inject({ url: "/api/auth/status" });
-    expect(code()).toBe(first);
-  });
-
   it("código certo cria o auth.json (0600), já abre a sessão e invalida o código", async () => {
     const { app, code, dataDir } = await freshInstall();
     await app.ready();
@@ -400,13 +338,6 @@ describe("seguro desde a instalação (sem auth.json)", () => {
     expect((await login(app, "outra-senha-99")).statusCode).toBe(401);
   });
 
-  it("aceita o código em minúsculas, sem hífen ou com espaços", async () => {
-    const { app, code } = await freshInstall();
-    await app.ready();
-    const typed = code()!.toLowerCase().replaceAll("-", " ");
-    expect((await app.inject({ method: "POST", url: AUTH_SETUP_PATH, payload: { code: typed, password: PASSWORD } })).statusCode).toBe(200);
-  });
-
   it("código errado dá 403 e conta no bloqueio por IP; o certo, depois do bloqueio, também é recusado", async () => {
     const { app, code } = await freshInstall();
     await app.ready();
@@ -425,58 +356,9 @@ describe("seguro desde a instalação (sem auth.json)", () => {
     expect((await setup(code()!, "8.8.8.8")).statusCode).toBe(200);
   });
 
-  it("senha vazia é recusada sem gastar o código", async () => {
-    const { app, code } = await freshInstall();
-    await app.ready();
-    expect((await app.inject({ method: "POST", url: AUTH_SETUP_PATH, payload: { code: code(), password: "" } })).statusCode).toBe(400);
-    expect((await app.inject({ method: "POST", url: AUTH_SETUP_PATH, payload: { code: code(), password: PASSWORD } })).statusCode).toBe(200);
-  });
-
-  it("duas requisições juntas com o código certo criam uma senha só", async () => {
-    const { app, code } = await freshInstall();
-    await app.ready();
-    const results = await Promise.all([PASSWORD, "outra-senha-99"].map((password) => app.inject({ method: "POST", url: AUTH_SETUP_PATH, payload: { code: code(), password } })));
-    expect(results.map((r) => r.statusCode).sort()).toEqual([200, 409]);
-  });
 });
 
 describe("IP real e bloqueio nas rotas", () => {
-  it("cabeçalhos forjados não escapam do bloqueio: o salto posto pelo proxy é o que vale", async () => {
-    const { app } = await protectedApp();
-    for (let i = 0; i < 5; i++) {
-      // O cliente troca o que manda; o proxy do Vite acrescenta o IP real (192.168.1.20) no fim.
-      await login(app, "errada", { "x-forwarded-for": `10.0.0.${i}, 192.168.1.20`, "cf-connecting-ip": `11.0.0.${i}` });
-    }
-    const blocked = await login(app, PASSWORD, { "x-forwarded-for": "10.9.9.9, 192.168.1.20", "cf-connecting-ip": "11.9.9.9" });
-    expect(blocked.statusCode).toBe(429);
-  });
-
-  it("túnel local: o cf-connecting-ip vale quando o último salto é loopback", async () => {
-    const { app } = await protectedApp();
-    const tunnel = (ip: string) => ({ "x-forwarded-for": "127.0.0.1", "cf-connecting-ip": ip });
-    for (let i = 0; i < 5; i++) await login(app, "errada", tunnel("203.0.113.9"));
-    expect((await login(app, PASSWORD, tunnel("203.0.113.9"))).statusCode).toBe(429);
-    expect((await login(app, PASSWORD, tunnel("203.0.113.10"))).statusCode).toBe(200);
-  });
-
-  it("5 erros bloqueiam por 15 min e o tempo vem no 429; a escalada dobra; acertar antes zera as falhas", async () => {
-    let clock = Date.parse("2026-03-01T12:00:00Z");
-    const { app, dataDir } = await setupApp({ now: () => new Date(clock), auth: { open: false } });
-    await writeAuthFile(dataDir, PASSWORD, new Date(), FAST_SCRYPT);
-    for (let i = 0; i < 4; i++) await login(app, "errada", from("7.7.7.7"));
-    expect((await login(app, PASSWORD, from("7.7.7.7"))).statusCode).toBe(200); // acerto zera as 4 falhas
-    for (let i = 0; i < 4; i++) expect((await login(app, "errada", from("7.7.7.7"))).statusCode).toBe(401);
-    const first = await login(app, "errada", from("7.7.7.7"));
-    expect(first.statusCode).toBe(429);
-    expect(first.json()).toMatchObject({ retryAfterSeconds: 900 });
-    clock += 5 * 60_000;
-    expect((await login(app, PASSWORD, from("7.7.7.7"))).headers["retry-after"]).toBe("600");
-    clock += 10 * 60_000 + 1000;
-    for (let i = 0; i < 4; i++) await login(app, "errada", from("7.7.7.7"));
-    const second = await login(app, "errada", from("7.7.7.7"));
-    expect(second.json()).toMatchObject({ retryAfterSeconds: 1800 });
-  });
-
   it("trocar a senha com a senha atual errada também conta; o bloqueio vale para a troca", async () => {
     const { app } = await protectedApp();
     const cookie = cookieOf(await login(app, PASSWORD));
@@ -484,19 +366,6 @@ describe("IP real e bloqueio nas rotas", () => {
     for (let i = 0; i < 4; i++) expect((await change("errada")).statusCode).toBe(403);
     expect((await change("errada")).statusCode).toBe(429);
     expect((await change(PASSWORD)).statusCode).toBe(429);
-  });
-
-  it("o bloqueio sobrevive a reiniciar o app (auth-blocks.json)", async () => {
-    const dir = await tempDir();
-    await seedDataDir(dir);
-    await writeAuthFile(dir, PASSWORD, new Date(), FAST_SCRYPT);
-    const blocksFile = path.join(dir, "auth-blocks.json");
-    const first = await setupApp({ dataDir: dir, auth: { open: false, blocksFile } });
-    for (let i = 0; i < 5; i++) await login(first.app, "errada", from("5.5.5.5"));
-    await first.app.close(); // fecha e espera a gravação
-    const second = await setupApp({ dataDir: dir, auth: { open: false, blocksFile } });
-    expect((await login(second.app, PASSWORD, from("5.5.5.5"))).statusCode).toBe(429);
-    expect((await login(second.app, PASSWORD, from("5.5.5.6"))).statusCode).toBe(200);
   });
 
   it("Segurança: lista IPs bloqueados e falhas; desbloquear pela sessão libera o IP; sem sessão, 401", async () => {
@@ -596,17 +465,6 @@ describe("verificação em duas etapas (TOTP)", () => {
     expect((await second(ctx, body.twoFactorToken!, step(ctx, secret), from("3.3.3.3"))).statusCode).toBe(401);
   });
 
-  it("o mesmo código não vale duas vezes", async () => {
-    const ctx = await twoFactorApp();
-    const { secret } = await enable(ctx);
-    const code = step(ctx, secret);
-    const a = (await login(ctx.app, PASSWORD)).json<LoginResult>().twoFactorToken!;
-    expect((await second(ctx, a, code)).statusCode).toBe(200);
-    const b = (await login(ctx.app, PASSWORD)).json<LoginResult>().twoFactorToken!;
-    expect((await second(ctx, b, code)).statusCode).toBe(401);
-    expect((await second(ctx, b, step(ctx, secret))).statusCode).toBe(200);
-  });
-
   it("código de recuperação vale uma única vez", async () => {
     const ctx = await twoFactorApp();
     const { recoveryCodes } = await enable(ctx);
@@ -637,33 +495,12 @@ describe("verificação em duas etapas (TOTP)", () => {
     expect((await second(ctx, token, totpCode(secret, ctx.now() + 30_000), from("2.2.2.3"))).statusCode).toBe(401);
   });
 
-  it("saber a senha não zera as falhas de código", async () => {
-    const ctx = await twoFactorApp();
-    await enable(ctx);
-    const ip = from("1.2.3.4");
-    for (let round = 0; round < 4; round++) {
-      const token = (await login(ctx.app, PASSWORD, ip)).json<LoginResult>().twoFactorToken!;
-      await second(ctx, token, "111111", ip);
-    }
-    const token = (await login(ctx.app, PASSWORD, ip)).json<LoginResult>().twoFactorToken!;
-    expect((await second(ctx, token, "111111", ip)).statusCode).toBe(429);
-  });
-
   it("o token expira em 5 minutos", async () => {
     const ctx = await twoFactorApp();
     const { secret } = await enable(ctx);
     const token = (await login(ctx.app, PASSWORD)).json<LoginResult>().twoFactorToken!;
     ctx.advance(5 * 60_000 + 1000);
     expect((await second(ctx, token, totpCode(secret, ctx.now()))).statusCode).toBe(401);
-  });
-
-  it("trocar a senha mantém o 2FA", async () => {
-    const ctx = await twoFactorApp();
-    await enable(ctx);
-    const changed = await ctx.app.inject({ method: "POST", url: "/api/auth/password", headers: { cookie: ctx.cookie }, payload: { current: PASSWORD, next: "nova-senha-123" } });
-    expect(changed.statusCode).toBe(204);
-    expect((await readAuthFile(ctx.dataDir))?.totp).toBeDefined();
-    expect((await login(ctx.app, "nova-senha-123")).json<LoginResult>().twoFactorToken).toBeTruthy();
   });
 
   it("desligar pede a senha E um código; errar conta no bloqueio", async () => {

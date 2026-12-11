@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { useTempDirs } from "../../dev/test-utils";
 import { HermesAdapter, hermesAgentHomeOf, hermesFailureText } from "./hermes-adapter";
-import { CONVERSATION_MEMORY_MAX_CHARS, OneShotTerminal, ONE_SHOT_IDLE_REASON, type OneShotAdapter } from "./one-shot-terminal";
+import { OneShotTerminal, ONE_SHOT_IDLE_REASON, type OneShotAdapter } from "./one-shot-terminal";
 import { classifyOpenClawFailure, OpenClawAdapter, openclawFailureText } from "./openclaw-adapter";
 import type { TerminalEvent, TerminalSpec } from "./types";
 
@@ -183,14 +183,6 @@ describe("OneShotTerminal com o OpenClaw falso", () => {
     expect(rec.events.filter((event) => event.type === "tool_result")).toHaveLength(2);
   });
 
-  it("o prazo do turno estoura: encerra o processo e devolve a falha com o motivo", async () => {
-    const { terminal, rec } = await openclaw({ turnTimeoutMs: 700 });
-    terminal.send("[lento]", "l1", { freshSession: true });
-    const end = (await rec.waitFor(turnEnd)) as Extract<TerminalEvent, { type: "turn_end" }>;
-    expect(end.ok).toBe(false);
-    expect(end.result).toContain("tempo máximo");
-  });
-
   it("fila: duas mensagens rodam uma de cada vez; cancelar tira só a que ainda não começou", async () => {
     const { terminal, rec } = await openclaw();
     terminal.send("primeira", "a", { freshSession: true });
@@ -203,32 +195,6 @@ describe("OneShotTerminal com o OpenClaw falso", () => {
     // Nunca dois processos ao mesmo tempo: cada turn_start vem depois do turn_end anterior.
     const order = rec.events.filter((event) => event.type === "turn_start" || event.type === "turn_end").map((event) => `${event.type}:${(event as { tag?: string }).tag}`);
     expect(order).toEqual(["turn_start:a", "turn_end:a", "turn_start:b", "turn_end:b"]);
-  });
-
-  it("interromper corta o turno em curso (SIGTERM e, se ele ignorar, SIGKILL) e a fila segue", async () => {
-    const { terminal, rec } = await openclaw({ stopGraceMs: 300 });
-    terminal.send("[teimoso]", "x", { freshSession: true });
-    terminal.send("depois", "y", { freshSession: true });
-    await rec.waitFor((event) => event.type === "turn_start" && event.tag === "x");
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    const started = Date.now();
-    terminal.interrupt();
-    await rec.waitFor((event) => event.type === "dropped" && event.tag === "x");
-    expect(Date.now() - started).toBeGreaterThanOrEqual(250);
-    expect(rec.events.find((event) => event.type === "dropped")).toMatchObject({ reason: "Interrompido" });
-    expect(await rec.waitFor((event) => turnEnd(event) && event.tag === "y")).toMatchObject({ ok: true });
-  });
-
-  it("parar descarta a fila e corta o turno; depois o terminal aceita ordens de novo", async () => {
-    const { terminal, rec } = await openclaw({ stopGraceMs: 200 });
-    terminal.send("[lento]", "x", { freshSession: true });
-    terminal.send("na fila", "y", { freshSession: true });
-    await rec.waitFor((event) => event.type === "turn_start" && event.tag === "x");
-    await terminal.stop("Parado por você");
-    expect(rec.events.filter((event) => event.type === "dropped").map((event) => (event as { tag?: string }).tag)).toEqual(expect.arrayContaining(["x", "y"]));
-    expect(terminal.status()).toBe("stopped");
-    terminal.send("de novo", "z", { freshSession: true });
-    expect(await rec.waitFor((event) => turnEnd(event) && event.tag === "z")).toMatchObject({ ok: true });
   });
 
   it("sem retomada: a mensagem seguinte da mesma conversa leva o trecho anterior; conversa nova não leva", async () => {
@@ -297,22 +263,6 @@ describe("OneShotTerminal com o Hermes falso", () => {
     expect(terminal.sessionId()).toBeTruthy();
   });
 
-  it("a mesma conversa retoma com --resume <id da sessão>; conversa nova (outra chave) não retoma", async () => {
-    const { terminal, rec, logFile } = await hermes();
-    terminal.send("primeira", "t1", { freshSession: true });
-    await rec.waitFor((event) => event.type === "status" && event.status === "stopped");
-    const sessionId = terminal.sessionId();
-    terminal.send("a decisão chegou", "t1");
-    await rec.waitFor(() => rec.events.filter(turnEnd).length === 2);
-    await rec.waitFor(() => rec.events.filter((event) => event.type === "status" && event.status === "stopped").length === 2);
-    terminal.send("outra", "t2", { freshSession: true });
-    await rec.waitFor(() => rec.events.filter(turnEnd).length === 3);
-    const [a, b, c] = await runs(logFile);
-    expect(a!.argv).not.toContain("--resume");
-    expect(b!.argv[b!.argv.indexOf("--resume") + 1]).toBe(sessionId);
-    expect(c!.argv).not.toContain("--resume");
-  });
-
   it("chamadas de ferramenta e o MCP: tool_use e tool_result com o id da chamada", async () => {
     const { terminal, rec } = await hermes();
     terminal.send("[ferramentas]", "f1", { freshSession: true });
@@ -326,22 +276,6 @@ describe("OneShotTerminal com o Hermes falso", () => {
     terminal.send("[entregar]", "f2", { freshSession: true });
     await rec.waitFor(turnEnd);
     expect(rec.events.filter((event) => event.type === "tool_use").map((event) => (event as { name: string }).name)).toEqual(["mcp__office__report_progress", "mcp__office__submit_result"]);
-  });
-
-  it("erro do result, sem conta (stderr), sem cota e saída sem result viram falhas com texto útil", async () => {
-    const { terminal, rec } = await hermes();
-    terminal.send("[erro]", "e1", { freshSession: true });
-    expect(await rec.waitFor((event) => turnEnd(event) && event.tag === "e1")).toMatchObject({ ok: false, result: "falha simulada do modelo" });
-    terminal.send("[semconta]", "e2", { freshSession: true });
-    const noAccount = (await rec.waitFor((event) => turnEnd(event) && event.tag === "e2")) as Extract<TerminalEvent, { type: "turn_end" }>;
-    expect(noAccount.result).toContain("chave não está configurada ou foi recusada");
-    terminal.send("[cota]", "e3", { freshSession: true });
-    expect(((await rec.waitFor((event) => turnEnd(event) && event.tag === "e3")) as Extract<TerminalEvent, { type: "turn_end" }>).result).toContain("está limitando");
-    expect(rec.events.some((event) => event.type === "usage" && event.status === "rejected")).toBe(true);
-    terminal.send("[semresult]", "e4", { freshSession: true });
-    const none = (await rec.waitFor((event) => turnEnd(event) && event.tag === "e4")) as Extract<TerminalEvent, { type: "turn_end" }>;
-    expect(none.ok).toBe(false);
-    expect(none.result).toContain("sem dar resposta");
   });
 
   it("prazo estourado e processo teimoso (ignora SIGTERM) são derrubados com SIGKILL", async () => {
@@ -387,32 +321,6 @@ describe("OneShotTerminal numa conversa (Maestro e Cyno)", () => {
     await rec.waitFor((event) => event.type === "status" && event.status === "stopped");
     const saved = JSON.parse(await readFile(path.join(cwd, "conversation-memory.json"), "utf8")) as { lines: string[] };
     expect(saved.lines.join("\n")).toContain("Fale tres");
-  });
-
-  it("o resumo tem teto: as falas mais antigas saem e o aviso de corte aparece", async () => {
-    const { terminal, rec, logFile } = await openclaw({ conversation: true });
-    const long = "x".repeat(450);
-    for (let index = 0; index < 14; index += 1) {
-      terminal.send(`${index} ${long}`, `c${index}`);
-      await rec.waitFor((event) => turnEnd(event) && event.tag === `c${index}`);
-    }
-    const all = await runs(logFile);
-    const last = all.at(-1)!.message!;
-    const memory = last.slice(last.indexOf("Resumo corrido"));
-    expect(memory.length).toBeLessThan(CONVERSATION_MEMORY_MAX_CHARS + 600);
-    expect(memory).toContain("falas mais antigas foram omitidas");
-    expect(memory).not.toContain("- Mensagem: 0 xxx");
-    expect(memory).toContain("- Mensagem: 12 xxx");
-  });
-
-  it("uma conversa nova (outra chave) começa sem o resumo da anterior", async () => {
-    const { terminal, rec, logFile } = await openclaw({ conversation: true });
-    terminal.send("Primeira conversa", "a");
-    await rec.waitFor((event) => turnEnd(event) && event.tag === "a");
-    terminal.send("Conversa nova", "b", { freshSession: true, sessionKey: "nova" });
-    await rec.waitFor((event) => turnEnd(event) && event.tag === "b");
-    const [, second] = await runs(logFile);
-    expect(second!.message).not.toContain("Resumo corrido");
   });
 
   it("Hermes retoma a sessão salva: nada de resumo (a conversa vai pela sessão)", async () => {

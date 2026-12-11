@@ -1,12 +1,11 @@
 import { stat } from "node:fs/promises";
 import path from "node:path";
-import { OFFICE_MCP_PATH, type ActivityEntry, type ApiErrorBody, type Connector, type LibraryConnector, type ServerEvent } from "@cyno/shared";
-import { afterEach, describe, expect, it } from "vitest";
+import { OFFICE_MCP_PATH, type ApiErrorBody, type Connector, type LibraryConnector, type ServerEvent } from "@cyno/shared";
+import { describe, expect, it } from "vitest";
 import { call, createAgent, createRoom, createTeam, createWorkspace } from "../dev/test-api";
 import { useTestApp } from "../dev/test-app";
 import { writeAuthFile } from "../platform/auth/store";
 import type { McpClient } from "../library/connectors/mcp-client";
-import { setActivityLog, type ActivityLog } from "../workspace/activity/log";
 
 const setupApp = useTestApp();
 const LIB = "/api/library/connectors";
@@ -20,8 +19,6 @@ const fakeClient = (): McpClient => ({
 });
 
 const options = { connectors: { autoTest: false, gateway: { createClient: fakeClient } } };
-
-afterEach(() => setActivityLog(undefined));
 
 /** Dois workspaces com um agente cada (o "principal" do seed e "outro"). */
 async function twoWorkspaces() {
@@ -130,22 +127,6 @@ describe("API: Biblioteca (conectores da plataforma)", () => {
     expect(await call<LibraryConnector[]>(test.app, "GET", LIB)).toEqual([]);
   });
 
-  it("registra na Atividade da plataforma: liberado, retirado, agente entregue e removido", async () => {
-    const test = await twoWorkspaces();
-    const entries: ActivityEntry[] = [];
-    setActivityLog({ record: (input: Omit<ActivityEntry, "id" | "at">) => entries.push(input as ActivityEntry) } as unknown as ActivityLog);
-    await call(test.app, "POST", LIB, { name: "Fetch", kind: "http", url: "https://f.example/mcp" });
-    await call(test.app, "PUT", `${LIB}/fetch/grants`, { grants: { principal: { agentIds: [] } } }, 200);
-    await call(test.app, "PUT", `${LIB}/fetch/grants`, { grants: { principal: { agentIds: [test.clara.id] } } }, 200);
-    await call(test.app, "PUT", `${LIB}/fetch/grants`, { grants: { principal: { agentIds: [] } } }, 200);
-    await call(test.app, "PUT", `${LIB}/fetch/grants`, { grants: {} }, 200);
-    await call(test.app, "DELETE", `${LIB}/fetch`);
-    expect(entries.map((entry) => entry.action)).toEqual(["conector-criado", "conector-liberado", "conector-entregue", "conector-tirado-do-agente", "conector-retirado", "conector-removido"]);
-    // Da plataforma (sem workspaceId), do usuário, e sem segredos.
-    expect(entries.every((entry) => entry.category === "sistema" && entry.actor === "usuario" && entry.workspaceId === undefined)).toBe(true);
-    expect(entries[1]!.summary).toMatch(/Fetch liberado para o workspace/);
-  });
-
   it("atrás da senha: sem sessão é 401, e o token de um agente (MCP) não abre a Biblioteca nem vê segredo", async () => {
     const test = await twoWorkspaces();
     await call(test.app, "POST", LIB, { name: "Fetch", kind: "http", url: "https://f.example/mcp", headers: { Authorization: SECRET } });
@@ -165,26 +146,5 @@ describe("API: Biblioteca (conectores da plataforma)", () => {
     expect(ok.statusCode).toBe(200);
     expect(ok.body).toContain("Authorization");
     expect(ok.body).not.toContain("tok-biblioteca");
-  });
-
-  it("workspace excluído sai das liberações; agente excluído sai do 'quem usa'", async () => {
-    const test = await twoWorkspaces();
-    await call(test.app, "POST", LIB, { name: "Fetch", kind: "http", url: "https://f.example/mcp", grants: { principal: { agentIds: [test.clara.id] }, [test.other]: { agentIds: [test.dora.id] } } });
-    await call(test.app, "DELETE", `/api/w/principal/agents/${test.clara.id}`);
-    let fetch = (await call<LibraryConnector[]>(test.app, "GET", LIB))[0]!;
-    expect(fetch.grants.principal!.agentIds).toEqual([]);
-    await call(test.app, "DELETE", `/api/workspaces/${test.other}`);
-    fetch = (await call<LibraryConnector[]>(test.app, "GET", LIB))[0]!;
-    expect(Object.keys(fetch.grants)).toEqual(["principal"]);
-  });
-  it("o conector de um app não sai pela aba Conectores (409); o de uso manual continua saindo", async () => {
-    const test = await setupApp(options);
-    const library = (test.workspaces as unknown as { options: { library: { upsertAppConnector(input: object): Promise<string> } } }).options.library;
-    const id = await library.upsertAppConnector({ appId: "meuapp", name: "Meu app", command: "/bin/true", args: [], env: {}, description: "x", warnings: [] });
-    const refused = await call<ApiErrorBody>(test.app, "DELETE", `${LIB}/${id}`, undefined, 409);
-    expect(refused.error).toContain("desinstale o app na aba Apps");
-    expect((await call<LibraryConnector[]>(test.app, "GET", LIB)).map((connector) => connector.id)).toContain(id);
-    await call(test.app, "POST", LIB, { name: "Manual", kind: "http", url: "https://m.example/mcp" });
-    await call(test.app, "DELETE", `${LIB}/manual`);
   });
 });

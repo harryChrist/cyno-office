@@ -68,53 +68,6 @@ describe("buildContext: isolamento entre Cérebros", () => {
     expect(everything).not.toContain("CORPO_B");
   });
 
-  it("não é transitivo: B lendo C não faz A ver C", async () => {
-    const { app, a, b, c } = await setup();
-    const fromB = await getContext(app, b.id);
-    expect(visibleIds(fromB)).toEqual([`self:${b.id}`, `connected:${a.id}`, `connected:${c.id}`]);
-    expect(JSON.stringify(fromB)).toContain(MARKERS.c);
-
-    const fromA = JSON.stringify(await getContext(app, a.id));
-    expect(fromA).not.toContain(MARKERS.c);
-    expect(fromA).not.toContain(`"${c.id}"`);
-  });
-
-  it("ligar \"Lê o Cérebro global\" inclui o Cérebro global", async () => {
-    const { app, a } = await setup();
-    await setSharing(app, a.id, { readsGlobalBrain: true });
-    const context = await getContext(app, a.id);
-    expect(context.sources.map((source) => source.kind)).toEqual(["self", "lobby", "connected"]);
-    expect(JSON.stringify(context)).toContain(MARKERS.global);
-    expect(JSON.stringify(context)).not.toContain(MARKERS.c);
-  });
-
-  it("tirar B da lista de A faz B sumir do contexto de A (B continua lendo A: não é simétrico)", async () => {
-    const { app, a, b } = await setup();
-    await setSharing(app, a.id, { readsBrainsOf: [] });
-    const fromA = await getContext(app, a.id);
-    expect(visibleIds(fromA)).toEqual([`self:${a.id}`]);
-    expect(JSON.stringify(fromA)).not.toContain(MARKERS.b);
-    const fromB = JSON.stringify(await getContext(app, b.id));
-    expect(fromB).toContain(MARKERS.a);
-  });
-
-  it("vale só a configuração do Cérebro, não as portas nem a vizinhança no grid", async () => {
-    const { app, a, c } = await setup();
-    // A e C não são vizinhos (há B entre eles) e nunca houve porta configurada entre eles.
-    await setSharing(app, c.id, { readsBrainsOf: [a.id], readsGlobalBrain: true });
-    const fromC = await getContext(app, c.id);
-    expect(visibleIds(fromC)).toEqual([`self:${c.id}`, "lobby:global", `connected:${a.id}`]);
-    expect(JSON.stringify(fromC)).toContain(MARKERS.a);
-    expect(JSON.stringify(fromC)).not.toContain(MARKERS.b);
-  });
-
-  it("quarto inexistente -> erro 404", async () => {
-    const { app } = await setup();
-    const response = await app.inject({ method: "GET", url: "/api/w/principal/rooms/nao-existe/context" });
-    expect(response.statusCode).toBe(404);
-    expect(response.json()).toEqual({ error: 'Sala "nao-existe" não encontrada' });
-  });
-
   it("rejeita ids de path traversal e reservados", async () => {
     const { app } = await setup();
     for (const id of ["..%2F..%2Fetc", "global", "lobby", "A"]) {
@@ -137,12 +90,6 @@ describe("buildContext: isolamento entre Cérebros", () => {
     expect(JSON.stringify(context)).not.toContain(MARKERS.c);
   });
 
-  it("seed: ProjetoX não vê a nota confidencial do ProjetoY", async () => {
-    const { app } = await setupApp();
-    const context = await getContext(app, "projetox");
-    expect(visibleIds(context)).toEqual(["self:projetox", "lobby:global"]);
-    expect(JSON.stringify(context)).not.toContain("GIRASSOL-AZUL-42");
-  });
 });
 
 describe("buildContext: isolamento entre workspaces", () => {

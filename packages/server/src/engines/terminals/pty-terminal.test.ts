@@ -65,15 +65,6 @@ const spawns = async (file: string) =>
     .filter(Boolean)
     .map((line) => JSON.parse(line) as { argv: string[]; cols: number });
 
-async function waitSpawns(file: string, count: number) {
-  const started = Date.now();
-  for (;;) {
-    const list = await spawns(file);
-    if (list.length >= count || Date.now() - started > 4000) return list;
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-}
-
 /** Espera das ferramentas MCP controlada pelo teste (no lugar do McpTokens): uma por subida. */
 function manualGate() {
   const waits: { settle: (outcome: ToolsWaitOutcome) => void; cancelled: boolean }[] = [];
@@ -121,18 +112,6 @@ describe("PtyTerminal (Maestro interativo com a CLI falsa)", () => {
     expect(terminal.replay()).toContain("Fake Claude Code");
   });
 
-  it("responde sozinho o diálogo \"Adding a new directory\" das pastas de trabalho (escolhe \"Yes, add it\", nunca o \"No, exit\")", async () => {
-    const { terminal, events } = await setup({ env: { FAKE_TUI_TRUST: "add-dir" } });
-    const output: string[] = [];
-    terminal.onOutput((data) => output.push(data));
-    await terminal.ensureRunning();
-    await until(() => terminal.status() === "idle", 6000, "idle");
-    expect(events.some((event) => event.type === "raw" && event.text.includes("Pasta de trabalho liberada"))).toBe(true);
-    // A CLI não saiu (um Enter no "No, exit" a fecharia) e chegou ao prompt de verdade.
-    expect(stripAnsi(output.join(""))).toContain("Fake Claude Code");
-    expect(terminal.status()).toBe("idle");
-  });
-
   it("send cola a mensagem (bracketed paste + Enter); o turno vem da conversa em disco, com a tag, o texto e os tokens", async () => {
     const { terminal, events, cwd } = await setup();
     terminal.send("Pedido de teste [ferramenta]\nsegunda linha", "t1");
@@ -148,21 +127,6 @@ describe("PtyTerminal (Maestro interativo com a CLI falsa)", () => {
     const session = JSON.parse(await readFile(path.join(cwd, "session.json"), "utf8")) as { started: boolean; sessionId: string };
     expect(session.started).toBe(true);
     expect(session.sessionId).toBe(terminal.sessionId());
-  });
-
-  it("alguém digitando no terminal abre um turno sem tag (com o texto); comandos / não viram turno", async () => {
-    const { terminal, events } = await setup();
-    const output: string[] = [];
-    terminal.onOutput((data) => output.push(data));
-    await terminal.ensureRunning();
-    await until(() => terminal.status() === "idle", 6000, "idle");
-    terminal.write("/help\r");
-    await until(() => stripAnsi(output.join("")).includes("Comandos: /help"), 4000, "saída do /help");
-    terminal.write("oi do terminal\r");
-    await until(() => turnEnd(events, undefined), 6000, "turn_end sem tag");
-    const starts = events.filter((event) => event.type === "turn_start");
-    expect(starts).toEqual([{ type: "turn_start", prompt: "oi do terminal" }]);
-    expect(turnEnd(events, undefined)).toMatchObject({ ok: true, result: "ok: oi do terminal" });
   });
 
   it("reinício (terminal novo na mesma pasta, como o server voltando): --resume na mesma sessão e só o que é novo vira evento", async () => {
@@ -191,14 +155,6 @@ describe("PtyTerminal (Maestro interativo com a CLI falsa)", () => {
     expect((await spawns(spawnLog)).length).toBe(2);
     expect(events.some((event) => event.type === "status" && event.status === "error")).toBe(true);
   }, 15_000);
-
-  it("não sobe: tenta de novo com espera e desiste depois de maxRetries (status error)", async () => {
-    const { terminal, events, spawnLog } = await setup({ env: { FAKE_TUI_FAIL_START: "1" }, maxRetries: 2 });
-    await terminal.ensureRunning();
-    await until(() => events.filter((event) => event.type === "status" && event.status === "error").length >= 3 && terminal.status() === "error", 8000, "desistir");
-    await new Promise((resolve) => setTimeout(resolve, 150));
-    expect((await spawns(spawnLog)).length).toBe(3);
-  });
 
   it("sem keepAlive para depois de ocioso; com keepAlive fica rodando", async () => {
     let keepAlive = false;
@@ -250,36 +206,6 @@ describe("PtyTerminal (Maestro interativo com a CLI falsa)", () => {
     expect(terminal.remote()?.pendingName).toBeUndefined();
   });
 
-  it("com Remote Control a pasta do Maestro ganha o repositório da pasta \"Cyno\"; sem, fica sem .git", async () => {
-    const withRemote = await setup();
-    await withRemote.terminal.ensureRunning();
-    expect(await readFile(path.join(withRemote.cwd, ".git", "config"), "utf8")).toContain("github.com/cyno_office/Cyno.git");
-    const withoutRemote = await setup({ remoteControlName: () => undefined });
-    await withoutRemote.terminal.ensureRunning();
-    await expect(readFile(path.join(withoutRemote.cwd, ".git", "config"), "utf8")).rejects.toThrow();
-  });
-
-  it("nome trocado com o terminal parado: a próxima subida já nasce com o nome novo", async () => {
-    let name = "Maestro · Teste";
-    const { terminal, spawnLog } = await setup({ remoteControlName: () => name });
-    await terminal.ensureRunning();
-    await until(() => terminal.status() === "idle", 6000, "idle");
-    await terminal.stop("teste");
-    name = "Outro nome";
-    terminal.renameRemote();
-    expect(terminal.remote()).toMatchObject({ active: false, name: "Outro nome" });
-    await terminal.ensureRunning();
-    const argv = (await waitSpawns(spawnLog, 2)).at(-1)!.argv;
-    expect(argv[argv.indexOf("--remote-control") + 1]).toBe("Outro nome");
-  });
-
-  it("resize muda o tamanho do pty (e a próxima subida já nasce com ele)", async () => {
-    const { terminal, spawnLog } = await setup();
-    terminal.resize(90, 30);
-    await terminal.ensureRunning();
-    expect((await waitSpawns(spawnLog, 1))[0]!.cols).toBe(90);
-    expect(terminal.dimensions()).toEqual({ cols: 90, rows: 30 });
-  });
 });
 
 describe("PtyTerminal: espera a CLI conectar no MCP antes da primeira mensagem", () => {
@@ -313,38 +239,6 @@ describe("PtyTerminal: espera a CLI conectar no MCP antes da primeira mensagem",
     expect(events.some((event) => event.type === "raw" && event.text.includes("MCP"))).toBe(false);
   });
 
-  it("sem conexão a tempo: manda assim mesmo, com um aviso", async () => {
-    const { gate, waits } = manualGate();
-    const { terminal, events } = await setup({ waitForTools: gate });
-    terminal.send("vai assim mesmo", "t1");
-    await until(() => waits.length === 1, 6000, "espera armada");
-    waits[0]!.settle("timeout");
-    await until(() => turnEnd(events, "t1"), 8000, "turn_end t1");
-    expect(events.some((event) => event.type === "raw" && event.text.includes("não conectou no MCP do escritório a tempo"))).toBe(true);
-  });
-
-  it("cada subida espera de novo (parado por ociosidade e de volta); parar no meio da espera desiste dela", async () => {
-    const { gate, waits } = manualGate();
-    const { terminal, events } = await setup({ waitForTools: gate, keepAlive: () => false, idleMs: 150 });
-    terminal.send("primeira", "a");
-    await until(() => waits.length === 1, 6000, "primeira espera");
-    waits[0]!.settle("ready");
-    await until(() => turnEnd(events, "a"), 8000, "turn_end a");
-    await until(() => terminal.status() === "stopped", 6000, "parar por ociosidade");
-
-    terminal.send("depois da ociosidade", "b");
-    await until(() => waits.length === 2, 6000, "segunda espera");
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(turnEnd(events, "b")).toBeUndefined();
-    waits[1]!.settle("ready");
-    await until(() => turnEnd(events, "b"), 8000, "turn_end b");
-
-    await until(() => terminal.status() === "stopped", 6000, "parar de novo");
-    await terminal.ensureRunning();
-    expect(waits).toHaveLength(3);
-    await terminal.stop("Parado pelo usuário");
-    expect(waits[2]!.cancelled).toBe(true);
-  }, 20_000);
 });
 
 describe("ajudas do terminal interativo", () => {

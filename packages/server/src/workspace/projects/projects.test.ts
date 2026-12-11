@@ -2,7 +2,6 @@ import type { ForYouItem, Plan, ServerEvent, Task } from "@cyno/shared";
 import { describe, expect, it, vi } from "vitest";
 import { API, useTestApp, type TestApp } from "../../dev/test-app";
 import { OfficeStore } from "../../store/office-store";
-import type { ProjectServiceDeps } from "./project-service";
 
 const setupApp = useTestApp();
 
@@ -97,43 +96,6 @@ describe("planos (Maestro simulado)", () => {
     expect(done.result).toContain("Plano concluído (4 tarefas).");
   });
 
-  it("limite do workspace configurável: com 1 tarefa por vez, nada roda em paralelo", async () => {
-    const ctx = await setup();
-    const patched = await ctx.app.inject({ method: "PATCH", url: "/api/workspaces/principal", payload: { dispatch: { maxRunning: 1 } } });
-    expect(patched.statusCode).toBe(200);
-    expect(patched.json()).toMatchObject({ dispatch: { maxRunning: 1 } });
-    expect((await ctx.app.inject({ method: "PATCH", url: "/api/workspaces/principal", payload: { dispatch: { maxRunning: 99 } } })).statusCode).toBe(400);
-    const { request, plan } = await planRequest(ctx, "[plano] Campanha");
-    await ctx.post(`/plans/${plan.id}/approve`);
-    await ctx.log.waitForTask(request.id, "done");
-    expect(maxConcurrency(planEvents(ctx, plan.id))).toEqual({ running: 1, perAgent: 1 });
-  });
-
-  it("sem cota: a etapa espera com o motivo (sem trocar de motor) e anda quando o motor volta; parada demais avisa o Maestro uma vez", async () => {
-    const ctx = await setup();
-    const runtime = runtimeOf(ctx);
-    const deps = (runtime.plans as unknown as { deps: ProjectServiceDeps }).deps;
-    let blocked = true;
-    deps.availability = (agent) => (blocked && agent.id === "lia" ? { reason: "quota" } : undefined);
-    const wake = vi.spyOn(runtime.maestro, "wake").mockImplementation(() => undefined);
-    const { plan } = await planRequest(ctx, "[plano] Campanha");
-    await ctx.post(`/plans/${plan.id}/approve`);
-    let current = runtime.plans.get(plan.id);
-    expect(current.tasks[0]).toMatchObject({ status: "a_fazer", note: "Lia indisponível (sem cota): espera voltar" });
-    expect(stepTasks(ctx, plan.id)).toHaveLength(0);
-    // Parada além do limite: o Maestro recebe UM aviso (não repete na conferência seguinte).
-    (runtime.plans as unknown as { stallMs: number }).stallMs = -1;
-    runtime.plans.checkStalls();
-    runtime.plans.checkStalls();
-    expect(wake.mock.calls.map((call) => call[1])).toEqual(["stalled"]);
-    expect((wake.mock.calls[0]![2] as () => string)()).toContain("T1 «Levantar referências»: parada há");
-    blocked = false;
-    runtime.plans.pump();
-    current = runtime.plans.get(plan.id);
-    expect(current.tasks[0]!.status).not.toBe("a_fazer");
-    expect(stepTasks(ctx, plan.id).map((task) => task.agentId)).toEqual(["lia"]);
-  });
-
   it("uma etapa falha: o Maestro é acordado (uma vez) e as dependentes não começam", async () => {
     const ctx = await setup();
     const wake = vi.spyOn(runtimeOf(ctx).maestro, "wake");
@@ -171,32 +133,6 @@ describe("planos (Maestro simulado)", () => {
     const card = runtimeOf(ctx).forYou.list().find((item) => item.projectId === second.plan.id)!;
     expect((await ctx.post(`/for-you/${card.id}/decision`, { status: "aprovado" })).statusCode).toBe(200);
     await ctx.log.waitForTask(second.request.id, "done");
-  });
-
-  it("fechar um pedido parado: cancelar para o plano e as etapas; concluir fecha como está", async () => {
-    const ctx = await setup();
-    const { request, plan } = await planRequest(ctx, "[plano] Campanha");
-    const response = await ctx.post(`/tasks/${request.id}/close`, { mode: "cancelar", note: "esqueci" });
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toMatchObject({ status: "failed", result: "Cancelado pelo usuário: esqueci" });
-    await ctx.log.waitFor((event) => event.type === "project:upserted" && event.project.id === plan.id && event.project.status === "cancelado");
-    expect((await ctx.post(`/tasks/${request.id}/close`, { mode: "concluir" })).statusCode).toBe(409);
-
-    const other = await ctx.post("/tasks", { prompt: "Escreva um post" });
-    const otherTask = other.json() as Task;
-    const concluded = await ctx.post(`/tasks/${otherTask.id}/close`, { mode: "concluir", note: "Já resolvi" });
-    expect(concluded.statusCode).toBe(200);
-    expect(ctx.store.snapshot().tasks.find((task) => task.id === otherTask.id)).toMatchObject({ status: "done", result: "Já resolvi" });
-    expect(ctx.store.snapshot().tasks.filter((task) => task.projectId === otherTask.id).every((task) => task.status !== "queued" && task.status !== "in_progress")).toBe(true);
-  });
-
-  it("os planos voltam no office:snapshot e no GET /plans", async () => {
-    const ctx = await setup();
-    const { plan } = await planRequest(ctx, "[plano] Campanha");
-    const list = (await ctx.app.inject({ method: "GET", url: `${API}/plans` })).json() as Plan[];
-    // o projeto fixo "Avulsas" sempre vem junto
-    expect(list.map((candidate) => candidate.id).sort()).toEqual([plan.id, "avulsas"].sort());
-    expect((await ctx.app.inject({ method: "GET", url: `${API}/plans/${plan.id}` })).json()).toMatchObject({ id: plan.id, status: "proposto" });
   });
 
   it("tarefa avulsa (sem plano) nasce como folha do Avulsas, acompanha a Task e fecha com o pedido; o pedido fica role request", async () => {

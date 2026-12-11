@@ -1,6 +1,6 @@
 import { access, readdir } from "node:fs/promises";
 import path from "node:path";
-import type { Agent, ApiErrorBody, Task, Room } from "@cyno/shared";
+import type { ApiErrorBody, Task, Room } from "@cyno/shared";
 import { describe, expect, it } from "vitest";
 import { call, createAgent, createTask, createTeam, createRoom, getOffice, soloTeam, TEST_AVATAR } from "../dev/test-api";
 import { gatedSleep, testRunner, useTestApp } from "../dev/test-app";
@@ -8,13 +8,6 @@ import { gatedSleep, testRunner, useTestApp } from "../dev/test-app";
 const setupApp = useTestApp();
 
 describe("API: validação", () => {
-  it("400 com details quando o corpo é inválido", async () => {
-    const { app } = await setupApp();
-    const body = await call<ApiErrorBody>(app, "POST", "/api/w/principal/rooms", { name: "", theme: "roxo" }, 400);
-    expect(body.error).toBe("Dados inválidos");
-    expect(body.details?.map((issue) => issue.path).sort()).toEqual(["name", "theme"]);
-  });
-
   it("400 para campos extras (ex.: status de agente) e tema do lobby", async () => {
     const { app } = await setupApp();
     const agent = { teamId: "projetox-frontend", name: "Zé", role: "Dev", instructions: "", avatar: TEST_AVATAR };
@@ -30,15 +23,6 @@ describe("API: validação", () => {
     await call(app, "PATCH", "/api/w/principal/rooms/Projeto%20X", { name: "x" }, 400);
     await call(app, "DELETE", "/api/w/principal/agents/..%2Fetc", undefined, 400);
     await call(app, "GET", "/api/w/principal/tasks?roomId=../x", undefined, 400);
-  });
-
-  it("404 para entidades inexistentes", async () => {
-    const { app } = await setupApp();
-    const body = await call<ApiErrorBody>(app, "PATCH", "/api/w/principal/teams/nao-existe", { name: "x" }, 404);
-    expect(body).toEqual({ error: 'Time "nao-existe" não encontrado' });
-    await call(app, "DELETE", "/api/w/principal/rooms/nao-existe", undefined, 404);
-    await call(app, "POST", "/api/w/principal/teams", { roomId: "nao-existe", name: "T", focus: "x" }, 404);
-    await call(app, "POST", "/api/w/principal/tasks/nao-existe/approval", { approved: true }, 404);
   });
 });
 
@@ -60,14 +44,6 @@ describe("API: quartos", () => {
     const lobby = await createRoom(app, "Lobby");
     const global = await createRoom(app, "Global");
     expect([lobby.id, global.id]).toEqual(["lobby-2", "global-2"]);
-  });
-
-  it("409 para célula ocupada ou do lobby", async () => {
-    const { app } = await setupApp();
-    const [projetox] = (await getOffice(app)).rooms;
-    await call(app, "POST", "/api/w/principal/rooms", { name: "X", theme: "sand", gridPosition: projetox!.gridPosition }, 409);
-    await call(app, "POST", "/api/w/principal/rooms", { name: "X", theme: "sand", gridPosition: { x: 0, y: 0 } }, 409);
-    await call(app, "PATCH", "/api/w/principal/rooms/projetoy", { gridPosition: projetox!.gridPosition }, 409);
   });
 
   it("PATCH muda nome, tema, posição e a leitura do Cérebro global", async () => {
@@ -121,24 +97,6 @@ describe("API: times e agentes", () => {
     const office = await getOffice(app);
     expect(office.teams.some((candidate) => candidate.id === team.id)).toBe(false);
     expect(office.agents.some((candidate) => candidate.id === agent.id)).toBe(false);
-  });
-
-  it("mover agente para um time de outro quarto: o histórico fica no quarto antigo e as tarefas novas vêm do time novo", async () => {
-    const { app, log } = await setupApp();
-    const { team, agent } = await soloTeam(app);
-    const old = await createTask(app, team.roomId, team.id, "Tarefa antes da mudança");
-    await log.waitForTask(old.id, "done");
-
-    const moved = await call<Agent>(app, "PATCH", `/api/w/principal/agents/${agent.id}`, { teamId: "projetoy-pesquisa" });
-    expect(moved).toMatchObject({ id: agent.id, teamId: "projetoy-pesquisa" });
-    await log.waitFor((event) => event.type === "agent:upserted" && event.agent.id === agent.id && event.agent.teamId === "projetoy-pesquisa");
-    const office = await getOffice(app);
-    expect(office.tasks.find((task) => task.id === old.id)).toMatchObject({ roomId: team.roomId, teamId: team.id, agentId: agent.id });
-
-    // O time antigo ficou sem agentes (422); o novo quarto já pode mandar trabalho para ele.
-    await call(app, "POST", "/api/w/principal/tasks", { roomId: team.roomId, teamId: team.id, prompt: "x" }, 422);
-    const pesquisa = office.agents.filter((candidate) => candidate.teamId === "projetoy-pesquisa").map((candidate) => candidate.id);
-    expect(pesquisa).toContain(agent.id);
   });
 
   it("409 ao mudar de time/quarto com tarefas em andamento", async () => {

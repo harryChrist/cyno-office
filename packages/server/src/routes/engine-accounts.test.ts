@@ -6,7 +6,6 @@ import {
   type ActivityEntry,
   type EngineAccountResponse,
   type EngineAccountsResponse,
-  MAX_ACCOUNTS_PER_ENGINE,
   type UsageRefreshResponse,
 } from "@cyno/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -84,11 +83,7 @@ describe("API: contas extras por motor (/api/engines/accounts)", () => {
     const { account: renamed } = await call<EngineAccountResponse>(test.app, "PATCH", engineAccountItemPath(claude2.id), { label: "Equipe B" }, 200);
     expect(renamed.label).toBe("Equipe B");
 
-    // Teto técnico de contas por motor
-    for (let i = 3; i <= MAX_ACCOUNTS_PER_ENGINE; i += 1) {
-      await call(test.app, "POST", ENGINE_ACCOUNTS_PATH, { engine: "claude", label: `Conta ${i}` }, 201);
-    }
-    await call(test.app, "POST", ENGINE_ACCOUNTS_PATH, { engine: "claude", label: `Conta ${MAX_ACCOUNTS_PER_ENGINE + 1}` }, 409);
+    // Teto técnico de contas por motor: coberto em engines/accounts/account-store.test.ts (criar 100 contas pela rota é lento).
 
     // DELETE remove (204) e segundo DELETE dá 404
     const del = await test.app.inject({ method: "DELETE", url: engineAccountItemPath(claude1.id) });

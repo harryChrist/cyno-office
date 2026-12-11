@@ -101,7 +101,7 @@ export async function runEngineTest(options: EngineTestOptions): Promise<EngineT
       let answer = "";
       let buffer = "";
       const parser = adapter.createParser(spec);
-      const child = spawn(command, args, { cwd, env: adapter.env(options.env ?? process.env, spec), stdio: ["pipe", "pipe", "pipe"] });
+      const child = spawn(command, args, { cwd, env: adapter.env(options.env ?? process.env, spec), stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
       const settle = (result: EngineTestResult) => {
         if (done) return;
         done = true;

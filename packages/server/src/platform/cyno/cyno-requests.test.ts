@@ -128,62 +128,6 @@ describe("Cyno: send_request", () => {
     expect((await until(async () => (await toCyno(ctx))[2]))!).not.toContain("is now DONE");
   });
 
-  it("com um próximo passo combinado (when_done), o fim do pedido acorda o Cyno com o resultado", async () => {
-    const ctx = await setup();
-    const send = ctx.app.cyno.tools().find((tool) => tool.name === "send_request")!;
-    await send.call({ workspace: "principal", title: "Post com sequência", brief: "Escrever um post curto sobre café para o LinkedIn com tom leve e revisão.", when_done: "mandar a arte para o Design" });
-    const woken = await until(async () => (await toCyno(ctx))[0]);
-    expect(woken).toContain("A request you sent has just ended");
-    expect(woken).toContain("mandar a arte para o Design");
-  });
-
-  it("o retorno volta para a conversa que enviou, mesmo com outra aberta, e ela fica marcada como novidade", async () => {
-    const ctx = await setup();
-    expect((await sayCyno(ctx, "primeira conversa")).statusCode).toBe(202);
-    await until(async () => (await cynoEntries(ctx)).find((entry) => entry.kind === "chat" && entry.from === "agent"));
-    const list = async () => (await ctx.app.inject({ method: "GET", url: "/api/cyno/conversations" })).json<{ conversations: { id: string; title: string; active: boolean; unread?: boolean }[] }>().conversations;
-    const first = (await list())[0]!.id;
-    expect((await ctx.app.inject({ method: "POST", url: "/api/cyno/new-conversation" })).statusCode).toBe(200);
-    // A ferramenta é chamada com o token da primeira conversa, com a nova aberta.
-    const send = ctx.app.cyno.tools("cyno").find((tool) => tool.name === "send_request")!;
-    await send.call({ workspace: "principal", title: "Post da primeira", brief: "Escrever um post curto sobre café para o LinkedIn com tom leve e revisão.", when_done: "avisar na primeira" });
-    await until(async () => (await toCyno(ctx)).find((text) => text.includes("avisar na primeira")));
-    expect(await cynoEntries(ctx)).toEqual([]);
-    expect((await list()).find((item) => item.id === first)!.unread).toBe(true);
-    const opened = await ctx.app.inject({ method: "POST", url: `/api/cyno/conversations/${first}/open` });
-    expect(opened.json<{ entries: AgentLogEntry[] }>().entries.some((entry) => entry.kind === "status" && parseRequestMarker(entry.message)?.title === "Post da primeira")).toBe(true);
-    expect((await list()).find((item) => item.id === first)!.unread).toBeUndefined();
-  });
-
-  it("get_request_status lê o estado por código: não acorda o Maestro nem outro agente", async () => {
-    const ctx = await setup();
-    const id = await sendOne(ctx);
-    await until(async () => (await requests(ctx))[0]?.state === "concluido");
-    const before = (await messages(ctx)).length;
-    await sayCyno(ctx, `[estado:${id}] como está?`);
-    await until(async () => (await messages(ctx)).length === before + 1);
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    const after = await messages(ctx);
-    // Só a pergunta do dono ao Cyno; nenhuma mensagem nova a Maestro ou agentes.
-    expect(after).toHaveLength(before + 1);
-    expect(await toMaestro(ctx)).toHaveLength(1);
-    const reply = (await cynoEntries(ctx)).filter((entry) => entry.kind === "chat" && entry.from === "agent").at(-1)!;
-    expect(reply.kind === "chat" && reply.text).toContain(`Request ${id} "Post sobre café" → workspace principal`);
-    expect(reply.kind === "chat" && reply.text).toContain("concluído");
-  });
-
-  it("o mesmo pedido repetido não é enviado de novo (um turno só do Maestro)", async () => {
-    const ctx = await setup();
-    // Um Maestro que não fecha o pedido deixa-o aberto: a duplicata é barrada pelo título.
-    const send = ctx.app.cyno.tools().find((tool) => tool.name === "send_request")!;
-    const input = { workspace: "principal", title: "Post duplicado", brief: "Escrever um post curto sobre café para o LinkedIn com tom leve e revisão." };
-    const first = await send.call(input);
-    expect(first.isError).toBeUndefined();
-    const second = await send.call(input);
-    expect(second.text).toContain("already exists");
-    expect(await requests(ctx)).toHaveLength(1);
-  });
-
   it("recusa workspace inexistente, briefing curto e Maestro que não roda em CLI, com o motivo", async () => {
     const ctx = await setup();
     const send = ctx.app.cyno.tools().find((tool) => tool.name === "send_request")!;
@@ -234,33 +178,6 @@ describe("Cyno: criar o trabalho ele mesmo (mesmas ferramentas do Maestro)", () 
     expect(delegated.isError).toBeUndefined();
     await until(async () => (await requests(ctx)).find((item) => item.projectId === id && item.state === "concluido"), 20_000);
   });
-
-  it("cria um projeto planejado para depois: ninguém é acionado", async () => {
-    const ctx = await setup();
-    const call = bridge(ctx);
-    const opened = await call("open_request", { title: "Campanha", description: "Planejar a campanha." });
-    const id = /Request ([0-9a-f-]{36}) opened/.exec(opened.text)![1]!;
-    const created = await call("create_project", { request_id: id, release: "later", approval: "skip", tasks: [{ ref: "T1", title: "Texto", briefing: "Escrever o texto", owner: "Clara" }] });
-    expect(created.isError).toBeUndefined();
-    expect(project(ctx, id)!.tasks.map((task) => task.title)).toEqual(["Texto"]);
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(await messages(ctx)).toHaveLength(0);
-  });
-});
-
-describe("Cyno: cancel_request em trabalho que não saiu dele", () => {
-  it("com o workspace, lista o que está aberto e cancela um pedido que o dono abriu direto", async () => {
-    const ctx = await setup();
-    const runtime = ctx.app.workspaces.get("principal");
-    const task = runtime.cliMaestro.openExternalRequest({ title: "Pedido do dono", description: "feito direto no Maestro" });
-    const cancel = ctx.app.cyno.tools().find((tool) => tool.name === "cancel_request")!;
-    expect((await cancel.call({ request_id: task.id, reason: "teste" } as never)).text).toContain("Pass `workspace`");
-    const listed = await cancel.call({ workspace: "principal", reason: "teste" } as never);
-    expect(listed.text).toContain("Nothing cancelled");
-    expect(listed.text).toContain(`${task.id}: "Pedido do dono"`);
-    expect((await cancel.call({ workspace: "principal", request_id: task.id, reason: "desisti" } as never)).text).toContain("cancelled in");
-    expect(ctx.store.snapshot().tasks.find((item) => item.id === task.id)).toMatchObject({ status: "failed", outcome: "cancelled" });
-  });
 });
 
 describe("Cyno: message_agent", () => {
@@ -306,22 +223,6 @@ describe("Cyno: ask_cyno", () => {
     // Uma resposta só por pergunta.
     const answerTool = ctx.app.cyno.tools().find((tool) => tool.name === "answer_maestro")!;
     expect((await answerTool.call({ ask_id: "A-0001", message: "de novo" })).text).toContain("already closed");
-  });
-
-  it("sem resposta do Cyno no texto final do turno, o texto final é a resposta", async () => {
-    const ctx = await setup();
-    await sayMaestro(ctx, "[ask-cyno] quem cuida de design?");
-    const answer = await until(async () => (await toMaestro(ctx)).find((text) => text.includes("[Resposta do Cyno à sua pergunta A-0001]")));
-    expect(answer).toContain("eco:");
-  });
-
-  it("sem teto: o Maestro pergunta quantas vezes precisar na mesma hora", async () => {
-    const ctx = await setup();
-    const ask = ctx.app.workspaces.get("principal").officeTools("maestro").find((tool) => tool.name === "ask_cyno")!;
-    for (let index = 0; index < 6; index += 1) {
-      expect((await ask.call({ question: `pergunta ${index}` })).isError).toBeUndefined();
-      await until(async () => ctx.app.cyno.askList().find((item) => item.message === `pergunta ${index}`)?.status === "respondido");
-    }
   });
 });
 

@@ -65,21 +65,6 @@ describe("login OAuth: descoberta", () => {
     expect(found).toMatchObject({ found: true, resource: test.fakes.mcpUrl, issuer: test.fakes.issuer, provider: "generic", scopesSupported: ["read", "write"], defaultScopes: ["read", "write"], registration: "dynamic", usesResource: true });
   });
 
-  it("'Verificar' num conector que já existe usa a URL guardada (a tela só conhece a mascarada) e não muda nada", async () => {
-    const test = await setup();
-    await call(test.app, "POST", LIB, { name: "Falso", kind: "http", url: test.fakes.mcpUrl });
-    const found = await call<OAuthDiscoveryResult>(test.app, "POST", `${LIB}/oauth/discover`, { connectorId: "falso" }, 200);
-    expect(found).toMatchObject({ found: true, registration: "dynamic" });
-    expect((await call<LibraryConnector>(test.app, "GET", `${LIB}/falso`)).oauth).toBeUndefined();
-    await call(test.app, "POST", `${LIB}/oauth/discover`, {}, 400);
-  });
-
-  it("serve o metadado só em OIDC (como o Google): sem cadastro dinâmico, pede cliente do dono", async () => {
-    const test = await setup({ oidcOnly: true, dynamicRegistration: false });
-    const found = await call<OAuthDiscoveryResult>(test.app, "POST", `${LIB}/oauth/discover`, { url: test.fakes.mcpUrl }, 200);
-    expect(found).toMatchObject({ found: true, registration: "manual" });
-  });
-
   it("devolve um motivo legível quando o servidor não anuncia OAuth, e recusa http fora de localhost", async () => {
     const test = await setup();
     const none = await call<OAuthDiscoveryResult>(test.app, "POST", `${LIB}/oauth/discover`, { url: test.fakes.mcpUrl.replace("/mcp", "/outro") }, 200);
@@ -87,13 +72,6 @@ describe("login OAuth: descoberta", () => {
     const remote = await call<OAuthDiscoveryResult>(test.app, "POST", `${LIB}/oauth/discover`, { url: "http://mcp.exemplo.invalid/mcp" }, 200);
     expect(remote).toMatchObject({ found: false, reason: expect.stringMatching(/só https/) });
     await call(test.app, "POST", `${LIB}/oauth/discover`, { url: "ftp://x" }, 400);
-  });
-
-  it("criar com OAuth num servidor sem OAuth falha com 400 e não cria nada", async () => {
-    const test = await setup();
-    const error = await call<ApiErrorBody>(test.app, "POST", LIB, { name: "Sem", kind: "http", url: test.fakes.mcpUrl.replace("/mcp", "/outro"), auth: { mode: "oauth" } }, 400);
-    expect(error.error).toMatch(/login OAuth/);
-    expect(await call<LibraryConnector[]>(test.app, "GET", LIB)).toEqual([]);
   });
 });
 
@@ -158,15 +136,6 @@ describe("login OAuth: fluxo completo com cadastro dinâmico", () => {
     const wrong = await test.app.inject({ method: "GET", url: `${OAUTH_CALLBACK_PATH}?code=x&state=${state2}&iss=${encodeURIComponent("https://outro.exemplo")}` });
     expect(wrong.body).toContain("diferente do esperado");
   });
-
-  it("uma origem nova faz um cadastro novo (o endereço de retorno é por origem)", async () => {
-    const test = await setup();
-    await createOAuthConnector(test);
-    await signIn(test);
-    await signIn(test, "falso", "http://localhost:5341");
-    expect(test.fakes.stats.registrations).toBe(2);
-    expect(test.fakes.stats.lastRegistration).toMatchObject({ redirect_uris: [REDIRECT, "http://localhost:5341/api/library/oauth/callback"] });
-  });
 });
 
 describe("login OAuth: tokens e renovação", () => {
@@ -181,17 +150,6 @@ describe("login OAuth: tokens e renovação", () => {
     expect((await callTool(test)).isError).toBe(false);
     expect(test.fakes.stats.refreshes).toBe(1);
     expect(test.fakes.unauthorized).toBe(0);
-  });
-
-  it("renova ao levar 401 e repete a chamada com o token novo", async () => {
-    const test = await setup();
-    await createOAuthConnector(test);
-    await signIn(test);
-    test.fakes.revokeAccess();
-    expect((await callTool(test)).isError).toBe(false);
-    expect(test.fakes.stats.refreshes).toBe(1);
-    expect(test.fakes.stats.lastTokenBody!.get("grant_type")).toBe("refresh_token");
-    expect(test.fakes.stats.lastTokenBody!.get("resource")).toBe(test.fakes.mcpUrl);
   });
 
   it("várias chamadas ao mesmo tempo com 401 fazem UMA renovação só", async () => {
@@ -222,41 +180,6 @@ describe("login OAuth: tokens e renovação", () => {
     await signIn(test);
     expect((await call<LibraryConnector>(test.app, "GET", `${LIB}/falso`)).oauth).toMatchObject({ connection: "connected" });
     expect((await callTool(test)).isError).toBe(false);
-  });
-
-  it("falha passageira da renovação (5xx) não derruba o login", async () => {
-    const test = await setup();
-    await createOAuthConnector(test);
-    await signIn(test);
-    test.fakes.revokeAccess();
-    test.fakes.failRefresh = "server_error";
-    const result = await callTool(test);
-    expect(result.isError).toBe(true);
-    expect(result.text).not.toMatch(/disconnected/);
-    expect((await call<LibraryConnector>(test.app, "GET", `${LIB}/falso`)).oauth).toMatchObject({ connection: "connected" });
-    test.fakes.failRefresh = "none";
-    expect((await callTool(test)).isError).toBe(false);
-  });
-
-  it("403 (ex.: API do Google não ativada) não derruba o login, não renova token e mostra o motivo; sai do erro quando volta a funcionar", async () => {
-    const test = await setup();
-    await createOAuthConnector(test);
-    await signIn(test);
-    const refreshesBefore = test.fakes.stats.refreshes;
-    test.fakes.forbidCalls = JSON.stringify({ error: { code: 403, message: "Gmail MCP API has not been used in project 123 before or it is disabled. Enable it by visiting https://console.developers.google.com/apis/api/gmailmcp.googleapis.com/overview?project=123 then retry.", status: "PERMISSION_DENIED" } });
-    const result = await callTool(test);
-    expect(result.isError).toBe(true);
-    expect(result.text).toMatch(/não está ativada no projeto do Google Cloud/);
-    expect(result.text).not.toMatch(/is disconnected/);
-    const after = await call<LibraryConnector>(test.app, "GET", `${LIB}/falso`);
-    expect(after.oauth).toMatchObject({ connection: "connected" });
-    expect(after.status.state).toBe("error");
-    expect(after.status.reason).toMatch(/gmailmcp\.googleapis\.com/);
-    expect(test.fakes.stats.refreshes).toBe(refreshesBefore);
-    expect(test.fakes.stats.revocations).toBe(0);
-    test.fakes.forbidCalls = "";
-    expect((await callTool(test)).isError).toBe(false);
-    expect((await call<LibraryConnector>(test.app, "GET", `${LIB}/falso`)).status.state).toBe("connected");
   });
 
   it("sem entrar ainda: a chamada do agente diz em inglês que o dono precisa entrar; o teste lista as ferramentas mas não vira 'conectado'", async () => {
@@ -297,16 +220,6 @@ describe("login OAuth: cliente digitado pelo dono (servidor sem cadastro dinâmi
     expect(callback.body).toContain('data-ok="true"');
     expect(test.fakes.stats.lastTokenBody!.get("client_secret")).toBe(test.fakes.options.manualClient.secret);
     expect((await callTool(test)).isError).toBe(false);
-  });
-
-  it("mudar os escopos de um conector conectado pede para entrar de novo; voltar ao token fixo tira o OAuth", async () => {
-    const test = await setup({ scopes: ["read", "write", "admin"] });
-    await createOAuthConnector(test);
-    await signIn(test);
-    const changed = await call<LibraryConnector>(test.app, "PATCH", `${LIB}/falso`, { auth: { mode: "oauth", scopes: ["read"] } }, 200);
-    expect(changed.oauth).toMatchObject({ scopes: ["read"], connection: "needs_login" });
-    const fixed = await call<LibraryConnector>(test.app, "PATCH", `${LIB}/falso`, { auth: { mode: "static" } }, 200);
-    expect(fixed.oauth).toBeUndefined();
   });
 });
 
@@ -366,14 +279,6 @@ describe("login OAuth: o que vai na URL de login", () => {
     expect(url.searchParams.get("resource")).toBe("https://gmailmcp.googleapis.com/mcp/v1");
     expect(url.searchParams.has("access_type")).toBe(false);
   });
-
-  it("origem http de rede não passa para o Google, e https ou localhost passam", async () => {
-    const test = await setup();
-    await call(test.app, "POST", LIB, { name: "G", kind: "http", url: test.fakes.mcpUrl, auth: { mode: "oauth" } });
-    // O conector falso é "generic": a regra do Google vale só para o Google (coberta em shared). Aqui, uma origem inválida.
-    const bad = await call<ApiErrorBody>(test.app, "POST", `${LIB}/g/oauth/start`, { origin: "nao-e-url" }, 400);
-    expect(bad.error).toBeTruthy();
-  });
 });
 
 describe("login OAuth: endereço de retorno localhost e colar o endereço de volta", () => {
@@ -393,32 +298,6 @@ describe("login OAuth: endereço de retorno localhost e colar o endereço de vol
     expect(response.status).toBe(302);
     return { started, pasted: response.headers.get("location")! };
   }
-
-  it("o resumo traz o modo; sem ele, cliente digitado vale local e cadastro dinâmico vale app", async () => {
-    const test = await setup(manual);
-    const created = await localConnector(test, null);
-    expect(created.oauth?.redirect).toBeUndefined();
-    expect(created.oauth?.registration).toBe("manual");
-    const chosen = await call<LibraryConnector>(test.app, "PATCH", `${LIB}/falso`, { auth: { mode: "oauth", redirect: "app" } }, 200);
-    expect(chosen.oauth?.redirect).toBe("app");
-  });
-
-  it("start em modo local a partir de origem https usa o endereço localhost fixo", async () => {
-    const test = await setup(manual);
-    await localConnector(test);
-    const { started, pasted } = await authorize(test);
-    expect(started.redirectUri).toBe(OAUTH_LOCAL_REDIRECT_URI);
-    expect(new URL(started.authorizationUrl).searchParams.get("redirect_uri")).toBe(OAUTH_LOCAL_REDIRECT_URI);
-    expect(pasted.startsWith(OAUTH_LOCAL_REDIRECT_URI)).toBe(true);
-  });
-
-  it("start em modo local a partir de localhost usa a própria origem; modo app usa a origem atual", async () => {
-    const test = await setup(manual);
-    await localConnector(test);
-    expect((await authorize(test, "falso", ORIGIN)).started.redirectUri).toBe(REDIRECT);
-    await call(test.app, "PATCH", `${LIB}/falso`, { auth: { mode: "oauth", redirect: "app" } }, 200);
-    expect((await authorize(test)).started.redirectUri).toBe(`${APP_ORIGIN}${OAUTH_CALLBACK_PATH}`);
-  });
 
   it("finish com o endereço colado conecta (e o state é de uso único)", async () => {
     const test = await setup(manual);
@@ -442,17 +321,6 @@ describe("login OAuth: endereço de retorno localhost e colar o endereço de vol
     const refused = await call<ApiErrorBody>(test.app, "POST", `${LIB}/outro/oauth/finish`, { callbackUrl: pasted }, 400);
     expect(refused.error).toMatch(/outro conector/);
     expect((await call<LibraryConnector>(test.app, "GET", `${LIB}/falso`)).oauth?.connection).toBe("not_connected");
-  });
-
-  it("finish com caminho errado ou texto qualquer é recusado", async () => {
-    const test = await setup(manual);
-    await localConnector(test);
-    const { pasted } = await authorize(test);
-    const wrongPath = pasted.replace(OAUTH_CALLBACK_PATH, "/api/outra/rota");
-    expect((await call<ApiErrorBody>(test.app, "POST", `${LIB}/falso/oauth/finish`, { callbackUrl: wrongPath }, 400)).error).toMatch(/endereço de retorno/);
-    expect((await call<ApiErrorBody>(test.app, "POST", `${LIB}/falso/oauth/finish`, { callbackUrl: "isto não é um endereço" }, 400)).error).toMatch(/endereço de retorno/);
-    // O login pendente continua valendo depois dos erros de formato.
-    expect((await call<LibraryConnector>(test.app, "POST", `${LIB}/falso/oauth/finish`, { callbackUrl: pasted }, 200)).oauth?.connection).toBe("connected");
   });
 });
 

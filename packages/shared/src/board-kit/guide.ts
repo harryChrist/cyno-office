@@ -16,7 +16,7 @@ export const BOARD_GUIDE = [
   "5. After the first save, call board_read_data({ id, include_page: true }) only when you must edit the existing page: it saves page.html in your folder (edit it, then board_save with html_path).",
   "",
   "## Page contract",
-  "- HTML fragment (a full document is tolerated), with <style> and <script> allowed; max 1 MB. Data max 20 MB.",
+  "- HTML fragment (a full document is tolerated), with <style> and <script> allowed; max 10 MB. Data max 100 MB.",
   "- It runs in an isolated iframe: NO network (fetch/XHR are blocked), no cookies or storage; images only from https: or data:. Never paste data into the HTML: read it ONLY from Quadro.data / Quadro.onData, so updating the data updates the page.",
   "- Never assume fields exist: handle missing values and empty lists without throwing (the kit helpers already do).",
   "- All visible text in Brazilian Portuguese. It must look good from 390 px (phone) to 1440 px wide.",

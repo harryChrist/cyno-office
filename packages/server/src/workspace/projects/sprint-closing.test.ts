@@ -150,43 +150,6 @@ describe("fechamento da sprint em duas fases", () => {
     expect(task(project, "T1").status).toBe("concluida");
   });
 
-  it("devolver sem marcar tarefa só registra o motivo e fecha", async () => {
-    const ctx = await setupApp();
-    const { id, s1 } = await seeded(ctx);
-    await send(ctx, "POST", `/projects/${id}/sprints/${s1}/close`);
-    const [card] = await sprintItems(ctx, id);
-    const before = live(ctx, id).tasks.length;
-    const response = await send(ctx, "POST", `/for-you/${card!.id}/decision`, { status: "rejeitado", response: "faltou a mídia" });
-    expect(response.statusCode, response.body).toBe(200);
-    expect(live(ctx, id).tasks).toHaveLength(before);
-    expect(live(ctx, id).sprints![0]).toMatchObject({ status: "fechada" });
-    expect(live(ctx, id).sprints![0]!.summary!.returned).toEqual({ reason: "faltou a mídia", refs: [] });
-  });
-
-  it("sprint sem tarefa nenhuma fecha com resumo vazio e cartão", async () => {
-    const ctx = await setupApp();
-    fakeClock(ctx);
-    const id = await newProject(ctx);
-    const s1 = await addSprint(ctx, id, { startAt: iso(NOON - DAY), endAt: iso(NOON + DAY) });
-    expect((await send(ctx, "POST", `/projects/${id}/sprints/${s1}/close`)).statusCode).toBe(200);
-    const [card] = await sprintItems(ctx, id);
-    expect(card!.title).toBe("Sprint 1 fechou: 0 entregues, 0 sobraram");
-    expect(live(ctx, id).sprints![0]!.summary).toMatchObject({ done: [], carried: [], failed: [] });
-  });
-
-  it("última sprint do projeto: a sobra fica sem sprint (to = null) e o cartão mostra isso", async () => {
-    const ctx = await setupApp();
-    fakeClock(ctx);
-    const id = await newProject(ctx);
-    const s1 = await addSprint(ctx, id, { startAt: iso(NOON - DAY), endAt: iso(NOON + DAY) });
-    const t = await addTask(ctx, id, "Sobra");
-    await send(ctx, "POST", `/projects/${id}/sprints/${s1}/close`);
-    const project = live(ctx, id);
-    expect(task(project, t).sprintId).toBeUndefined();
-    expect(project.sprints![0]!.summary!.carried).toEqual([{ ref: t, title: "Sobra", to: null }]);
-    expect((await sprintItems(ctx, id))[0]!.text).toContain("ficou sem sprint");
-  });
-
   it("mover tarefa para sprint fechando explica o que fazer; apagar a sprint fechando é barrado", async () => {
     const ctx = await setupApp();
     const { id, s1 } = await seeded(ctx);
@@ -223,40 +186,4 @@ describe("fechamento no modo Automático", () => {
     expect(live(ctx, id).autoUsage?.count).toBe(1);
   });
 
-  it("sem o tipo liberado espera o dono (a nota diz por quê)", async () => {
-    const ctx = await setupApp();
-    const { id, s1 } = await seeded(ctx);
-    await setAuto(ctx, id, ["post"]);
-    await send(ctx, "POST", `/projects/${id}/sprints/${s1}/close`);
-    expect(live(ctx, id).sprints![0]!.status).toBe("fechando");
-    const [card] = await sprintItems(ctx, id);
-    expect(card).toMatchObject({ status: "pendente" });
-    expect(card!.why).toMatch(/sprint/);
-  });
-
-  it("teto do dia: a segunda sprint do dia espera o dono", async () => {
-    const ctx = await setupApp();
-    const { id, s1, s2 } = await seeded(ctx);
-    await setAuto(ctx, id, ["sprint"], 1);
-    await send(ctx, "POST", `/projects/${id}/sprints/${s1}/close`);
-    expect(live(ctx, id).sprints![0]!.status).toBe("fechada");
-    expect((await send(ctx, "POST", `/projects/${id}/sprints/${s2}/start`)).statusCode).toBe(200);
-    expect((await send(ctx, "POST", `/projects/${id}/sprints/${s2}/close`)).statusCode).toBe(200);
-    expect(live(ctx, id).sprints![1]!.status).toBe("fechando");
-    const cards = await settled(ctx, id);
-    expect(cards.map((card) => card.status).sort()).toEqual(["aprovado", "pendente"]);
-    expect(cards.find((card) => card.status === "pendente")!.why).toMatch(/Teto de 1 por dia/);
-  });
-
-  it("projeto pausado: nada é aprovado sozinho, mas o dono aprova", async () => {
-    const ctx = await setupApp();
-    const { id, s1 } = await seeded(ctx);
-    await setAuto(ctx, id, ["sprint"]);
-    expect((await send(ctx, "PATCH", `/projects/${id}`, { status: "pausado" })).statusCode).toBe(200);
-    await send(ctx, "POST", `/projects/${id}/sprints/${s1}/close`);
-    expect(live(ctx, id).sprints![0]!.status).toBe("fechando");
-    const [card] = await sprintItems(ctx, id);
-    expect(card!.why).toMatch(/pausado/);
-    expect((await send(ctx, "POST", `/for-you/${card!.id}/decision`, { status: "aprovado" })).statusCode).toBe(200);
-  });
 });

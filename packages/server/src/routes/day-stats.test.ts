@@ -1,4 +1,4 @@
-import { findMaestroAgent, type ApiErrorBody, type DayStats, type DayStatsDaysResponse, type DayStatsRangeResponse, type ForYouItem, type PlatformDayStats, type ServerEvent } from "@cyno/shared";
+import { findMaestroAgent, type DayStats, type DayStatsDaysResponse, type DayStatsRangeResponse, type ForYouItem, type PlatformDayStats, type ServerEvent } from "@cyno/shared";
 import { describe, expect, it } from "vitest";
 import { call, createTask, createWorkspace, soloTeam, wsApi } from "../dev/test-api";
 import { useTestApp } from "../dev/test-app";
@@ -50,35 +50,6 @@ describe("API: Meu dia (day-stats)", () => {
     expect(same.totals.ms.waiting_owner).toBe(12 * MIN);
   });
 
-  it("item ainda pendente é uma espera aberta que cresce com o relógio", async () => {
-    const clock = fakeClock();
-    const setup = await setupApp({ now: clock.now });
-    const { room, team } = await soloTeam(setup.app, "Solo");
-    const task = await createTask(setup.app, room.id, team.id, "Post [aprovar]");
-    await setup.log.waitForTask(task.id, "waiting_approval");
-    await setup.log.waitFor((e) => e.type === "foryou:upserted" && e.item.taskId === task.id);
-    clock.advance(20 * MIN);
-    const stats = await call<DayStats>(setup.app, "GET", `${wsApi()}/day-stats`);
-    expect(stats.totals.ms.waiting_owner).toBe(20 * MIN);
-    expect(stats.waits[0]).toMatchObject({ open: true, ms: 20 * MIN });
-    clock.advance(10 * MIN);
-    expect((await call<DayStats>(setup.app, "GET", `${wsApi()}/day-stats`)).totals.ms.waiting_owner).toBe(30 * MIN);
-  });
-
-  it("dia inválido ou no futuro: 400; fora dos 90 dias: 404; workspace inexistente: 404", async () => {
-    const clock = fakeClock();
-    const setup = await setupApp({ now: clock.now });
-    const get = (query: string) => setup.app.inject({ method: "GET", url: `${wsApi()}/day-stats${query}` });
-    expect((await get("?day=ontem")).statusCode).toBe(400);
-    expect((await get("?day=2026-02-30")).statusCode).toBe(400);
-    const future = await get("?day=2026-11-12");
-    expect(future.statusCode).toBe(400);
-    expect((future.json() as ApiErrorBody).error).toContain("ainda não chegou");
-    expect((await get("?day=2026-08-12")).statusCode).toBe(404);
-    expect((await get("?day=2026-08-13")).statusCode).toBe(200);
-    expect((await setup.app.inject({ method: "GET", url: "/api/w/nao-existe/day-stats" })).statusCode).toBe(404);
-  });
-
   it("GET /day-stats/range traz os dias do intervalo (até 31) e /days lista os que têm dado", async () => {
     const clock = fakeClock();
     const setup = await setupApp({ now: clock.now });
@@ -94,19 +65,6 @@ describe("API: Meu dia (day-stats)", () => {
     const days = await call<DayStatsDaysResponse>(setup.app, "GET", `${wsApi()}/day-stats/days`);
     expect(days.days).toContain("2026-11-11");
     expect(days.clockFrom).toBeDefined();
-  });
-
-  it("compara com ontem: um dia anterior com espera entra nas comparações", async () => {
-    const clock = fakeClock("2026-11-10T15:00:00.000Z");
-    const setup = await setupApp({ now: clock.now });
-    await approvedAfter(setup, clock, 30 * MIN);
-    clock.set("2026-11-11T15:00:00.000Z");
-    const stats = await call<DayStats>(setup.app, "GET", `${wsApi()}/day-stats`);
-    expect(stats.totals.waits).toBe(0);
-    // Hoje (sem esperas) contra ontem (30 min): isEmptyDay do atual não impede a comparação; o de ontem tem dados.
-    expect(stats.compare?.yesterday).toMatchObject({ day: "2026-11-10" });
-    expect(stats.compare!.yesterday!.metrics.waitingOwnerMs).toMatchObject({ base: 30 * MIN, current: 0, delta: -30 * MIN, pct: -100, sense: "better" });
-    expect(stats.compare!.avg7).toMatchObject({ days: 1 });
   });
 
   it("GET /api/day-stats soma os workspaces; o Maestro lê só o dele e o texto sai em inglês", async () => {

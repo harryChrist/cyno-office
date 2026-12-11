@@ -109,7 +109,7 @@ export class ProcessTerminal implements TerminalAgent {
     this.provider = options.adapter.provider;
     this.sessionFile = path.join(options.spec.cwd, "session.json");
     this.env = options.env ?? process.env;
-    this.spawnFn = options.spawn ?? ((command, args, spawnOptions) => nodeSpawn(command, args, { ...spawnOptions, stdio: "pipe" }));
+    this.spawnFn = options.spawn ?? ((command, args, spawnOptions) => nodeSpawn(command, args, { ...spawnOptions, stdio: "pipe", windowsHide: true }));
     this.now = options.now ?? (() => new Date());
   }
 

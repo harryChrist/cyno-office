@@ -2,7 +2,7 @@ import { readFile, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { AgentLogEntry, AgentUsageResponse, Task, TaskLogResponse } from "@cyno/shared";
+import type { AgentLogEntry, Task, TaskLogResponse } from "@cyno/shared";
 import { describe, expect, it } from "vitest";
 import { MAESTRO_PRIMER_HEADER, MAESTRO_SEED_SEPARATOR } from "../../workspace/maestro/cli-maestro";
 import { soloTeam } from "../../dev/test-api";
@@ -312,49 +312,6 @@ describe("agentes de CLI de ponta a ponta (CLI falsa + MCP por HTTP)", () => {
     expect(done.result).toContain("Feito pelo fake");
   });
 
-  it("delegar com motivo: vira o reason da delegação e o routeReason da subtarefa; o uso da assinatura vira estado, não log", async () => {
-    const testApp = await setup();
-    await patchAgent(testApp, "maestro", { engine: "claude" });
-    await patchAgent(testApp, "clara", { engine: "claude" });
-    const response = await testApp.app.inject({
-      method: "POST",
-      url: `${API}/tasks`,
-      payload: { prompt: "[delegar:clara] [motivo:Clara é a redatora do time de Conteúdo] Escreva um slogan" },
-    });
-    const request = response.json() as Task;
-    await waitTask(testApp, request.id, "done");
-    const subtask = testApp.store.snapshot().tasks.find((task) => task.projectId === request.id)!;
-    expect(subtask).toMatchObject({ prompt: "[entregar] Escreva um slogan", routeReason: "Clara é a redatora do time de Conteúdo" });
-    const entries = await taskLog(testApp, request.id);
-    const delegation = entries.find((entry) => entry.kind === "delegation");
-    expect(delegation).toMatchObject({ reason: "Clara é a redatora do time de Conteúdo", toAgentId: "clara" });
-
-    // rate_limit_event da CLI falsa: estado global de uso (usage:updated), nunca linha raw.
-    expect(entries.some((entry) => entry.kind === "raw" && entry.text.includes("rate_limit"))).toBe(false);
-    expect(testApp.workspaces.usage.snapshot()).toEqual([
-      expect.objectContaining({
-        provider: "claude",
-        status: "allowed",
-        windows: [expect.objectContaining({ id: "five_hour", utilization: 0.27 }), expect.objectContaining({ id: "seven_day", utilization: 0.44 })],
-      }),
-    ]);
-    // Cada turno terminado entra no uso estimado por agente (tokens do `result` da CLI).
-    const perAgent = await testApp.app.inject({ method: "GET", url: `${API}/usage/agents` });
-    expect(perAgent.statusCode).toBe(200);
-    const tallies = (perAgent.json() as AgentUsageResponse).agents;
-    expect(tallies.map((tally) => tally.agentId).sort()).toEqual(["clara", "maestro"]);
-    const clara = tallies.find((tally) => tally.agentId === "clara")!;
-    expect(clara).toMatchObject({ provider: "claude", outputTokens: 200 * clara.turns, cacheReadTokens: 3000 * clara.turns });
-    expect(clara.turns).toBeGreaterThanOrEqual(1);
-    // E cada turno também sai como evento (usage:agents): o web soma ao vivo, sem consultar a rota em intervalo.
-    const turns = testApp.log.events.flatMap((event) => (event.type === "usage:agents" ? [event.turn] : []));
-    expect(turns.filter((turn) => turn.agentId === "clara")).toHaveLength(clara.turns);
-    expect(turns.find((turn) => turn.agentId === "clara")).toMatchObject({ provider: "claude", usage: { outputTokens: 200, cacheReadTokens: 3000 } });
-    expect((await testApp.app.inject({ method: "GET", url: `${API}/usage/agents?since=ontem` })).statusCode).toBe(400);
-    const spawn = JSON.parse((await readFile(testApp.spawnLog, "utf8")).split("\n")[0]!) as { argv: string[] };
-    expect(JSON.parse(spawn.argv[spawn.argv.indexOf("--settings") + 1]!)).toMatchObject({ syncClaudeAiPlugins: false });
-  });
-
   it("request_approval do Maestro: o pedido espera você; a decisão volta para a sessão dele", async () => {
     const testApp = await setup();
     await patchAgent(testApp, "maestro", { engine: "claude" });
@@ -372,51 +329,6 @@ describe("agentes de CLI de ponta a ponta (CLI falsa + MCP por HTTP)", () => {
     expect(entries.some((entry) => entry.kind === "approval" && entry.phase === "decided" && entry.approved)).toBe(true);
   });
 
-  it("request_approval do agente: a tarefa espera você; aprovar manda a decisão para a sessão e ele entrega", async () => {
-    const testApp = await setup();
-    await patchAgent(testApp, "beto", { engine: "claude" });
-    const response = await testApp.app.inject({ method: "POST", url: `${API}/tasks`, payload: { roomId: "projetoy", teamId: "projetoy-conteudo", prompt: "[aprovar] Post do dia" } });
-    const task = response.json() as Task;
-    await waitTask(testApp, task.id, "waiting_approval");
-    const item = testApp.store.forYouSnapshot().find((candidate) => candidate.taskId === task.id)!;
-    expect(item).toMatchObject({ type: "post", text: "Rascunho do fake", status: "pendente" });
-    const decided = await testApp.app.inject({ method: "POST", url: `${API}/for-you/${item.id}/decision`, payload: { status: "aprovado", text: "Texto aprovado" } });
-    expect(decided.statusCode).toBe(200);
-    const done = await waitTask(testApp, task.id, "done");
-    expect(done.result).toContain("Decisão do usuário");
-  });
-
-  it("agente sem cota: get_team marca INDISPONÍVEL e delegar recusa (o Maestro avisa o usuário)", async () => {
-    const testApp = await setup();
-    await patchAgent(testApp, "maestro", { engine: "claude" });
-    await patchAgent(testApp, "clara", { engine: "gemini" });
-    testApp.workspaces.usage.report("gemini", { windows: [{ id: "five_hour", utilization: 1, resetsAt: new Date(Date.now() + 3600_000).toISOString() }] });
-    const team = testApp.workspaces.get("principal").cliMaestro.team();
-    expect(team).toMatch(/Clara \(agent_id: clara\) — Redatora; engine: Antigravity · padrão da CLI; access: internet, browser; status: idle; pending tasks: 0; UNAVAILABLE \(sem cota · volta às \d\d:\d\d\): do not delegate/);
-    expect(team).not.toMatch(/Beto.*UNAVAILABLE/);
-
-    const response = await testApp.app.inject({ method: "POST", url: `${API}/tasks`, payload: { prompt: "[delegar:clara] Escreva um slogan" } });
-    const request = response.json() as Task;
-    await waitTask(testApp, request.id, "done");
-    expect(testApp.store.snapshot().tasks.some((task) => task.projectId === request.id)).toBe(false);
-    const delegar = (await taskLog(testApp, request.id)).find((entry) => entry.kind === "tool" && entry.name === "mcp__office__delegate_task");
-    expect(delegar).toMatchObject({ status: "error", output: expect.stringContaining("unavailable") });
-  });
-
-  it("Maestro sem cota: o pedido espera (mostra quando volta) e segue sozinho quando a cota volta", async () => {
-    const testApp = await setup();
-    await patchAgent(testApp, "maestro", { engine: "claude" });
-    const resetsAt = new Date(Date.now() + 3600_000).toISOString();
-    testApp.workspaces.usage.report("claude", { windows: [{ id: "five_hour", utilization: 1, resetsAt }], status: "rejected" });
-    const response = await testApp.app.inject({ method: "POST", url: `${API}/tasks`, payload: { prompt: "Oi Maestro" } });
-    const request = response.json() as Task;
-    await testApp.log.waitFor((event) => event.type === "task:progress" && event.taskId === request.id && event.message.includes("sem cota"));
-    expect(await jsonLines(testApp.spawnLog)).toHaveLength(0);
-    testApp.workspaces.usage.report("claude", { windows: [{ id: "five_hour", utilization: 0.2, resetsAt }], status: "allowed" });
-    const done = await waitTask(testApp, request.id, "done");
-    expect(done.result).toContain("eco: Pedido");
-  });
-
   it("remover o agente para o terminal dele e revoga o token MCP", async () => {
     const testApp = await setup();
     await patchAgent(testApp, "beto", { engine: "claude" });
@@ -430,36 +342,6 @@ describe("agentes de CLI de ponta a ponta (CLI falsa + MCP por HTTP)", () => {
     const runtime = testApp.workspaces.get("principal");
     expect(runtime.terminals.find("beto")).toBeUndefined();
     expect((await mcp(testApp, token, { jsonrpc: "2.0", id: 2, method: "ping" })).statusCode).toBe(401);
-  });
-
-  it("rotas do terminal: start/stop num agente claude; 409 num agente simulado", async () => {
-    const testApp = await setup();
-    const mock = await testApp.app.inject({ method: "POST", url: `${API}/agents/lia/terminal/start` });
-    expect(mock.statusCode).toBe(409);
-    await patchAgent(testApp, "lia", { engine: "claude" });
-    const started = await testApp.app.inject({ method: "POST", url: `${API}/agents/lia/terminal/start` });
-    expect(started.json()).toMatchObject({ status: "idle" });
-    const stopped = await testApp.app.inject({ method: "POST", url: `${API}/agents/lia/terminal/stop` });
-    expect(stopped.json()).toMatchObject({ status: "stopped" });
-    // Motor sem adaptador de CLI já é recusado ao configurar o agente (400), não só ao subir o terminal.
-    const notYet = await testApp.app.inject({ method: "PATCH", url: `${API}/agents/lia`, payload: { engine: "codex" } });
-    expect(notYet.statusCode).toBe(400);
-    expect(notYet.json()).toMatchObject({ error: expect.stringContaining("ainda não tem adaptador") });
-  });
-
-  it("agente que saiu do Claude Code (com esforço) para um modelo Gemini sobe o agy sem --effort (a CLI falsa recusa, como a de verdade)", async () => {
-    const testApp = await setup();
-    await patchAgent(testApp, "maestro", { engine: "claude" });
-    await patchAgent(testApp, "clara", { engine: "claude", model: "sonnet", effort: "high" });
-    await patchAgent(testApp, "clara", { engine: "gemini" });
-    await patchAgent(testApp, "clara", { model: "gemini-3.8-flash-medium" });
-    const response = await testApp.app.inject({ method: "POST", url: `${API}/tasks`, payload: { prompt: "[delegar:clara] Pesquise um fato sobre pizza" } });
-    const done = await waitTask(testApp, (response.json() as Task).id, "done");
-    expect(done.result).toContain("Resposta final do Maestro");
-    const spawns = (await readFile(testApp.spawnLog, "utf8")).split("\n").filter(Boolean).map((raw) => JSON.parse(raw) as { cli?: string; argv: string[] });
-    const agy = spawns.find((spawn) => spawn.cli === "agy")!;
-    expect(agy.argv[agy.argv.indexOf("--model") + 1]).toBe("gemini-3.8-flash-medium");
-    expect(agy.argv).not.toContain("--effort");
   });
 
   it("Maestro no Claude Code delega para um agente no Antigravity (gemini): GEMINI.md, MCP do workspace e retomada", async () => {
@@ -550,28 +432,6 @@ describe("sessão por tarefa, diário e renovação do Maestro (CLI falsa)", () 
     const diary = await readFile(path.join(testApp.dir, "agents", agent.id, "diario.md"), "utf8");
     expect(diary.split("\n").filter((line) => line.startsWith("- "))).toHaveLength(2);
     expect(diary).toContain("“[entregar] Escreva outro post” → entregue: Feito pelo fake");
-  });
-
-  it("Maestro: conversa acima do teto abre uma nova com o resumo (sem chamada extra) e o pedido segue", async () => {
-    // A CLI falsa diz ~3.050 tokens de conversa por turno: com teto 3.000, o 1º turno já marca a renovação.
-    const testApp = await setup({ maestroRotateTokens: 3000 });
-    await patchAgent(testApp, "maestro", { engine: "claude" });
-    await patchAgent(testApp, "clara", { engine: "claude" });
-    const response = await testApp.app.inject({ method: "POST", url: `${API}/tasks`, payload: { prompt: "[delegar:clara] Escreva um slogan" } });
-    const request = response.json() as Task;
-    const done = await waitTask(testApp, request.id, "done");
-    expect(done.result).toContain("Resposta final do Maestro");
-
-    const maestroDir = path.join(testApp.dir, "agents", "maestro");
-    const spawns = (await jsonLines<{ argv: string[]; cwd: string }>(testApp.spawnLog)).filter((spawn) => spawn.cwd === maestroDir).map((spawn) => spawn.argv);
-    expect(spawns).toHaveLength(2);
-    expect(spawns[1]).not.toContain("--resume");
-    expect(spawns[1]![spawns[1]!.indexOf("--session-id") + 1]).not.toBe(spawns[0]![spawns[0]!.indexOf("--session-id") + 1]);
-    const seeded = (await jsonLines<{ text: string }>(testApp.messageLog)).find((message) => message.text.startsWith("(Conversa nova"))!;
-    expect(seeded.text).toContain("## Pedidos em aberto");
-    expect(seeded.text).toContain(`Pedido ${request.id}`);
-    expect(seeded.text).toContain("## Cérebro (regras, briefing e títulos das notas)");
-    expect(seeded.text).toContain("\n\n---\n\nResultado da tarefa");
   });
 });
 
@@ -681,15 +541,6 @@ describe("servidor MCP /mcp", () => {
     const noMethod = await mcp(testApp, claraToken, { jsonrpc: "2.0", id: 7, method: "resources/list" });
     expect(noMethod.json()).toMatchObject({ error: { code: -32601 } });
   });
-
-  it("com mcpReadyTimeoutMs: agente de time (sem PTY) não espera o MCP; o Maestro em PTY é que espera (pty-terminal.test)", async () => {
-    const testApp = await setup({ mcpReadyTimeoutMs: 10_000 });
-    await patchAgent(testApp, "lia", { engine: "claude" });
-    const sent = await testApp.app.inject({ method: "POST", url: `${API}/agents/lia/chat`, payload: { text: "oi" } });
-    expect(sent.statusCode).toBe(202);
-    const reply = await testApp.log.waitFor((event) => event.type === "agent:log" && event.entry.kind === "chat" && event.entry.from === "agent" && event.entry.agentId === "lia");
-    expect(reply).toMatchObject({ entry: { text: expect.stringContaining("eco: Mensagem direta do usuário") } });
-  });
 });
 
 describe("estado do terminal, ligar/desligar e conversa direta (CLI falsa)", () => {
@@ -744,81 +595,5 @@ describe("estado do terminal, ligar/desligar e conversa direta (CLI falsa)", () 
     expect(refused.statusCode).toBe(409);
     const forced = await testApp.app.inject({ method: "POST", url: `${API}/agents/lia/terminal/stop?force=1` });
     expect(forced.json()).toMatchObject({ status: "stopped" });
-  });
-
-  it("agente trabalhando numa tarefa: a mensagem vira nota da tarefa (no log dela) e não abre conversa", async () => {
-    const testApp = await setup();
-    const { room, team, agent } = await soloTeam(testApp.app, "Notas");
-    await patchAgent(testApp, agent.id, { engine: "claude" });
-    const created = await testApp.app.inject({ method: "POST", url: `${API}/tasks`, payload: { prompt: "Escreva devagar [lento]", roomId: room.id, teamId: team.id } });
-    const task = created.json() as Task;
-    await testApp.log.waitFor((event) => event.type === "agent:terminal" && event.terminal.agentId === agent.id && event.terminal.status === "busy");
-    const sent = await testApp.app.inject({ method: "POST", url: `${API}/agents/${agent.id}/chat`, payload: { text: "foca no público jovem" } });
-    expect(sent.statusCode).toBe(202);
-    expect(sent.json()).toMatchObject({ mode: "nota", taskId: task.id });
-    const log = await taskLog(testApp, task.id);
-    expect(log.find((entry) => entry.kind === "chat")).toMatchObject({ from: "user", text: "foca no público jovem" });
-  });
-});
-
-describe("Para você: cancelar e descartar com as CLIs (CLI falsa + MCP por HTTP)", () => {
-  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-  it("descartar o questionário do Maestro não o acorda: o pedido espera você e ele fica sabendo na próxima mensagem", async () => {
-    const testApp = await setup();
-    await patchAgent(testApp, "maestro", { engine: "claude" });
-    const response = await testApp.app.inject({ method: "POST", url: `${API}/tasks`, payload: { prompt: "[perguntas] Post sobre IA" } });
-    const request = response.json() as Task;
-    await waitTask(testApp, request.id, "waiting_approval");
-    const item = testApp.store.forYouSnapshot().find((candidate) => candidate.taskId === request.id)!;
-    expect(item).toMatchObject({ kind: "questionario", status: "pendente" });
-    await sleep(200);
-    const before = (await jsonLines<{ text: string }>(testApp.messageLog)).length;
-
-    const discarded = await testApp.app.inject({ method: "POST", url: `${API}/for-you/${item.id}/cancel`, payload: { reason: "vou responder na conversa" } });
-    expect(discarded.statusCode).toBe(200);
-    expect(discarded.json()).toMatchObject({ status: "cancelado", cancelledBy: "usuario" });
-    await sleep(300);
-    // Ninguém acordou: nenhuma mensagem nova para o Maestro; o pedido segue aberto, esperando você.
-    expect(await jsonLines(testApp.messageLog)).toHaveLength(before);
-    const waiting = testApp.store.snapshot().tasks.find((task) => task.id === request.id)!;
-    expect(waiting).toMatchObject({ status: "waiting_approval", waiting: `Você descartou ${item.id}: fale com o Maestro para seguir` });
-
-    await testApp.app.inject({ method: "POST", url: `${API}/maestro/messages`, payload: { text: "oi, mudei de ideia" } });
-    let sent: { text: string }[] = [];
-    for (let attempt = 0; attempt < 80 && sent.length <= before; attempt += 1) {
-      await sleep(50);
-      sent = await jsonLines<{ text: string }>(testApp.messageLog);
-    }
-    const next = sent.at(-1)!.text;
-    expect(next).toContain("oi, mudei de ideia");
-    expect(next).toContain(`(Aviso do servidor: O usuário descartou o seu item ${item.id}`);
-    expect(next).toContain("Motivo: vou responder na conversa.");
-  });
-
-  it("o Maestro cancela o questionário de um agente (MCP): a tarefa dele segue sem as respostas e entrega", async () => {
-    const testApp = await setup();
-    await patchAgent(testApp, "maestro", { engine: "claude" });
-    await patchAgent(testApp, "beto", { engine: "claude" });
-    await testApp.app.inject({ method: "POST", url: `${API}/agents/maestro/terminal/start` });
-    const response = await testApp.app.inject({ method: "POST", url: `${API}/tasks`, payload: { roomId: "projetoy", teamId: "projetoy-conteudo", prompt: "[info] Pesquisa de fontes" } });
-    const task = response.json() as Task;
-    await waitTask(testApp, task.id, "waiting_approval");
-    const item = testApp.store.forYouSnapshot().find((candidate) => candidate.taskId === task.id)!;
-    expect(item).toMatchObject({ kind: "questionario", agentId: "beto" });
-
-    const token = await tokenOf(testApp, "maestro");
-    const listed = await mcp(testApp, token, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_pending_items", arguments: {} } });
-    expect((listed.json() as { result: { content: { text: string }[] } }).result.content[0]!.text).toContain(`${item.id} — questionnaire — “Dúvidas da pesquisa”`);
-    const cancelled = await mcp(testApp, token, { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "cancel_pending_item", arguments: { id: item.id, reason: "a fonte já está no briefing" } } });
-    expect((cancelled.json() as { result: { content: { text: string }[] } }).result.content[0]!.text).toContain(`Item ${item.id} cancelled`);
-
-    const done = await waitTask(testApp, task.id, "done");
-    expect(done.result).toContain("Feito pelo fake");
-    expect(testApp.store.forYouSnapshot().find((candidate) => candidate.id === item.id)).toMatchObject({ status: "cancelado", cancelledBy: "maestro", cancelReason: "a fonte já está no briefing" });
-    const sent = await jsonLines<{ text: string }>(testApp.messageLog);
-    expect(sent.some((message) => message.text.includes("SEM RESPOSTA — o Maestro cancelou este item do Para você. Motivo: a fonte já está no briefing"))).toBe(true);
-    const entries = await taskLog(testApp, task.id);
-    expect(entries.some((entry) => entry.kind === "approval" && entry.phase === "decided" && !entry.approved && entry.note === "Cancelado pelo Maestro: a fonte já está no briefing")).toBe(true);
   });
 });

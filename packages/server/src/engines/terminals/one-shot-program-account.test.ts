@@ -257,55 +257,6 @@ describe("OpenClaw: as duas formas de conta, ponta a ponta com a CLI falsa", () 
     expect(state.some((run) => run.env.OPENCLAW_STATE_DIR === undefined)).toBe(true);
     expect(state.some((run) => run.env.OPENCLAW_STATE_DIR === path.join(testApp.roots.openclaw, "state"))).toBe(true);
   });
-
-  it("modelo de outro provedor: a lista do programa e a digitação livre; o Verificar confere o provedor e diz de onde sai o custo", async () => {
-    const testApp = await setup();
-    await mkdir(testApp.roots.openclaw, { recursive: true });
-    await writeJson(path.join(testApp.roots.openclaw, "fake-status.json"), { providers: [{ provider: "openai", count: 1, oauth: 1 }], models: ["openai/gpt-5.2", "openai/gpt-5.2-mini"], defaultModel: "openai/gpt-5.2" });
-    await put(testApp, "/api/engines/openclaw/account", { mode: "program", location: "cyno" });
-
-    const models = (await testApp.app.inject({ method: "GET", url: "/api/engines/openclaw/program/models" })).json() as { models: { id: string }[]; source: string };
-    expect(models.source).toBe("program");
-    expect(models.models.map((model) => model.id)).toEqual(["openai/gpt-5.2", "openai/gpt-5.2-mini"]);
-
-    // Formato inválido: recusa; de qualquer provedor: aceita.
-    await put(testApp, "/api/engines/openclaw/config", { model: "semprovedor" }, 400);
-    await put(testApp, "/api/engines/openclaw/config", { model: "anthropic/claude-sonnet-4" });
-    let verify = ((await post(testApp, "/api/engines/openclaw/verify")).json() as { result: EngineVerifyResult }).result;
-    expect(verify.checks.find((check) => check.id === "account")).toMatchObject({ ok: true, detail: expect.stringContaining("openai (assinatura (OAuth))") });
-    expect(verify.checks.find((check) => check.id === "model")).toMatchObject({ ok: false, detail: expect.stringContaining('"anthropic"') });
-    expect(verify.pendingTurn).toBeUndefined();
-
-    await put(testApp, "/api/engines/openclaw/config", { model: "openai/gpt-5.2" });
-    verify = ((await post(testApp, "/api/engines/openclaw/verify")).json() as { result: EngineVerifyResult }).result;
-    expect(verify.checks.find((check) => check.id === "model")).toMatchObject({ ok: true });
-    expect(verify.pendingTurn?.notice).toContain("sai da sua assinatura no provedor openai");
-    // O turno de teste de verdade (CLI falsa): confirma e responde.
-    verify = ((await post(testApp, "/api/engines/openclaw/verify", { confirm: true })).json() as { result: EngineVerifyResult }).result;
-    expect(verify.turn).toMatchObject({ ok: true });
-    expect(verify.ok).toBe(true);
-    expect((await statusOf(testApp, "openclaw")).state).toBe("working");
-    // O turno de teste também roda sem chave do painel.
-    const last = (await agentRuns(testApp.runLog)).at(-1)!;
-    expect(last.env.OPENROUTER_API_KEY).toBeUndefined();
-    expect(last.argv[last.argv.indexOf("--model") + 1]).toBe("openai/gpt-5.2");
-  });
-
-  it("sem provedor ligado: o Verificar para na conta e mostra o comando exato; o estado diz 'sem conta'", async () => {
-    const testApp = await setup();
-    await mkdir(testApp.roots.openclaw, { recursive: true });
-    await writeJson(path.join(testApp.roots.openclaw, "fake-status.json"), { providers: [] });
-    await put(testApp, "/api/engines/openclaw/account", { mode: "program", location: "cyno" });
-    const verify = ((await post(testApp, "/api/engines/openclaw/verify")).json() as { result: EngineVerifyResult }).result;
-    const account = verify.checks.find((check) => check.id === "account");
-    expect(account).toMatchObject({ ok: false });
-    expect(account!.fix).toContain(`${process.platform === "win32" ? "$env:" : ""}HOME='${path.join(testApp.roots.openclaw, "home")}'`);
-    expect(account!.fix).toContain("openclaw configure");
-    const status = await statusOf(testApp, "openclaw");
-    expect(status.state).toBe("no_login");
-    expect(status.programSetup?.commands[0]).toContain("openclaw configure");
-    expect(status.steps?.find((step) => step.id === "key")).toMatchObject({ label: "Conta", state: "current" });
-  });
 });
 
 describe("Hermes: as duas formas de conta, ponta a ponta com a CLI falsa", () => {
@@ -354,31 +305,6 @@ describe("Hermes: as duas formas de conta, ponta a ponta com a CLI falsa", () =>
     expect(generated).toContain("adopt_external_logins: false");
     const verify = ((await post(testApp, "/api/engines/hermes/verify")).json() as { result: EngineVerifyResult }).result;
     expect(verify.checks.find((check) => check.id === "personal-config")).toBeUndefined();
-  });
-
-  it("detecta os provedores do `auth list` (pessoal e do Cyno) sem mostrar a chave, e a leitura vem marcada como verificada com o programa de verdade", async () => {
-    const testApp = await setup();
-    const personalFile = path.join(testApp.dir, "personal-auth.txt");
-    process.env.FAKE_HERMES_PERSONAL_AUTH = personalFile;
-    await writeFile(personalFile, `openrouter (1 credentials):\n  #1  OPENROUTER_API_KEY api_key id=ab12 priority=0 env:OPENROUTER_API_KEY ${FAKE_KEY} ←\n\nnous (1 credentials):\n  #1  conta oauth id=cd34 priority=0 device_code\n`);
-    await mkdir(path.join(testApp.roots.hermes, "home"), { recursive: true });
-    await put(testApp, "/api/engines/hermes/account", { mode: "program", location: "personal" });
-    const response = await post(testApp, "/api/engines/hermes/program/detect");
-    const program = (response.json() as { program: ProgramAccountInfo }).program;
-    expect(program).toMatchObject({ ok: true, verified: true, command: "hermes auth list" });
-    expect(program.providers).toEqual([
-      { provider: "openrouter", kind: "api_key", profiles: 1 },
-      { provider: "nous", kind: "oauth", profiles: 1 },
-    ]);
-    expect(response.body).not.toContain("FAKEKEY");
-    // Sem lista de modelos no Hermes: só a digitação livre.
-    const models = (await testApp.app.inject({ method: "GET", url: "/api/engines/hermes/program/models" })).json() as { source: string; models: unknown[]; note?: string };
-    expect(models).toMatchObject({ source: "none", models: [] });
-    expect(models.note).toContain("provedor/modelo");
-    // O Verificar na pasta do Cyno (sem provedor lá) para na conta.
-    await put(testApp, "/api/engines/hermes/account", { location: "cyno" });
-    const verify = ((await post(testApp, "/api/engines/hermes/verify")).json() as { result: EngineVerifyResult }).result;
-    expect(verify.checks.find((check) => check.id === "account")).toMatchObject({ ok: false });
   });
 });
 

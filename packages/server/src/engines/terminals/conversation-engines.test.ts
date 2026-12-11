@@ -133,17 +133,25 @@ describe.each([
     expect(testApp.store.snapshot().agents.find((agent) => agent.id === "maestro")?.engine).toBe(engine);
     expect(label).toBeTruthy();
   });
+});
 
+// A fila de mensagens é do servidor (ConversationSession tem teste de unidade): basta um motor aqui.
+describe("o Maestro em Hermes (CLI falsa + MCP por HTTP)", () => {
   it("mensagens que chegam enquanto o Maestro trabalha não se perdem: todas são respondidas, na ordem", { timeout: 60_000 }, async () => {
     const testApp = await setup();
-    await patchAgent(testApp, "maestro", { engine });
+    await patchAgent(testApp, "maestro", { engine: "hermes" });
     await say(testApp, "[conversar] um");
     await say(testApp, "[conversar] dois");
     await say(testApp, "[conversar] tres");
     const replies = await waitReplies(testApp, 3);
     expect(replies.filter((text) => text.startsWith("Conversei:"))).toEqual(["Conversei: um", "Conversei: dois", "Conversei: tres"]);
   });
+});
 
+describe.each([
+  { engine: "openclaw" as const, label: "OpenClaw" },
+  { engine: "hermes" as const, label: "Hermes" },
+])("o Maestro em $label (CLI falsa + MCP por HTTP)", ({ engine }) => {
   it("a conversa continua depois de reiniciar o servidor", { timeout: 60_000 }, async () => {
     const first = await setup();
     await patchAgent(first, "maestro", { engine });
@@ -160,22 +168,20 @@ describe.each([
       expect(answer).toContain("memoria:");
       expect(answer).toContain("Resumo corrido da conversa");
       expect(answer).toContain("primeira");
-    } else if (engine === "hermes") {
+    } else {
       // Com retomada: o segundo processo pede a MESMA sessão (--resume).
       const runs = (await readFile(first.runLog, "utf8")).split("\n").filter(Boolean).map((line) => JSON.parse(line) as { cli: string; argv: string[] });
       const chats = runs.filter((run) => run.cli === "hermes" && run.argv.includes("chat"));
       expect(chats.length).toBeGreaterThanOrEqual(2);
       expect(chats.some((run) => run.argv.includes("--resume"))).toBe(true);
-    } else {
-      expect(answer).toBeTruthy();
     }
   });
 });
 
 describe("o Cyno em OpenClaw, Hermes e Freebuff responde uma pergunta", () => {
-  it.each([{ engine: "openclaw" as const }, { engine: "hermes" as const }, { engine: "freebuff" as const }])("$engine: troca o motor do Cyno e a pergunta é respondida na conversa da plataforma", { timeout: 60_000 }, async ({ engine }) => {
+  it("hermes: troca o motor do Cyno e a pergunta é respondida na conversa da plataforma", { timeout: 60_000 }, async () => {
     const testApp = await setup();
-    const changed = await testApp.app.inject({ method: "PUT", url: "/api/cyno/model", payload: { choice: { engine } } });
+    const changed = await testApp.app.inject({ method: "PUT", url: "/api/cyno/model", payload: { choice: { engine: "hermes" } } });
     expect(changed.statusCode, changed.body).toBe(200);
     expect((await testApp.app.inject({ method: "POST", url: "/api/cyno/messages", payload: { text: "[conversar] Cyno, tudo bem?" } })).statusCode).toBe(202);
     const deadline = Date.now() + 30_000;

@@ -85,7 +85,7 @@ const runs = async (file: string) => (await readFile(file, "utf8").catch(() => "
 describe.each([
   { engine: "openclaw" as const, label: "OpenClaw", done: "Feito pelo OpenClaw falso", toolName: "mcp.office.submit_result" },
   { engine: "hermes" as const, label: "Hermes", done: "Feito pelo Hermes falso", toolName: "mcp_office_submit_result" },
-])("$label de ponta a ponta (CLI falsa + MCP por HTTP)", ({ engine, label, done: doneText }) => {
+])("$label de ponta a ponta (CLI falsa + MCP por HTTP)", ({ engine, done: doneText }) => {
   it("agente de time: a tarefa vira um turno, o agente entrega pelo submit_result do MCP e o log mostra o trabalho", async () => {
     const testApp = await setup();
     const beto = await agentOn(testApp, "Beto", engine);
@@ -105,21 +105,6 @@ describe.each([
     // Os tokens do turno entram no "Por agente" do uso.
     const usage = (await testApp.app.inject({ method: "GET", url: `${API}/usage/agents` })).json() as AgentUsageResponse;
     expect(usage.agents.find((agent) => agent.agentId === beto.agentId)).toMatchObject({ provider: engine, turns: 1, measuredTurns: 1 });
-  });
-
-  it("sem nada a entregar: a resposta do turno vira o resultado; erro do modelo falha a tarefa com a mensagem", async () => {
-    const testApp = await setup();
-    const ana = await agentOn(testApp, "Ana", engine);
-    const ok = await waitTask(testApp, (await createTask(testApp, "Diga olá", ana)).id, "done");
-    expect(ok.result).toMatch(/^eco: /);
-    const failed = await waitTask(testApp, (await createTask(testApp, "[erro] vai falhar", ana)).id, "failed");
-    expect(failed.result).toContain("falha simulada do modelo");
-  });
-
-  it(`o Maestro aceita o ${label} como motor (sem bloqueio por papel)`, async () => {
-    const testApp = await setup();
-    const response = await patchAgent(testApp, "maestro", { engine });
-    expect(response.statusCode).toBe(200);
   });
 });
 

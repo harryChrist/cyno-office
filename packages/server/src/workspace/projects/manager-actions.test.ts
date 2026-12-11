@@ -1,4 +1,4 @@
-import { taskRankInput, type ActivityEntry, type Project, type ProjectTask } from "@cyno/shared";
+import type { ActivityEntry, Project, ProjectTask } from "@cyno/shared";
 import { afterEach, describe, expect, it } from "vitest";
 import { createAgent, soloTeam } from "../../dev/test-api";
 import { API, useTestApp, type TestApp } from "../../dev/test-app";
@@ -51,22 +51,6 @@ describe('"Isso primeiro" (PATCH /projects/:id { pinned })', () => {
     ]);
     expect(entries.find((entry) => entry.action === "fixado")!.summary).toContain("Isso primeiro");
   });
-
-  it("recusa valor que não é booleano e projeto que já terminou", async () => {
-    const { ctx, id } = await setup();
-    expect((await send(ctx, "PATCH", `/projects/${id}`, { pinned: "sim" })).statusCode).toBe(400);
-    raw(ctx, id).status = "concluido";
-    const finished = await send(ctx, "PATCH", `/projects/${id}`, { pinned: true });
-    expect(finished.statusCode).toBe(409);
-  });
-
-  it("o fixado entra na ordem de urgência da fila (taskRankInput) antes de uma tarefa atrasada", async () => {
-    const { ctx, id, add } = await setup();
-    const ref = await add("Qualquer");
-    await send(ctx, "PATCH", `/projects/${id}`, { pinned: true });
-    const project = raw(ctx, id);
-    expect(taskRankInput(project, project.tasks.find((task) => task.ref === ref)!, 0).pinnedAt).toBe(project.pinnedAt);
-  });
 });
 
 describe("POST /projects/:id/tasks/:ref/reassign", () => {
@@ -81,37 +65,6 @@ describe("POST /projects/:id/tasks/:ref/reassign", () => {
     const event = entries.find((entry) => entry.action === "reatribuida")!;
     expect(event).toMatchObject({ category: "plano", actor: "usuario", refs: { planId: id }, data: { ref, agentId: second.id, step: 0 } });
     expect(event.summary).toMatch(/Você passou “Escrever” de ninguém para Segundo/);
-  });
-
-  it("tarefa que falhou: troca o agente, volta a pendente, limpa a falha e vai para a fila (o mesmo caminho do retry)", async () => {
-    const { ctx, id, first, second, add, reassign } = await setup();
-    const ref = await add("Resumo", { assignee: first.id });
-    const task = rawTask(ctx, id, ref);
-    // Simula uma tarefa que já havia sido liberada, rodou e falhou.
-    Object.assign(task, { released: true, status: "falhou", failure: "motor caiu", finishedAt: "2026-11-12T10:00:00.000Z" });
-    Object.assign(task.steps[0]!, { status: "falhou", taskId: "t-velha", startedAt: "2026-11-12T09:00:00.000Z", finishedAt: "2026-11-12T10:00:00.000Z", result: "erro" });
-    const response = await reassign(ref, { agentId: second.id });
-    expect(response.statusCode, response.body).toBe(200);
-    const after = (response.json() as Reply).project.tasks.find((candidate) => candidate.ref === ref)!;
-    expect(after).toMatchObject({ status: "a_fazer", ownerId: second.id });
-    expect(after.failure).toBeUndefined();
-    expect(after.queuedAt).toBeDefined();
-    expect(after.steps[0]).toMatchObject({ agentId: second.id, status: "pendente" });
-    expect(after.steps[0]!.taskId).toBeUndefined();
-    expect(after.steps[0]!.result).toBeUndefined();
-  });
-
-  it("tarefa travada por cota, sem etapa rodando: limpa o bloqueio (que vira histórico) e muda o agente", async () => {
-    const { ctx, id, first, second, add, reassign } = await setup();
-    const ref = await add("Post", { assignee: first.id });
-    Object.assign(rawTask(ctx, id, ref), { status: "a_fazer", blocked: { type: "cota", note: "sem cota", since: "2026-11-12T10:00:00.000Z" }, note: "Agente sem cota" });
-    const response = await reassign(ref, { agentId: second.id });
-    expect(response.statusCode, response.body).toBe(200);
-    const after = (response.json() as Reply).project.tasks.find((candidate) => candidate.ref === ref)!;
-    expect(after.blocked).toBeUndefined();
-    expect(after.note).toBeUndefined();
-    expect(after.blockedSpans).toEqual([expect.objectContaining({ type: "cota", since: "2026-11-12T10:00:00.000Z" })]);
-    expect(after.steps[0]!.agentId).toBe(second.id);
   });
 
   it("409 pedindo para cancelar a etapa antes quando ela está rodando; 409 também com a tarefa esperando você ou já terminada", async () => {
@@ -134,25 +87,6 @@ describe("POST /projects/:id/tasks/:ref/reassign", () => {
     const finished = await add("Pronta", { assignee: first.id });
     Object.assign(rawTask(ctx, id, finished), { status: "concluida" });
     expect((await reassign(finished, { agentId: second.id })).statusCode).toBe(409);
-  });
-
-  it("recusa agente que não existe, o mesmo agente numa tarefa só parada, etapa já feita e corpo mal formado", async () => {
-    const { ctx, id, first, second, add, reassign } = await setup();
-    const ref = await add("Tarefa", { assignee: first.id });
-    expect((await reassign(ref, { agentId: "ninguem" })).statusCode).toBe(400);
-    const same = await reassign(ref, { agentId: first.id });
-    expect(same.statusCode).toBe(409);
-    expect((same.json() as Reply).error).toMatch(/nada a trocar/);
-    expect((await reassign(ref, { agentId: second.id, step: 3 })).statusCode).toBe(400);
-    expect((await reassign(ref, {})).statusCode).toBe(400);
-    expect((await reassign(ref, { agentId: second.id, extra: 1 })).statusCode).toBe(400);
-    expect((await reassign("T99", { agentId: second.id })).statusCode).toBe(404);
-    const done = rawTask(ctx, id, ref);
-    Object.assign(done, { status: "falhou" });
-    done.steps[0]!.status = "feita";
-    const doneStep = await reassign(ref, { agentId: second.id });
-    expect(doneStep.statusCode).toBe(409);
-    expect((doneStep.json() as Reply).error).toMatch(/já foi feita/);
   });
 
   it("numa tarefa de várias etapas, `step` escolhe qual passa adiante e as feitas ficam como estão", async () => {

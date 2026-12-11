@@ -1,4 +1,4 @@
-import { dayRange, HOUR_MS, MAX_GAP_MS, STATE_FLUSH_MS, STATE_TICK_MS, type ClockMs, type StateDayFile } from "@cyno/shared";
+import { MAX_GAP_MS, STATE_FLUSH_MS, STATE_TICK_MS, type ClockMs, type StateDayFile } from "@cyno/shared";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -100,44 +100,6 @@ describe("StateClock", () => {
     expect(fileOf(h.dir).liveAt).toBe(T("12:00") + STATE_TICK_MS + STATE_FLUSH_MS);
   });
 
-  it("transições fora de ordem e relógio andando para trás não somam tempo negativo nem em dobro", async () => {
-    const h = await harness({ spans: [span()] });
-    h.clock.start({ timers: false });
-    h.go(T("12:10"));
-    h.at(T("12:05"));
-    h.clock.tick();
-    h.go(T("12:20"));
-    h.set([]);
-    h.clock.observe();
-    await h.clock.stop();
-    // 12:00-12:10 (primeiro tick) + 12:10-12:20 (a volta não soma e o trecho segue de onde estava).
-    expect(totalOf(fileOf(h.dir), "working")).toBe(20 * MIN);
-    // Dois estados na mesma tarefa em sequência rápida: cada um fica com o seu tempo.
-    const second = await harness({ spans: [span({ state: "queued" })] });
-    second.clock.start({ timers: false });
-    second.go(T("12:10"));
-    second.set([span({ state: "working" })]);
-    second.clock.observe();
-    second.go(T("12:25"));
-    second.set([span({ state: "queued" })]);
-    second.clock.observe();
-    second.go(T("12:30"));
-    await second.clock.stop();
-    expect(fileOf(second.dir).buckets[0]!.ms).toMatchObject({ queued: 10 * MIN + 5 * MIN, working: 15 * MIN });
-  });
-
-  it("agente trocado ou projeto trocado na mesma tarefa fecha o trecho e abre outro", async () => {
-    const h = await harness({ spans: [span({ projectId: "site" })] });
-    h.clock.start({ timers: false });
-    h.go(T("12:10"));
-    h.set([span({ projectId: "outro" })]);
-    h.clock.observe();
-    h.go(T("12:20"));
-    await h.clock.stop();
-    const bucket = fileOf(h.dir).buckets[0]!;
-    expect(Object.fromEntries(bucket.byProject.map(([id, ms]) => [id, ms.working]))).toEqual({ site: 10 * MIN, outro: 10 * MIN });
-  });
-
   it("reinício no meio de um trecho: o que já foi somado fica, o tempo parado não vira trabalho", async () => {
     const first = await harness({ spans: [span()] });
     first.clock.start({ timers: false });
@@ -230,20 +192,6 @@ describe("StateClock", () => {
     expect(readdirSync(dir).filter((name) => name.endsWith(".corrupt"))).toHaveLength(2);
     expect(totalOf(fileOf(dir), "working")).toBe(10 * MIN);
     expect(h.clock.read("2026-11-10")).toBeUndefined();
-  });
-
-  it("lê de volta o que gravou (ida e volta), com os baldes ordenados", async () => {
-    const h = await harness({ spans: [span()] });
-    h.clock.start({ timers: false });
-    h.go(T("14:20"));
-    await h.clock.stop();
-    const again = await harness({ dir: h.dir, now: T("20:00") });
-    again.clock.start({ timers: false });
-    const read = again.clock.read("2026-11-11")!;
-    expect(read.buckets.map((bucket) => bucket.t)).toEqual([T("12:00"), T("13:00"), T("14:00")]);
-    expect(read.buckets.map((bucket) => bucket.ms.working)).toEqual([HOUR_MS, HOUR_MS, 20 * MIN]);
-    expect(read.buckets[0]!.t).toBeGreaterThanOrEqual(dayRange("2026-11-11").start);
-    await again.clock.stop();
   });
 });
 

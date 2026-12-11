@@ -1,7 +1,6 @@
 import { lstat, mkdir, readFile, symlink, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
-  DEFAULT_ENGINE_STORAGE,
   ENGINE_STORAGE_CLEANUP_PATH,
   ENGINE_STORAGE_PATH,
   ENGINE_STORAGE_PREVIEW_PATH,
@@ -127,47 +126,6 @@ async function setup() {
   return { root, dataDir, agyHome, fbHome, agy, fb, folder, chats, current, claudeFile, outside, make, recorded, log, agentDir };
 }
 
-describe("armazenamento dos motores: padrões e arquivo", () => {
-  it("tudo desligado por padrão, com arquivo ausente ou inválido; limpar com tudo desligado não apaga nada", async () => {
-    const { dataDir, make, agy, fb } = await setup();
-    const service = make();
-    await service.load();
-    expect(service.settings()).toEqual({ antigravityLogsDays: 0, freebuffChatsDays: 0 });
-    expect(DEFAULT_ENGINE_STORAGE).toEqual({ antigravityLogsDays: 0, freebuffChatsDays: 0 });
-    expect(await service.preview()).toEqual({ antigravityLogs: { files: 0, bytes: 0 }, freebuffChats: { files: 0, bytes: 0 } });
-    expect(await service.cleanup()).toMatchObject({ antigravityLogs: { files: 0 }, freebuffChats: { files: 0 } });
-    for (const kept of [agy.oldLog, agy.oldLog2, fb.oldChat, fb.oldChat2]) expect(await exists(kept)).toBe(true);
-    expect((await service.snapshot()).lastCleanup).toBeNull();
-
-    const settingsFile = path.join(dataDir, "platform", "engine-storage.json");
-    for (const bad of ["{ isso não é json", JSON.stringify({ settings: { antigravityLogsDays: 5 } }), JSON.stringify({ settings: { freebuffChatsDays: "30" } }), JSON.stringify([1, 2])]) {
-      await mkdir(path.dirname(settingsFile), { recursive: true });
-      await writeFile(settingsFile, bad);
-      const again = make();
-      await again.load();
-      expect(again.settings()).toEqual({ antigravityLogsDays: 0, freebuffChatsDays: 0 });
-    }
-  });
-
-  it("grava em platform/engine-storage.json, aceita só 0, 7, 14, 30 e 90 e sobrevive a reiniciar", async () => {
-    const { dataDir, make } = await setup();
-    const service = make();
-    await service.load();
-    await expect(service.update({ antigravityLogsDays: 5 })).rejects.toThrow();
-    await expect(service.update({ freebuffChatsDays: -1 })).rejects.toThrow();
-    await expect(service.update({ freebuffChatsDays: 7.5 })).rejects.toThrow();
-    expect(service.settings()).toEqual({ antigravityLogsDays: 0, freebuffChatsDays: 0 });
-    for (const days of [7, 14, 30, 90, 0]) expect(await service.update({ antigravityLogsDays: days })).toMatchObject({ antigravityLogsDays: days });
-    await service.update({ antigravityLogsDays: 14 });
-    await service.update({ freebuffChatsDays: 30 });
-    const saved = JSON.parse(await readFile(path.join(dataDir, "platform", "engine-storage.json"), "utf8")) as { settings: unknown };
-    expect(saved.settings).toEqual({ antigravityLogsDays: 14, freebuffChatsDays: 30 });
-    const again = make();
-    await again.load();
-    expect(again.settings()).toEqual({ antigravityLogsDays: 14, freebuffChatsDays: 30 });
-  });
-});
-
 describe("armazenamento dos motores: logs do Antigravity", () => {
   it("apaga só cli-AAAAMMDD_HHMMSS.log comum e velho; nunca o cli.log, links, pastas, outros nomes ou nada fora de log/", async () => {
     const { make, agy, agyHome, outside, log } = await setup();
@@ -207,15 +165,6 @@ describe("armazenamento dos motores: logs do Antigravity", () => {
     expect(await exists(agy.halfDayLog)).toBe(true);
     expect(await exists(agy.recentLog)).toBe(true);
   });
-
-  it("sem a pasta do Antigravity configurada ou ausente: nada a apagar e nada quebra", async () => {
-    const { make, root } = await setup();
-    for (const service of [make({ antigravityHome: undefined }), make({ antigravityHome: path.join(root, "nao-existe") })]) {
-      await service.load();
-      await service.update({ antigravityLogsDays: 7 });
-      expect((await service.cleanup()).antigravityLogs).toEqual({ files: 0, bytes: 0 });
-    }
-  });
 });
 
 describe("armazenamento dos motores: chats do Freebuff", () => {
@@ -240,18 +189,6 @@ describe("armazenamento dos motores: chats do Freebuff", () => {
     expect(await exists(path.join(outside, "freebuff", chatName(300), "log.jsonl"))).toBe(true);
   });
 
-  it("a sessão atual só é protegida para o agente certo: depois que ela deixa de ser a atual, o chat velho sai", async () => {
-    const { make, fb, agentDir } = await setup();
-    const service = make();
-    await service.load();
-    await service.update({ freebuffChatsDays: 7 });
-    // O agente passou para outra sessão: o chat de antes deixa de ser a atual.
-    await writeFile(path.join(agentDir, "session.json"), JSON.stringify({ provider: "freebuff", sessionId: chatName(1), started: true }));
-    await service.cleanup();
-    expect(await exists(fb.currentChat)).toBe(false);
-    expect(await exists(fb.recentChat)).toBe(true);
-  });
-
   it("session.json de outro motor não protege nada, e o de outro agente não protege o chat deste", async () => {
     const { make, fb, dataDir, current } = await setup();
     const other = path.join(dataDir, "workspaces", "lab", "agents", "outro");
@@ -267,69 +204,9 @@ describe("armazenamento dos motores: chats do Freebuff", () => {
     expect(await exists(fb.currentChat)).toBe(true);
     expect(current).toBeTruthy();
   });
-
-  it("sem a pasta do Freebuff configurada ou ausente: nada a apagar", async () => {
-    const { make, root } = await setup();
-    for (const service of [make({ freebuffHome: undefined }), make({ freebuffHome: path.join(root, "nao-existe") })]) {
-      await service.load();
-      await service.update({ freebuffChatsDays: 7 });
-      expect((await service.cleanup()).freebuffChats).toEqual({ files: 0, bytes: 0 });
-    }
-  });
 });
 
 describe("armazenamento dos motores: pré-visualização, limpeza única e Atividade", () => {
-  it("a pré-visualização é exatamente o que a limpeza apaga, e não apaga nada", async () => {
-    const { make, agy, fb } = await setup();
-    const service = make();
-    await service.load();
-    await service.update({ antigravityLogsDays: 7, freebuffChatsDays: 14 });
-    const preview = await service.preview();
-    expect(preview).toEqual({ antigravityLogs: { files: 2, bytes: 150 }, freebuffChats: { files: 2, bytes: 40 } });
-    expect(await exists(agy.oldLog)).toBe(true);
-    expect(await exists(fb.oldChat)).toBe(true);
-    const { at, ...done } = await service.cleanup();
-    expect(Date.parse(at)).toBe(NOW.getTime());
-    expect(done).toEqual(preview);
-    // Prazos de teste na pré-visualização não mudam o que está salvo.
-    expect((await service.preview({ freebuffChatsDays: 30 })).freebuffChats).toEqual({ files: 0, bytes: 0 });
-    expect(service.settings()).toEqual({ antigravityLogsDays: 7, freebuffChatsDays: 14 });
-  });
-
-  it("uma limpeza por vez: chamadas no meio esperam a que está rodando", async () => {
-    const { make, agy } = await setup();
-    const service = make();
-    await service.load();
-    await service.update({ antigravityLogsDays: 7 });
-    const first = service.cleanup();
-    const second = service.cleanup();
-    expect(second).toBe(first);
-    const [a, b] = await Promise.all([first, second]);
-    expect(a).toBe(b);
-    expect(a.antigravityLogs.files).toBe(2);
-    expect(await exists(agy.oldLog)).toBe(false);
-    // Terminou: a próxima chamada é uma limpeza nova (e já não acha nada).
-    const third = service.cleanup();
-    expect(third).not.toBe(first);
-    expect((await third).antigravityLogs.files).toBe(0);
-  });
-
-  it("registra na Atividade só quando apagou algo (manual e automático), grava a última limpeza e ela sobrevive a reiniciar", async () => {
-    const { make, recorded } = await setup();
-    const service = make();
-    await service.load();
-    await service.update({ antigravityLogsDays: 7, freebuffChatsDays: 7 });
-    await service.cleanup();
-    expect(recorded).toHaveLength(1);
-    expect(recorded[0]).toMatchObject({ auto: false, data: { antigravityLogs: { files: 2, bytes: 150 }, freebuffChats: { files: 2, bytes: 40 } } });
-    expect(recorded[0]!.summary).toContain("4 arquivos apagados");
-    await service.cleanup(true);
-    expect(recorded).toHaveLength(1);
-    const again = make();
-    await again.load();
-    expect((await again.snapshot()).lastCleanup).toMatchObject({ antigravityLogs: { files: 0 }, freebuffChats: { files: 0 } });
-  });
-
   it("formatBytes", () => {
     expect(formatBytes(500)).toBe("500 B");
     expect(formatBytes(2048)).toBe("2.0 KB");

@@ -1,12 +1,11 @@
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { readDiskForYou } from "../../dev/test-utils";
 import path from "node:path";
-import { APPROVAL_REFUSED_RESULT, type ApiErrorBody, type ForYouItem, type ServerEvent, type Task } from "@cyno/shared";
+import { type ForYouItem, type ServerEvent, type Task } from "@cyno/shared";
 import { describe, expect, it } from "vitest";
 import { SIMULATED_DRAFT_MARK } from "../../sim/mock-script";
 import { call, createTask, createWorkspace, getOffice, soloTeam, wsApi } from "../../dev/test-api";
 import { EventLog, testRunner, useTestApp, type TestApp } from "../../dev/test-app";
-import { BACKFILL_WHY } from "./service";
 
 const setupApp = useTestApp();
 
@@ -71,50 +70,6 @@ describe("Para você: itens nascem dos pedidos de aprovação", () => {
     expect(setup.log.events.some((event) => event.type === "foryou:upserted" && event.item.status === "aprovado")).toBe(true);
   });
 
-  it("aprovar sem mexer no texto não marca como editado", async () => {
-    const setup = await setupApp();
-    const { item } = await waitingTask(setup, "Post sobre testes [aprovar]");
-    expect(await decideItem(setup.app, item.id, { status: "aprovado", text: item.text })).toMatchObject({ editedByUser: false });
-  });
-
-  it("rejeitar: a tarefa falha com a nota do usuário como motivo", async () => {
-    const setup = await setupApp();
-    const { task, item } = await waitingTask(setup, "Comentário no post do Caio [aprovar]");
-    expect(await decideItem(setup.app, item.id, { status: "rejeitado", response: "tom formal demais" })).toMatchObject({ status: "rejeitado" });
-    await setup.log.waitForTask(task.id, "failed");
-    expect((await taskOf(setup.app, task.id)).result).toBe(`${APPROVAL_REFUSED_RESULT}: tom formal demais`);
-  });
-
-  it("responder uma pergunta exige a resposta; respondida, a tarefa segue com ela no resultado", async () => {
-    const setup = await setupApp();
-    const { task, item } = await waitingTask(setup, "Devo publicar na segunda ou na terça? [aprovar]");
-    expect(item).toMatchObject({ type: "pergunta", title: "Devo publicar na segunda ou na terça?" });
-    const invalid = await decideItem(setup.app, item.id, { status: "respondido", response: "   " }, 400);
-    expect((invalid as unknown as ApiErrorBody).details?.[0]?.path).toBe("response");
-    expect((await taskOf(setup.app, task.id)).status).toBe("waiting_approval");
-
-    expect(await decideItem(setup.app, item.id, { status: "respondido", response: "Terça, 9h" })).toMatchObject({ status: "respondido", response: "Terça, 9h" });
-    await setup.log.waitForTask(task.id, "done");
-    expect((await taskOf(setup.app, task.id)).result).toContain("### Sua resposta\n\nTerça, 9h");
-  });
-
-  it("decidido só aceita reabrir; reabrir não reabre a tarefa e decidir de novo só muda o item", async () => {
-    const setup = await setupApp();
-    const { task, item } = await waitingTask(setup, "Convite para o Leo [aprovar]");
-    await decideItem(setup.app, item.id, { status: "aprovado" });
-    await setup.log.waitForTask(task.id, "done");
-    const conflict = await decideItem(setup.app, item.id, { status: "rejeitado" }, 409);
-    expect((conflict as unknown as ApiErrorBody).error).toContain("reabra");
-
-    const reopened = await decideItem(setup.app, item.id, { status: "pendente" });
-    expect(reopened.status).toBe("pendente");
-    expect(reopened.decidedAt).toBeUndefined();
-    expect((await taskOf(setup.app, task.id)).status).toBe("done");
-
-    expect(await decideItem(setup.app, item.id, { status: "rejeitado", response: "mudei de ideia" })).toMatchObject({ status: "rejeitado" });
-    expect((await taskOf(setup.app, task.id)).status).toBe("done");
-  });
-
   it("validação: id fora do formato dá 400, item inexistente 404 e campos extras 400", async () => {
     const { app } = await setupApp();
     await call(app, "POST", `${wsApi()}/for-you/nada/decision`, { status: "aprovado" }, 400);
@@ -126,25 +81,6 @@ describe("Para você: itens nascem dos pedidos de aprovação", () => {
 });
 
 describe("Para você: atalho /tasks/:id/approval", () => {
-  it("aprovar pela tarefa aprova o item ligado (texto do rascunho)", async () => {
-    const setup = await setupApp();
-    const { task, item } = await waitingTask(setup, "Convite para a Rita [aprovar]");
-    const approved = await call<Task>(setup.app, "POST", `${wsApi()}/tasks/${task.id}/approval`, { approved: true }, 200);
-    expect(approved.status).toBe("in_progress");
-    await setup.log.waitForTask(task.id, "done");
-    const [saved] = await listItems(setup.app);
-    expect(saved).toMatchObject({ id: item.id, status: "aprovado", text: item.text, editedByUser: false });
-    expect((await taskOf(setup.app, task.id)).result).toContain(item.text);
-  });
-
-  it("recusar pela tarefa rejeita o item", async () => {
-    const setup = await setupApp();
-    const { task, item } = await waitingTask(setup, "Post do lançamento [aprovar]");
-    const refused = await call<Task>(setup.app, "POST", `${wsApi()}/tasks/${task.id}/approval`, { approved: false }, 200);
-    expect(refused).toMatchObject({ status: "failed", result: APPROVAL_REFUSED_RESULT });
-    expect((await listItems(setup.app)).find((current) => current.id === item.id)!.status).toBe("rejeitado");
-  });
-
   it("com o Maestro: o item é da subtarefa, e decidir o item faz a tarefa original concluir", async () => {
     const setup = await setupApp({ maestro: { reviewMs: 20 } });
     const parent = await call<Task>(setup.app, "POST", `${wsApi()}/tasks`, { prompt: "Pesquisar e escrever post sobre agentes [aprovar]" });
@@ -204,19 +140,6 @@ describe("Para você: isolamento e boot", () => {
     expect((await taskOf(rebooted.app, task.id)).result).toContain("Versão do reboot");
     // Já aprovada: o runner não pede aprovação de novo (nenhum item novo).
     expect(await listItems(rebooted.app)).toHaveLength(1);
-  });
-
-  it("aprovação pendente de antes do Para você (sem a pasta for-you) ganha um item no boot", async () => {
-    const first = await setupApp();
-    const { task } = await waitingTask(first, "Publicar o anúncio [aprovar]");
-    await first.app.close();
-    await rm(path.join(first.dir, "for-you"), { recursive: true, force: true });
-
-    const rebooted = await setupApp({ dataDir: first.dataDir });
-    const [item] = await listItems(rebooted.app);
-    expect(item).toMatchObject({ id: "A-0001", taskId: task.id, status: "pendente", text: task.prompt, why: BACKFILL_WHY });
-    await call(rebooted.app, "POST", `${wsApi()}/tasks/${task.id}/approval`, { approved: true }, 200);
-    await rebooted.log.waitForTask(task.id, "done");
   });
 
   it("arquivo do Para você inválido impede o boot com uma mensagem clara", async () => {

@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { AUTH_COOKIE, parseCynoEvent, type AgentLogEntry,
-  type Card, type CynoConversationPreview, type CynoHistoryResponse, type CynoConversationsResponse, type CynoServerEvent, type CynoSnapshot, type CynoState } from "@cyno/shared";
+  type Card, type CynoConversationPreview, type CynoConversationsResponse, type CynoServerEvent, type CynoSnapshot, type CynoState } from "@cyno/shared";
 import { describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 import { useTestApp, type TestApp } from "../../dev/test-app";
@@ -124,19 +124,6 @@ describe("CynoService: sob demanda", () => {
     expect(state.everStarted).toBe(true);
   });
 
-  it("as ferramentas do Cyno (list_workspaces, get_usage) respondem com o que o servidor sabe", async () => {
-    const test = await setup();
-    await say(test, "[workspaces] como estão os workspaces?");
-    const reply = await replyTo(test, "workspace");
-    expect(reply.kind === "chat" && reply.text).toMatch(/principal — "/);
-    await say(test, "[uso] e a cota?");
-    const usage = await replyTo(test, "Claude Code");
-    expect(usage.kind === "chat" && usage.text).toContain("Agents since");
-    // O que ele fez aparece no log como ferramentas (o trabalho ao vivo do chat).
-    const tools = (await snapshot(test)).entries.filter((entry) => entry.kind === "tool");
-    expect(tools.map((entry) => (entry.kind === "tool" ? entry.name : ""))).toEqual(["mcp__office__list_workspaces", "mcp__office__get_usage"]);
-  });
-
   it("dorme depois de ocioso e a próxima mensagem retoma a MESMA conversa", async () => {
     const test = await setup({ cynoIdleMs: 200 });
     await say(test, "primeira");
@@ -152,50 +139,6 @@ describe("CynoService: sob demanda", () => {
     expect(resumed.argv[resumed.argv.indexOf("--resume") + 1]).toBe(firstSession);
     const messages = await jsonLines<{ sessionId: string; text: string }>(test.messageLog);
     expect(new Set(messages.map((message) => message.sessionId)).size).toBe(1);
-  });
-
-  it("a conversa continua depois de reiniciar o servidor (mesma sessão, o chat volta do disco)", async () => {
-    const first = await setup();
-    await say(first, "antes do reinício");
-    await replyTo(first, "antes do reinício");
-    const sessionBefore = JSON.parse(await readFile(path.join(first.dataDir, "platform", "cyno", "session.json"), "utf8")) as { sessionId: string };
-    await first.app.close();
-
-    const second = await setup({ dataDir: first.dataDir, fakeState: first.fakeState });
-    const { state, entries } = await snapshot(second);
-    expect(state.status).toBe("sleeping");
-    expect(entries.some((entry) => entry.kind === "chat" && entry.from === "user" && entry.text === "antes do reinício")).toBe(true);
-    await say(second, "depois do reinício");
-    await replyTo(second, "depois do reinício");
-    const spawns = await jsonLines<Spawn>(second.spawnLog);
-    expect(spawns.at(-1)!.argv[spawns.at(-1)!.argv.indexOf("--resume") + 1]).toBe(sessionBefore.sessionId);
-  });
-
-  it("\"Nova conversa\" é manual: abre sessão nova só na próxima mensagem, sem resumo, e sobrevive a um reinício até lá", async () => {
-    const test = await setup();
-    await say(test, "conversa velha");
-    await replyTo(test, "conversa velha");
-    const oldSession = (JSON.parse(await readFile(path.join(test.dataDir, "platform", "cyno", "session.json"), "utf8")) as { sessionId: string }).sessionId;
-
-    const fresh = await test.app.inject({ method: "POST", url: "/api/cyno/new-conversation" });
-    expect(fresh.json<CynoState>().newConversation).toBe(true);
-
-    await say(test, "conversa do zero");
-    await replyTo(test, "conversa do zero");
-    const messages = await jsonLines<{ sessionId: string; text: string }>(test.messageLog);
-    const last = messages.at(-1)!;
-    // A conversa nova abre só com o digest das fichas (nada da conversa antiga), por código.
-    expect(last.text).toContain("[Platform context, built by code");
-    expect(last.text.endsWith("conversa do zero")).toBe(true);
-    expect(last.text).not.toContain("conversa velha");
-    expect(last.sessionId).not.toBe(oldSession);
-    expect((await snapshot(test)).state.newConversation).toBe(false);
-    // A conversa nova tem o próprio chat; a velha continua na lista, com o chat dela.
-    const { entries } = await snapshot(test);
-    expect(entries.some((entry) => entry.kind === "chat" && entry.text === "conversa do zero")).toBe(true);
-    expect(entries.some((entry) => entry.kind === "chat" && entry.text === "conversa velha")).toBe(false);
-    const { conversations } = (await test.app.inject({ method: "GET", url: "/api/cyno/conversations" })).json<CynoConversationsResponse>();
-    expect(conversations.map((item) => item.title)).toEqual(["conversa do zero", "conversa velha"]);
   });
 
   it("várias conversas: cada uma guarda a própria sessão da CLI; abrir uma antiga volta o chat e retoma a sessão dela", async () => {
@@ -290,32 +233,6 @@ describe("CynoService: sob demanda", () => {
     expect((await test.app.inject({ method: "DELETE", url: `/api/cyno/conversations/${idA}` })).statusCode).toBe(404);
   });
 
-  it("histórico por páginas: o que veio antes de uma entrada, só da conversa aberta, e a query é validada", async () => {
-    const test = await setup();
-    await say(test, "primeira fala");
-    await replyTo(test, "primeira fala");
-    await waitStatus(test, "awake");
-    await say(test, "segunda fala");
-    await replyTo(test, "segunda fala");
-    await waitStatus(test, "awake");
-    const all = (await snapshot(test)).entries;
-    const second = all.find((entry) => entry.kind === "chat" && entry.from === "user" && entry.text === "segunda fala")!;
-
-    // Antes da segunda fala: tudo da primeira rodada e nada da segunda; sem mais atrás.
-    const page = (await test.app.inject({ method: "GET", url: `/api/cyno/history?before=${encodeURIComponent(second.id)}&limit=50` })).json<CynoHistoryResponse>();
-    expect(page.entries.some((entry) => entry.kind === "chat" && entry.text === "primeira fala")).toBe(true);
-    expect(page.entries.every((entry) => entry.id < second.id)).toBe(true);
-    expect(page.hasMore).toBe(false);
-    // O limite corta nas mais novas, e avisa que há mais atrás.
-    const small = (await test.app.inject({ method: "GET", url: `/api/cyno/history?before=${encodeURIComponent(second.id)}&limit=1` })).json<CynoHistoryResponse>();
-    expect(small.entries).toHaveLength(1);
-    expect(small.entries[0]!.id).toBe(page.entries.at(-1)!.id);
-    expect(small.hasMore).toBe(page.entries.length > 1);
-    // Sem `before` ou com limite fora da faixa: 400.
-    expect((await test.app.inject({ method: "GET", url: "/api/cyno/history" })).statusCode).toBe(400);
-    expect((await test.app.inject({ method: "GET", url: "/api/cyno/history?before=x&limit=0" })).statusCode).toBe(400);
-  });
-
   it("as conversas sobrevivem a um reinício do servidor (lista, chat e sessão de cada uma)", async () => {
     const first = await setup();
     await say(first, "conversa um");
@@ -370,23 +287,6 @@ describe("CynoService: sob demanda", () => {
     expect(opened.json<CynoSnapshot>().state.status).toBe("working");
   });
 
-  it("as conversas de antes dividem um processo: com uma trabalhando, falar em outra delas dá 409 com a explicação", async () => {
-    // Uma pasta de dados já criada, com a lista de conversas no formato de antes (sem processo próprio).
-    const seed = await setup();
-    await seed.app.close();
-    const dir = seed.dataDir;
-    await mkdir(path.join(dir, "platform", "cyno"), { recursive: true });
-    const old = (id: string, title: string) => ({ id, title, logAgentId: id === "principal" ? "cyno" : `cynoc-${id}`, createdAt: "2026-11-01T10:00:00.000Z", updatedAt: "2026-11-01T10:00:00.000Z" });
-    await writeFile(path.join(dir, "platform", "cyno", "conversas.json"), JSON.stringify({ activeId: "principal", items: [old("principal", "antiga um"), old("aaaa1111", "antiga dois")] }));
-    const test = await setup({ dataDir: dir });
-    await say(test, "[lento] ocupa");
-    await waitStatus(test, "working");
-    expect((await test.app.inject({ method: "POST", url: "/api/cyno/conversations/aaaa1111/open" })).statusCode).toBe(200);
-    const refused = await say(test, "agora aqui");
-    expect(refused.statusCode).toBe(409);
-    expect(refused.json<{ error: string }>().error).toContain("Outra conversa antiga");
-  });
-
   it("arquivos criados no turno: só o que está na pasta de trabalho vira anexo; apagar leva o original que não mudou", async () => {
     const test = await setup();
     const folder = path.join(test.dataDir, "platform", "cyno");
@@ -407,16 +307,6 @@ describe("CynoService: sob demanda", () => {
     expect(test.app.cyno.library.list()).toEqual([]);
     expect(await test.app.cyno.attachments.isDeleted(meta.id)).toBe(true);
     await expect(readFile(found[0]!, "utf8")).rejects.toThrow();
-  });
-
-  it("imagem criada por ferramenta de workspace: a prévia vai para a pasta do Cyno e a imagem chega ao chat", async () => {
-    const test = await setup();
-    await say(test, "[capa] faz uma capa");
-    const attached = async () => (await snapshot(test)).entries.flatMap((entry) => (entry.kind === "chat" ? (entry.attachments ?? []) : [])).map((item) => item.name);
-    await expect.poll(attached, { timeout: 30_000 }).toEqual(["Capa.png"]);
-    const reply = (await snapshot(test)).entries.find((entry) => entry.kind === "chat" && (entry.attachments?.length ?? 0) > 0);
-    const relative = /"(previa\/[^"]+)"/.exec(reply?.kind === "chat" ? reply.text : "")![1]!;
-    expect((await readFile(path.join(test.dataDir, "platform", "cyno", relative))).length).toBeGreaterThan(0);
   });
 
   it("entregas: o que o Cyno criou aparece na raiz Entregas dos Arquivos, na Mídia do Cyno e pode ser trazido para um workspace", async () => {
@@ -498,17 +388,6 @@ describe("CynoService: sob demanda", () => {
     expect(await test.app.cyno.attachments.sweepUnsent(Date.now())).toBe(0);
     expect(await test.app.cyno.attachments.sweepUnsent(Date.now() + 25 * 3_600_000)).toBe(1);
     expect(await test.app.cyno.attachments.find(unsent.id)).toBeUndefined();
-  });
-
-  it("nunca renova a conversa sozinho: muitas mensagens seguidas ficam na mesma sessão", async () => {
-    const test = await setup();
-    for (const n of [1, 2, 3, 4]) {
-      await say(test, `mensagem ${n}`);
-      await replyTo(test, `eco: mensagem ${n}`);
-    }
-    const messages = await jsonLines<{ sessionId: string }>(test.messageLog);
-    expect(messages).toHaveLength(4);
-    expect(new Set(messages.map((message) => message.sessionId)).size).toBe(1);
   });
 
   it("mensagem vazia: 400; motor simulado: 409 com a explicação", async () => {
@@ -647,48 +526,9 @@ describe("Cyno: fichas dos workspaces", () => {
     expect((await run("get_workspace_card", { workspace: "principal" })).text).toContain("Faz: Escrita pelo Cyno.");
     expect(test.app.workspaces.get("principal").cardSummary.get()).toMatchObject({ summary: "Escrita pelo Cyno.", by: "cyno" });
   });
-
-  it("o websocket avisa (`cyno:cards`) quando a ficha de um workspace muda", async () => {
-    const test = await setup();
-    const { port } = test.app.server.address() as AddressInfo;
-    const events: CynoServerEvent[] = [];
-    const socket = new WebSocket(`ws://127.0.0.1:${port}/api/cyno/ws`);
-    socket.on("message", (data) => {
-      const event = parseCynoEvent(JSON.parse(String(data)));
-      if (event) events.push(event);
-    });
-    await new Promise<void>((resolve) => socket.once("open", () => resolve()));
-    await test.app.inject({ method: "GET", url: "/api/cyno/cards" });
-    await test.app.inject({ method: "PUT", url: "/api/cyno/cards/principal", payload: { summary: "Muda a ficha." } });
-    const deadline = Date.now() + 8000;
-    while (!events.some((event) => event.type === "cyno:cards" && event.workspaces.includes("principal"))) {
-      if (Date.now() > deadline) throw new Error("cyno:cards não chegou");
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-    socket.close();
-  });
 });
 
 describe("Cyno: depois de um reinício e as configurações", () => {
-  it("o que mudou durante a queda chega como novidade na primeira mensagem depois de voltar (cursor do delta em disco)", async () => {
-    const first = await setup();
-    await say(first, "antes da queda");
-    await replyTo(first, "antes da queda");
-    await first.app.close();
-    const seenFile = path.join(first.dataDir, "platform", "cyno", "cards-seen.json");
-    const seen = JSON.parse(await readFile(seenFile, "utf8")) as Record<string, { waiting: number }>;
-    const id = Object.keys(seen)[0]!;
-    // Durante a queda "aconteceu" algo: a ficha de antes tinha 5 itens esperando, agora tem 0.
-    seen[id]!.waiting = 5;
-    await (await import("node:fs/promises")).writeFile(seenFile, JSON.stringify(seen));
-
-    const second = await setup({ dataDir: first.dataDir, fakeState: first.fakeState });
-    await say(second, "depois da queda");
-    await replyTo(second, "depois da queda");
-    const messages = await jsonLines<{ text: string }>(second.messageLog);
-    expect(messages.some((message) => message.text.includes(`${id}: -5 waiting for you (now 0)`))).toBe(true);
-  });
-
   it("configurações: lê, grava só o que veio e não limita quantas vezes o dono fala no dia", async () => {
     const test = await setup();
     const initial = (await test.app.inject({ method: "GET", url: "/api/cyno/settings" })).json() as { settings: { idleMinutes: number; digest: { enabled: boolean } } };

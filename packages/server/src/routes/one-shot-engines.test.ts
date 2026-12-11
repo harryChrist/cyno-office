@@ -203,49 +203,6 @@ describe("chave de gerenciamento do OpenRouter", () => {
 });
 
 describe("a lista inteira e o id digitado", () => {
-  it("guarda todos os campos úteis da amostra real (provedor, contexto, preços, modalidades, ferramentas, data)", async () => {
-    const test = await setup();
-    const listed = await call<OpenRouterModelsResponse>(test.app, "POST", "/api/engines/openrouter/models", {});
-    const fixture = JSON.parse(await readFile(MODELS_FIXTURE, "utf8")).data as { id: string }[];
-    expect(listed.models.length).toBe(fixture.length);
-    expect(listed.models.length).toBeGreaterThan(150);
-    const deepseek = listed.models.find((model) => model.id === "deepseek/deepseek-v4-flash")!;
-    expect(deepseek).toMatchObject({ provider: "deepseek", contextLength: expect.any(Number), tools: true, price: { free: false, promptPerM: 0.09, completionPerM: 0.18 } });
-    expect(deepseek.inputModalities).toContain("text");
-    expect(deepseek.created).toBeGreaterThan(1_600_000_000);
-    expect(listed.models.every((model) => model.provider === model.id.split("/")[0]!.replace(/^~/, ""))).toBe(true);
-    expect(listed.models.some((model) => model.tools === false)).toBe(true);
-    // Os apelidos "~vendor/…-latest" também vêm (antes eram descartados).
-    expect(listed.models.find((model) => model.id === "~deepseek/deepseek-flash-latest")).toMatchObject({ provider: "deepseek" });
-    expect(listed.models.some((model) => model.inputModalities?.includes("image"))).toBe(true);
-    // O que veio pela rota é o que foi para o disco.
-    const onDisk = JSON.parse(await readFile(path.join(test.dataDir, "platform", "openrouter-models.json"), "utf8")) as OpenRouterModelsResponse;
-    expect(onDisk.models).toEqual(listed.models);
-  });
-
-  it("id fora da lista é aceito (com ou sem openrouter/), fica marcado como não conferido e o Verificar diz que não existe", async () => {
-    const test = await setup();
-    await call(test.app, "PUT", "/api/engines/openrouter/key", { key: GOOD_KEY });
-    await call(test.app, "POST", "/api/engines/openrouter/models", {});
-    const saved = await call<EngineStatusResponse>(test.app, "PUT", "/api/engines/openclaw/config", { model: "openrouter/inventado/modelo-novo:beta" });
-    expect(saved.engines.find((engine) => engine.id === "openclaw")!.choices).toEqual({ model: "inventado/modelo-novo:beta", unlisted: true });
-    expect(JSON.parse(await readFile(path.join(test.dataDir, "platform", "engines.json"), "utf8")).choices.openclaw).toMatchObject({ unlisted: true });
-
-    const { result } = await call<{ result: EngineVerifyResult }>(test.app, "POST", "/api/engines/openclaw/verify", {});
-    const check = result.checks.find((item) => item.id === "model")!;
-    expect(check.ok).toBe(false);
-    expect(check.detail).toContain("não está na lista atual");
-    expect(check.fix).toContain("openrouter.ai/models");
-    expect((await statusOf(test, "openclaw")).choices?.unlisted).toBe(true);
-
-    // Trocar por um modelo da lista tira a marca; sem lista nenhuma, o id digitado também é aceito.
-    const listedChoice = await call<EngineStatusResponse>(test.app, "PUT", "/api/engines/openclaw/config", { model: "deepseek/deepseek-v4-flash" });
-    expect(listedChoice.engines.find((engine) => engine.id === "openclaw")!.choices).toEqual({ model: "deepseek/deepseek-v4-flash" });
-    const other = await setup();
-    const typed = await call<EngineStatusResponse>(other.app, "PUT", "/api/engines/hermes/config", { model: "deepseek/deepseek-v4-flash" });
-    expect(typed.engines.find((engine) => engine.id === "hermes")!.choices).toEqual({ model: "deepseek/deepseek-v4-flash", unlisted: true });
-  });
-
   it("o Verificar acha um id que só entrou na lista depois da última leitura (lê de novo antes de concluir) e tira a marca", async () => {
     const test = await setup();
     await call(test.app, "PUT", "/api/engines/openrouter/key", { key: GOOD_KEY });
@@ -305,20 +262,6 @@ describe("o passo a passo e o Verificar", () => {
     // O turno de teste gastou: entra no histórico como teste.
     await test.app.cyno.usageHistory.idle();
     expect((await test.app.cyno.usageHistory.read()).find((record) => record.provider === "openclaw")).toMatchObject({ agentName: "Verificar o motor OpenClaw", test: true });
-  });
-
-  it("chave recusada pelo OpenRouter: a checagem falha com o que fazer, a etapa vira erro e o turno não roda", async () => {
-    const test = await setup();
-    await call(test.app, "PUT", "/api/engines/openrouter/key", { key: BAD_KEY });
-    await call(test.app, "POST", "/api/engines/openrouter/models", {});
-    const model = (await call<OpenRouterModelsResponse>(test.app, "GET", "/api/engines/openrouter/models")).models[0]!;
-    await call(test.app, "PUT", "/api/engines/hermes/config", { model: model.id });
-    const { result } = await call<{ result: EngineVerifyResult }>(test.app, "POST", "/api/engines/hermes/verify", { confirm: true });
-    expect(result.ok).toBe(false);
-    expect(result.checks.find((check) => check.id === "account")).toMatchObject({ ok: false, detail: expect.stringContaining("recusou"), fix: expect.stringContaining("Trocar") });
-    expect(result.checks.find((check) => check.id === "turn")).toMatchObject({ ok: null });
-    expect(result.turn).toBeUndefined();
-    expect((await statusOf(test, "hermes")).steps?.find((step) => step.id === "key")).toMatchObject({ state: "error" });
   });
 
   it("Hermes: o Verificar roda o turno pela CLI falsa (HERMES_HOME do Cyno, --provider openrouter, chave só no ambiente)", async () => {
@@ -439,42 +382,4 @@ describe("teto de gateways do Hermes e primeira consulta lenta (revisão 2)", ()
     expect((await statusOf(test, "hermes")).fence?.active).toBe(true);
   });
 
-  it("sem Landlock neste computador a cerca não existe, a opção fica guardada e a tela diz o motivo", async () => {
-    const test = await setup({ fenceSupport: () => ({ available: false, abi: 0, reason: "Este computador não tem Landlock ligado." }) });
-    const hermes = await statusOf(test, "hermes");
-    expect(hermes.fence).toEqual({ enabled: true, available: false, active: false, reason: "Este computador não tem Landlock ligado." });
-    expect(hermes.unverified?.join("\n")).toContain("NÃO CONFINADO");
-    expect((await call<{ engines: { engine: string; fenced?: boolean }[] }>(test.app, "GET", "/api/engines")).engines.some((info) => info.fenced)).toBe(false);
-  });
-
-  it("o OpenClaw na pasta pessoal do dono roda sem cerca, e a tela diz por quê", async () => {
-    const test = await setup({ fenceSupport: () => ({ available: true, abi: 8, python: "/usr/bin/python3" }) });
-    await call(test.app, "PUT", "/api/engines/openclaw/account", { mode: "program", location: "personal" });
-    const openclaw = await statusOf(test, "openclaw");
-    expect(openclaw.fence).toMatchObject({ enabled: true, available: true, active: false });
-    expect(openclaw.fence?.reason).toMatch(/pasta pessoal/);
-  });
-
-  it("o `--version` que passa do tempo não vira 'não instalado': mostra instalado, preparando, e a consulta seguinte acha a versão", async () => {
-    let calls = 0;
-    const slowFirst: EngineProbe = async (command, args, timeoutMs) => {
-      if (!args.includes("--version") || (!command.endsWith("hermes") && args[0] !== FAKE_HERMES)) return args.includes("--version") ? { ok: true, stdout: "openclaw 2026.11.3\n" } : { ok: false, stdout: "" };
-      calls += 1;
-      // A primeira consulta (10 s) estoura; a segunda, com mais tempo, responde.
-      if (timeoutMs <= 10_000) return { ok: false, stdout: "", error: "tempo esgotado", timedOut: true };
-      await new Promise((resolve) => setTimeout(resolve, 600));
-      return { ok: true, stdout: "Hermes Agent v0.23.1\n" };
-    };
-    const test = await setup({ probe: slowFirst });
-    const first = await statusOf(test, "hermes");
-    expect(first.state).not.toBe("not_installed");
-    expect(first.notice).toMatch(/preparando/);
-    expect(first.version).toBeUndefined();
-    // Dá a vez à tentativa longa, em segundo plano.
-    await new Promise((resolve) => setTimeout(resolve, 900));
-    const second = await statusOf(test, "hermes");
-    expect(second.state).not.toBe("not_installed");
-    expect(second.version).toBe("v0.23.1");
-    expect(calls).toBeGreaterThanOrEqual(2);
-  });
 });

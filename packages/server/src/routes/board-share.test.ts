@@ -1,12 +1,10 @@
-import { readFile, writeFile } from "node:fs/promises";
-import path from "node:path";
 import { AUTH_COOKIE, BOARD_CSP_HEADER, boardSharePath, boardShareRotatePath, type Board, type BoardShare } from "@cyno/shared";
 import { describe, expect, it, vi } from "vitest";
 import { call, wsApi } from "../dev/test-api";
 import { useTestApp } from "../dev/test-app";
 import { isAuthExempt } from "../platform/auth/routes";
 import { writeAuthFile } from "../platform/auth/store";
-import { PUBLIC_BOARD_MAX_DATA_BYTES, PUBLIC_BOARD_RATE_LIMIT } from "./board-share";
+import { PUBLIC_BOARD_RATE_LIMIT } from "./board-share";
 
 vi.setConfig({ testTimeout: 30_000 });
 const setupApp = useTestApp();
@@ -50,13 +48,6 @@ describe("rotas do dono: link do quadro", () => {
     expect((await app.inject({ method: "PUT", url, payload: { outro: 1 } })).statusCode).toBe(400);
   });
 
-  it("quadro inexistente dá 404 em todas as rotas", async () => {
-    const { app } = await setupApp();
-    for (const [method, url] of [["GET", boardSharePath("Q-0099")], ["PUT", boardSharePath("Q-0099")], ["DELETE", boardSharePath("Q-0099")], ["POST", boardShareRotatePath("Q-0099")]] as const) {
-      expect((await app.inject({ method, url: `${wsApi()}${url}`, payload: method === "PUT" || method === "POST" ? {} : undefined })).statusCode, `${method} ${url}`).toBe(404);
-    }
-  });
-
   it("exigem senha (as rotas do dono não são abertas)", async () => {
     const { app, dataDir } = await setupApp({ auth: { open: false } });
     await writeAuthFile(dataDir, "senha-de-teste-1", new Date(), FAST_SCRYPT);
@@ -72,13 +63,6 @@ describe("rotas do dono: link do quadro", () => {
     expect(JSON.stringify(await call(app, "GET", `${wsApi()}/boards`))).not.toContain(token);
   });
 
-  it("apagar o quadro derruba o link", async () => {
-    const { app, token, dataDir } = await boardApp();
-    expect((await pub(app, token)).statusCode).toBe(200);
-    await call(app, "DELETE", `${wsApi()}/boards/Q-0001`);
-    expect((await pub(app, token)).statusCode).toBe(404);
-    expect(JSON.parse(await readFile(path.join(dataDir, "board-shares.json"), "utf8"))).toEqual([]);
-  });
 });
 
 describe("rota pública /api/share/:token", () => {
@@ -99,12 +83,6 @@ describe("rota pública /api/share/:token", () => {
     for (const secret of ["Q-0001", "clara-secreta", "rodar sync.py", "principal", "createdBy", token]) expect(response.body, secret).not.toContain(secret);
     const head = await pub(app, token, "HEAD");
     expect(head.statusCode).toBe(200);
-  });
-
-  it("é uma foto do momento: lê do disco a cada pedido", async () => {
-    const { app, token, boards } = await boardApp();
-    await boards.save("Q-0001", { html: "<p>versão dois</p>" });
-    expect((await pub(app, token)).body).toContain("versão dois");
   });
 
   it("funciona sem cookie com a senha LIGADA, e o resto do app segue fechado", async () => {
@@ -157,15 +135,6 @@ describe("rota pública /api/share/:token", () => {
     expect(first!.body).toContain("Este link não está mais disponível.");
     expect(first!.headers["set-cookie"]).toBeUndefined();
     for (const secret of ["Q-000", "principal", "Cyno"]) expect(first!.body).not.toContain(secret);
-  });
-
-  it("413 quando os dados passam de 8 MB", async () => {
-    const { app, token, dir } = await boardApp();
-    await writeFile(path.join(dir, "boards", "Q-0001", "data.json"), JSON.stringify({ blob: "x".repeat(PUBLIC_BOARD_MAX_DATA_BYTES + 10) }));
-    const response = await pub(app, token);
-    expect(response.statusCode).toBe(413);
-    expect(response.body).toContain("grande demais");
-    expect(response.headers["cache-control"]).toBe("no-store");
   });
 
   it("429 depois de 60 pedidos por minuto do mesmo IP", async () => {

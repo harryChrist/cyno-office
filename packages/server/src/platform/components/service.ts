@@ -269,7 +269,7 @@ export class ComponentsService {
     }
     // `.tar.gz` só existe nos alvos de Linux, onde o `tar` é do sistema.
     await mkdir(into, { recursive: true });
-    await promisify(execFile)("tar", ["-xzf", archive, "-C", into, `--strip-components=${download.strip}`], { signal: this.closing.signal });
+    await promisify(execFile)("tar", ["-xzf", archive, "-C", into, `--strip-components=${download.strip}`], { signal: this.closing.signal, windowsHide: true });
   }
 
   private async download(source: ComponentDownload, target: string, job: Job): Promise<void> {

@@ -9,7 +9,7 @@ import type { WorkspaceRuntime } from "../workspace/runtime";
 import type { RuntimeOf } from "./media";
 
 /** Teto dos dados de um quadro aberto por link (acima disso, só pelo app). */
-export const PUBLIC_BOARD_MAX_DATA_BYTES = 8 * 1024 * 1024;
+export const PUBLIC_BOARD_MAX_DATA_BYTES = 50 * 1024 * 1024;
 /** Pedidos por IP e por minuto na rota pública. */
 export const PUBLIC_BOARD_RATE_LIMIT = 60;
 const RATE_WINDOW_MS = 60_000;

@@ -90,7 +90,7 @@ export function boardTools(agentId: string, deps: BoardToolsDeps): McpTool[] {
     }),
     defineTool({
       name: "board_save",
-      description: "Creates a board (no id; needs title, description and the page) or updates one (id: new page and/or details). The page is HTML (max 1 MB) read from `html` or from a file via `html_path`; it shows the board data through Quadro.data (see board_guide). Returns the id.",
+      description: "Creates a board (no id; needs title, description and the page) or updates one (id: new page and/or details). The page is HTML (max 10 MB) read from `html` or from a file via `html_path`; it shows the board data through Quadro.data (see board_guide). Returns the id.",
       input: z.object({
         id: idField.optional().describe("Omit to create a new board"),
         title: z.string().trim().min(1).max(BOARD_LIMITS.title).optional().describe("Short title in Brazilian Portuguese (required on create)"),
