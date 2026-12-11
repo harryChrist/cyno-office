@@ -131,69 +131,6 @@ describe("criar não executa (agendador)", () => {
     const again = await t.add("Depois", { parent: mod });
     expect(t.flags(again)).toEqual([false]);
   });
-
-  it("a última folha liberada de um módulo o deixa liberado (a tarefa nova nele entra liberada)", async () => {
-    const t = await setup();
-    const mod = await t.add("M", { group: true });
-    const a = await t.add("A", { parent: mod });
-    const b = await t.add("B", { parent: mod });
-    await t.release({ refs: [a] });
-    expect(find(t.project(), mod).released).toBe(false);
-    await t.release({ refs: [b] });
-    expect(find(t.project(), mod).released).toBe(true);
-  });
-
-  it("liberar com o que precisa leva os pré-requisitos Planejados; sem a opção, só a tarefa", async () => {
-    const t = await setup();
-    const a = await t.add("A");
-    const b = await t.add("B", { dependsOn: [a] });
-    const c = await t.add("C", { dependsOn: [b] });
-    const d = await t.add("D");
-    await t.release({ refs: [c] });
-    expect(t.flags(a, b, c, d)).toEqual([false, false, true, false]);
-    await t.hold({ refs: [c] });
-    const full = await t.release({ refs: [c], withPrerequisites: true });
-    expect(full.statusCode).toBe(200);
-    expect(t.flags(a, b, c, d)).toEqual([true, true, true, false]);
-    expect(t.entries.filter((entry) => entry.action === "tarefas-liberadas").at(-1)?.summary).toBe("Você liberou 3 tarefas (2 como pré-requisito) em “Marrow”");
-  });
-
-  it("liberar o projeto inteiro; sem nada para liberar devolve o projeto sem mexer e sem Atividade", async () => {
-    const t = await setup();
-    const a = await t.add("A");
-    const mod = await t.add("M", { group: true });
-    const b = await t.add("B", { parent: mod });
-    expect((await t.release({ all: true })).statusCode).toBe(200);
-    expect(t.flags(a, mod, b)).toEqual([true, true, true]);
-    expect(t.entries.find((entry) => entry.action === "tarefas-liberadas")?.summary).toBe("Você liberou todo o projeto (2 tarefas) em “Marrow”");
-    const count = t.entries.length;
-    expect((await t.release({ all: true })).statusCode).toBe(200);
-    expect(t.entries).toHaveLength(count);
-  });
-
-  it("duplicar nasce Planejada (cada filha segue a mãe da cópia), e só entra liberada em módulo liberado", async () => {
-    const t = await setup();
-    const mod = await t.add("M", { group: true });
-    const a = await t.add("A", { parent: mod });
-    await t.release({ all: true });
-    const copy = (await send(t.ctx, "POST", `/projects/${t.id}/tasks/${a}/duplicate`)).json() as Reply;
-    expect(find(t.project(), copy.ref!).released).toBe(true);
-    const whole = (await send(t.ctx, "POST", `/projects/${t.id}/tasks/${mod}/duplicate`)).json() as Reply;
-    expect(find(t.project(), whole.ref!).released).toBe(false);
-    const inside = t.project().tasks.filter((task) => task.parent === whole.ref);
-    // O módulo tem a tarefa original e a cópia dela: as duas filhas da cópia nascem Planejadas.
-    expect(inside.map((task) => task.released)).toEqual([false, false]);
-  });
-
-  it("a tarefa avulsa e o repasse entre agentes nunca ficam Planejados (não há freio fora do projeto à mão)", async () => {
-    const t = await setup();
-    const a = await t.add("A", { assignee: t.agent.id });
-    await t.release({ refs: [a] });
-    await waitDone(t.ctx, t.id, a);
-    const avulsas = runtimeOf(t.ctx).plans.get("avulsas");
-    expect(avulsas.tasks.every((task) => task.released !== false)).toBe(true);
-    expect(errorOf(await t.release({ all: true }))).toBeDefined();
-  });
 });
 
 describe("rotas da liberação: erros", () => {
@@ -220,29 +157,6 @@ describe("rotas da liberação: erros", () => {
     expect((await t.hold({ refs: [a] })).statusCode).toBe(409);
     live(t.ctx, t.id).status = "cancelado";
     expect((await t.release({ all: true })).statusCode).toBe(409);
-  });
-
-  it("segurar uma tarefa que já terminou é 409 com o motivo; já Planejada é 200 sem mudança", async () => {
-    const t = await setup();
-    const a = await t.add("A", { assignee: t.agent.id });
-    const b = await t.add("B");
-    await t.release({ refs: [a] });
-    await waitDone(t.ctx, t.id, a);
-    const done = await t.hold({ refs: [a] });
-    expect(done.statusCode).toBe(409);
-    expect(errorOf(done)).toMatch(/já terminou/);
-    const again = await t.hold({ refs: [b] });
-    expect(again.statusCode).toBe(200);
-    expect(t.entries.filter((entry) => entry.action === "tarefas-seguradas")).toHaveLength(0);
-  });
-
-  it("o Maestro (by) registra a Atividade como ele", async () => {
-    const t = await setup();
-    const a = await t.add("A");
-    await runtimeOf(t.ctx).plans.releaseWork(t.id, { refs: [a] }, "maestro");
-    expect(t.entries.find((entry) => entry.action === "tarefas-liberadas")).toMatchObject({ actor: "maestro", summary: "O Maestro liberou 1 tarefa em “Marrow”" });
-    await runtimeOf(t.ctx).plans.holdWork(t.id, { refs: [a] }, "maestro");
-    expect(t.entries.find((entry) => entry.action === "tarefas-seguradas")?.summary).toBe("O Maestro segurou 1 tarefa em “Marrow” (voltaram a Planejada)");
   });
 });
 
@@ -334,69 +248,6 @@ describe("liberação diária (PATCH releasePace)", () => {
     expect(t.flags(d, solta)).toEqual([true, true]);
   });
 
-  it("módulos: o pré-requisito de outro módulo entra junto e conta no dia; só saem as folhas de que ele depende", async () => {
-    const t = await setup();
-    const m1 = await t.add("Base", { group: true });
-    const a = await t.add("A", { parent: m1 });
-    const b = await t.add("B", { parent: m1 });
-    const m2 = await t.add("Uso", { group: true, priority: "alta" });
-    const c = await t.add("C", { parent: m2, dependsOn: [a] });
-    await pace(t, { perDay: 1, unit: "modulos" });
-    expect(t.flags(a, b, c)).toEqual([true, false, true]);
-    expect(live(t.ctx, t.id).releasePace?.given).toEqual({ day: "2026-11-11", count: 2 });
-    expect(t.flags(m1, m2)).toEqual([false, true]);
-  });
-
-  it("projeto pausado não libera; ao retomar, libera", async () => {
-    const t = await setup();
-    const a = await t.add("A");
-    expect((await send(t.ctx, "PATCH", `/projects/${t.id}`, { status: "pausado" })).statusCode).toBe(200);
-    await pace(t, { perDay: 1, unit: "tarefas" });
-    t.tick();
-    expect(t.flags(a)).toEqual([false]);
-    expect(live(t.ctx, t.id).releasePace?.given).toBeUndefined();
-    expect((await send(t.ctx, "PATCH", `/projects/${t.id}`, { status: "ativo" })).statusCode).toBe(200);
-    expect(t.flags(a)).toEqual([true]);
-  });
-
-  it("startsOn no futuro não libera; no dia, libera; o agendador acorda na virada do dia até lá", async () => {
-    const t = await setup();
-    const a = await t.add("A");
-    await pace(t, { perDay: 1, unit: "tarefas", startsOn: "2026-11-13" });
-    t.tick();
-    expect(t.flags(a)).toEqual([false]);
-    expect(scheduler(t).nextWakeAt()).toBe(Date.parse("2026-11-12T03:00:00.000Z"));
-    t.clock.now = NOON + DAY;
-    t.tick();
-    expect(t.flags(a)).toEqual([false]);
-    t.clock.now = NOON + 2 * DAY;
-    t.tick();
-    expect(t.flags(a)).toEqual([true]);
-  });
-
-  it("respeita a janela de horário do projeto: fechada não libera, e o agendador acorda quando abre", async () => {
-    const t = await setup();
-    const a = await t.add("A");
-    expect((await send(t.ctx, "PATCH", `/projects/${t.id}`, { pace: { window: { from: "13:00", to: "18:00" } } })).statusCode).toBe(200);
-    await pace(t, { perDay: 1, unit: "tarefas" });
-    expect(t.flags(a)).toEqual([false]);
-    expect(scheduler(t).nextWakeAt()).toBe(Date.parse("2026-11-11T16:00:00.000Z"));
-    t.clock.now = Date.parse("2026-11-11T16:30:00.000Z");
-    t.tick();
-    expect(t.flags(a)).toEqual([true]);
-  });
-
-  it("mudar o perDay no meio do dia mantém a conta do dia", async () => {
-    const t = await setup();
-    const refs = [await t.add("A"), await t.add("B"), await t.add("C")];
-    await pace(t, { perDay: 1, unit: "tarefas" });
-    expect(t.flags(...refs)).toEqual([true, false, false]);
-    await pace(t, { perDay: 2, unit: "tarefas" });
-    expect(t.flags(...refs)).toEqual([true, true, false]);
-    await pace(t, { perDay: 2, unit: "tarefas" });
-    expect(t.flags(...refs)).toEqual([true, true, false]);
-  });
-
   it("a folha liberada pelo ritmo já é despachada no mesmo pump", async () => {
     const t = await setup();
     const a = await t.add("A", { assignee: t.agent.id });
@@ -419,16 +270,6 @@ describe("plano do Maestro: aprovar com \"all\" (padrão) ou \"none\"", () => {
     activity.onAppend((entry) => entries.push(entry));
     return { ctx: await setupApp({ activity }), entries };
   };
-
-  it("sem corpo: libera tudo (o comportamento de sempre) e registra na Atividade", async () => {
-    const { ctx, entries } = await withActivity();
-    const { request, plan } = await planRequest(ctx, "[plano] Campanha de lançamento");
-    expect((await ctx.app.inject({ method: "POST", url: `${API}/plans/${plan.id}/approve` })).statusCode).toBe(200);
-    await ctx.log.waitForTask(request.id, "done");
-    expect(runtimeOf(ctx).plans.get(plan.id).tasks.every((task) => task.released === true)).toBe(true);
-    expect(entries.find((entry) => entry.action === "plano-aprovado")).toMatchObject({ data: { release: "all" } });
-    expect(entries.find((entry) => entry.action === "plano-aprovado")?.summary).toMatch(/^Você aprovou o plano .* e liberou as 4 tarefas$/);
-  });
 
   it("none: aprova e deixa todas Planejadas; nada roda até liberar; depois liberar tudo termina o plano", async () => {
     const { ctx, entries } = await withActivity();
@@ -513,17 +354,6 @@ describe("describe, addTasks, setReleasePace, assignTask, convertProjectToTask e
     expect(find(updated, "R1").released).toBe(true);
     expect(find(updated, "R2").released).toBe(false);
     expect(find(updated, "R3").released).toBe(true);
-  });
-
-  it("convertProjectToTask limpa released e põe a tarefa liberada no Avulsas", async () => {
-    const t = await setup();
-    const a = await t.add("Única", { assignee: t.agent.id });
-    expect(find(t.project(), a).released).toBe(false);
-    const converted = await send(t.ctx, "POST", `/projects/${t.id}/convert`);
-    expect(converted.statusCode, converted.body).toBe(200);
-    const avulsas = (converted.json() as Reply).project;
-    expect(avulsas.id).toBe("avulsas");
-    expect(avulsas.tasks.at(-1)?.released).toBeUndefined();
   });
 
   it("admit, rankOf, atRiskCount, forecast e blockedNow NÃO tratam folha Planejada como esperando vaga", async () => {

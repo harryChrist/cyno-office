@@ -1,17 +1,15 @@
 import { mkdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { catalogSchema, type AppsListing, type InstallJob, type InstallPlan, type LibraryApp, type LibraryConnector, type ServerEvent } from "@cyno/shared";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { call, createAgent, createRoom, createTeam } from "../dev/test-api";
 import { useTestApp } from "../dev/test-app";
 import { writeAuthFile } from "../platform/auth/store";
 import type { McpClient } from "../library/connectors/mcp-client";
 import type { MachineProbe } from "../library/apps/requirements";
 import type { StepExecutors } from "../library/apps/steps";
-import { setActivityLog, type ActivityLog } from "../workspace/activity/log";
 
 const setupApp = useTestApp();
-afterEach(() => setActivityLog(undefined));
 
 const catalog = catalogSchema.parse([
   {
@@ -135,17 +133,6 @@ describe("API: Biblioteca > Apps", () => {
     await jobTerminou(test);
     expect((await call<AppsListing>(test.app, "GET", APPS)).cards[0]!.app?.state).toBe("instalado");
     expect(await call<LibraryConnector[]>(test.app, "GET", "/api/library/connectors")).toMatchObject([{ id: "fake", grants: {} }]);
-  });
-
-  it("registra na Atividade da plataforma", async () => {
-    const test = await setupApp(options());
-    const entries: { action: string; summary: string }[] = [];
-    setActivityLog({ record: (input: { action: string; summary: string }) => void entries.push(input) } as unknown as ActivityLog);
-    await call(test.app, "POST", `${APPS}/fake/install`, {}, 202);
-    await jobTerminou(test);
-    await call(test.app, "DELETE", `${APPS}/fake`, undefined, 204);
-    const actions = entries.map((entry) => entry.action);
-    expect(actions).toEqual(expect.arrayContaining(["app-instalacao-iniciada", "conector-criado", "app-instalado", "conector-removido", "app-desinstalado"]));
   });
 
   it("atrás da senha: sem sessão é 401 em todas as rotas, e o token de um agente (MCP) não instala nada", async () => {

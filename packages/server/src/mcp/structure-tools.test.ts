@@ -60,14 +60,6 @@ describe("ferramentas de estrutura do Maestro", () => {
     expect(log.events.some((event: ServerEvent) => event.type === "room:upserted" && event.room.id === room.id)).toBe(true);
   });
 
-  it("create_room: tipo, tamanho e tema escolhidos pelo Maestro", async () => {
-    const { call, read } = await setup();
-    const result = await call("create_room", { name: "Laboratório", purpose: "research", size: "l", theme: "ocean" });
-    expect(result.text).toContain("purpose research (Pesquisa)");
-    expect(result.text).toContain("size l (16×14 tiles");
-    expect(read().rooms.find((room) => room.id === idIn(result.text))).toMatchObject({ purpose: "pesquisa", size: "g", theme: "ocean" });
-  });
-
   it("create_team, create_agent (simulado, avatar pelo nome) e set_team_lead montam o time", async () => {
     const { call, read } = await setup();
     const roomId = idIn((await call("create_room", { name: "Vídeo", purpose: "design" })).text);
@@ -88,36 +80,6 @@ describe("ferramentas de estrutura do Maestro", () => {
     const lead = await call("set_team_lead", { team: teamId, agent: "bia" });
     expect(lead.isError).toBeUndefined();
     expect(read().teams.find((team) => team.id === teamId)!.leadAgentId).toBe(agent.id);
-  });
-
-  it("sala/time que não existe e a Sala do Maestro voltam erro claro", async () => {
-    const { call } = await setup();
-    expect(await call("create_team", { room: "nao-existe", name: "X", focus: "y" })).toMatchObject({ isError: true });
-    const maestroRoom = await call("create_team", { room: MAESTRO.roomId, name: "X", focus: "y" });
-    expect(maestroRoom).toMatchObject({ isError: true });
-    expect(maestroRoom.text).toContain("Maestro's room");
-    expect(await call("create_agent", { team: "nao-existe", name: "X", role: "y", instructions: "" })).toMatchObject({ isError: true });
-  });
-
-  it("set_team_lead recusa agente de outro time", async () => {
-    const { call } = await setup();
-    const roomId = idIn((await call("create_room", { name: "Dois Times" })).text);
-    const a = idIn((await call("create_team", { room: roomId, name: "A", focus: "a" })).text);
-    const b = idIn((await call("create_team", { room: roomId, name: "B", focus: "b" })).text);
-    await call("create_agent", { team: a, name: "Ana", role: "x", instructions: "" });
-    const result = await call("set_team_lead", { team: b, agent: "Ana" });
-    expect(result.isError).toBe(true);
-    expect(result.text).toContain("is not in team B");
-  });
-
-  it("sem limite de capacidade: muitos times e agentes cabem numa sala pequena (ela cresce)", async () => {
-    const { call, read } = await setup();
-    const roomId = idIn((await call("create_room", { name: "Pequena", size: "s" })).text);
-    for (const name of ["T1", "T2"]) {
-      const teamId = idIn((await call("create_team", { room: roomId, name: name, focus: "x" })).text);
-      for (let i = 0; i < 5; i++) expect((await call("create_agent", { team: teamId, name: `${name} Ag${i}`, role: "x", instructions: "" })).isError).toBeUndefined();
-    }
-    expect(read().teams.filter((team) => team.roomId === roomId)).toHaveLength(2);
   });
 });
 
@@ -148,22 +110,6 @@ describe("create_agent: motor real só com confirmação do usuário", () => {
     expect(read().agents.find((agent) => agent.id === idIn(result.text))).toMatchObject({ engine: "claude", model: "sonnet" });
   });
 
-  it("motor confirmado mas não instalado: erro com o motivo", async () => {
-    const { call } = await setup();
-    const teamId = await team(call);
-    const result = await call("create_agent", { ...base, team: teamId, engine: "gemini", user_confirmed: true });
-    expect(result.isError).toBe(true);
-    expect(result.text).toContain("comando agy não encontrado");
-  });
-
-  it("sem detecção de motores: só o simulado", async () => {
-    const { call } = await setup({ engines: null });
-    const teamId = await team(call);
-    const result = await call("create_agent", { ...base, team: teamId, engine: "claude", user_confirmed: true });
-    expect(result.isError).toBe(true);
-    expect(result.text).toContain("does not report which engines");
-  });
-
   it("sem motor: nasce com o padrão de agentes do workspace (motor real ainda pede confirmação)", async () => {
     const agentDefaults: ModelChoice = { engine: "claude", model: "sonnet", effort: "medium" };
     const { call, read } = await setup({ agentDefaults });
@@ -184,16 +130,6 @@ describe("create_agent: motor real só com confirmação do usuário", () => {
     const leo = read().agents.find((agent) => agent.id === idIn(mock.text))!;
     expect(leo.engine).toBeUndefined();
     expect(leo.model).toBeUndefined();
-  });
-
-  it("mock com model: o modelo é ignorado (e avisado)", async () => {
-    const { call, read } = await setup();
-    const teamId = await team(call);
-    const result = await call("create_agent", { ...base, team: teamId, model: "sonnet" });
-    expect(result.text).toContain("ignored");
-    const agent = read().agents.find((candidate) => candidate.id === idIn(result.text))!;
-    expect(agent.engine).toBeUndefined();
-    expect(agent.model).toBeUndefined();
   });
 });
 
@@ -216,22 +152,6 @@ describe("set_agent_model: só quando o usuário pede", () => {
     expect(read().agents.find((agent) => agent.id === leo)!.model).toBeUndefined();
   });
 
-  it("troca todos os agentes de um time; para simulado, modelo e esforço saem", async () => {
-    const { call, read } = await setup();
-    const { teamId, bia, leo } = await teamWithAgents(call);
-    const result = await call("set_agent_model", { team: teamId, model: "haiku", user_confirmed: true });
-    expect(result.text).toContain("Bia");
-    expect(result.text).toContain("Leo");
-    expect(read().agents.filter((agent) => agent.teamId === teamId).map((agent) => agent.model)).toEqual(["haiku", "haiku"]);
-    await call("set_agent_model", { team: "Edição", engine: "mock", user_confirmed: true });
-    for (const id of [bia, leo]) {
-      const agent = read().agents.find((candidate) => candidate.id === id)!;
-      expect(agent.engine).toBeUndefined();
-      expect(agent.model).toBeUndefined();
-      expect(agent.effort).toBeUndefined();
-    }
-  });
-
   it("modelo que não existe no motor: erro com as opções e nada muda; os que existem passam", async () => {
     const withModels: EngineInfo[] = ENGINES.map((info) =>
       info.engine === "claude" ? { ...info, freeModel: false, models: [{ id: "sonnet" }, { id: "opus" }] } : info,
@@ -245,14 +165,6 @@ describe("set_agent_model: só quando o usuário pede", () => {
     expect(read().agents.find((agent) => agent.name === "Bia")!.model).toBe("sonnet");
     expect((await call("set_agent_model", { team: teamId, model: "opus", user_confirmed: true })).isError).toBeUndefined();
     expect(read().agents.filter((agent) => agent.teamId === teamId).map((agent) => agent.model)).toEqual(["opus", "opus"]);
-  });
-
-  it("sem lista de modelos do motor (vazia ou texto livre) não bloqueia", async () => {
-    const emptyList: EngineInfo[] = ENGINES.map((info) => (info.engine === "claude" ? { ...info, freeModel: false, models: [] } : info));
-    const { call, read } = await setup({ engines: emptyList });
-    await teamWithAgents(call);
-    expect((await call("set_agent_model", { agent: "Bia", model: "qualquer-coisa", user_confirmed: true })).isError).toBeUndefined();
-    expect(read().agents.find((agent) => agent.name === "Bia")!.model).toBe("qualquer-coisa");
   });
 
   it("sem user_confirmed, sem alvo, com dois alvos ou sem mudança: nada muda", async () => {

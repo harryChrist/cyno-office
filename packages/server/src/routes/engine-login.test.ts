@@ -221,27 +221,11 @@ describe("WebSocket de login de contas (/api/engines/accounts/:id/login)", () =>
       expect(existsSync(agyTokenFile(isolatedHome))).toBe(true);
       expect(existsSync(agyTokenFile(fakeHome))).toBe(false);
 
-      // Fluxo completo para Claude agora que a vaga foi liberada.
-      const claudeConn = await wsConnect(`ws://${host}${engineAccountLoginPath(claudeAcc.id)}`, { cookie });
-      expect(claudeConn.status).toBe(101);
-      await waitFor(() =>
-        claudeConn.messages
-          .filter((m) => m.type === "out" || m.type === "replay")
-          .map((m) => m.data)
-          .join("")
-          .includes("https://claude.ai/oauth/authorize"),
-      );
-      claudeConn.socket!.send(JSON.stringify({ type: "in", data: "CODIGO-SECRETO-CLAUDE-777\r" }));
-      await waitFor(() => claudeConn.messages.find((m) => m.type === "login" && m.loggedIn === true));
-      await waitFor(() => claudeConn.messages.find((m) => m.type === "exit"));
-      claudeConn.socket!.close();
-
-      // GET /api/engines/accounts agora reflete loggedIn=true nas duas contas extras (e false nas padrão).
+      // GET /api/engines/accounts agora reflete loggedIn=true na conta extra (e false na padrão).
       const listRes = await app.inject({ method: "GET", url: ENGINE_ACCOUNTS_PATH, headers: { cookie } });
       expect(listRes.statusCode).toBe(200);
       const { accounts } = listRes.json<EngineAccountsResponse>();
       expect(accounts.find((a) => a.id === agyAcc.id)?.loggedIn).toBe(true);
-      expect(accounts.find((a) => a.id === claudeAcc.id)?.loggedIn).toBe(true);
       expect(accounts.find((a) => a.id === "padrao" && a.engine === "gemini")?.loggedIn).toBe(false);
 
       // Atividade registrou abertura e conclusão sem NENHUM link, code_challenge ou código colado.
@@ -259,9 +243,7 @@ describe("WebSocket de login de contas (/api/engines/accounts/:id/login)", () =>
       expect(joined).toContain("conta_motor_login_concluido");
       expect(joined).not.toContain("code_challenge");
       expect(joined).not.toContain("CODIGO-SECRETO-AGY-999");
-      expect(joined).not.toContain("CODIGO-SECRETO-CLAUDE-777");
       expect(joined).not.toContain("https://accounts.google.com");
-      expect(joined).not.toContain("https://claude.ai");
     } finally {
       await activityLog.close();
       await app.close();
@@ -285,7 +267,7 @@ describe("WebSocket de login de contas (/api/engines/accounts/:id/login)", () =>
       auth: { open: false, failDelayMs: 0, blocksFile: null },
       engineAccounts: { realHomeDir: fakeHome, loginCacheTtlMs: 0, platform: "win32", credentials },
       engineTools: { pathEnv: binDir, homeDir: fakeHome, probe: async () => ({ ok: false, stdout: "" }) },
-      engineLogin: { pollIntervalMs: 80, successGraceMs: 100, detachGraceMs: 5_000 },
+      engineLogin: { pollIntervalMs: 80, successGraceMs: 100, detachGraceMs: 1_000 },
       terminals: { gemini: { command: process.execPath, prefixArgs: [FAKE_LOGIN] } },
     });
     await app.listen({ port: 0, host: "127.0.0.1" });

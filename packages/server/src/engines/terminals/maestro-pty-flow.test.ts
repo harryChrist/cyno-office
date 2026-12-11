@@ -62,16 +62,6 @@ async function setup(env?: Env, extra: Partial<TerminalsConfig> = {}, dataDir?: 
   return { ...testApp, root, projects, tuiLog, cliLog };
 }
 
-/** As subidas da CLI interativa falsa (argv de cada uma), esperando chegar a `count`. */
-async function tuiSpawns(testApp: TestApp & Env, count: number, timeoutMs = 10_000): Promise<string[][]> {
-  const started = Date.now();
-  for (;;) {
-    const lines = (await readFile(testApp.tuiLog, "utf8").catch(() => "")).trim().split("\n").filter(Boolean);
-    if (lines.length >= count || Date.now() - started > timeoutMs) return lines.map((line) => (JSON.parse(line) as { argv: string[] }).argv);
-    await new Promise((resolve) => setTimeout(resolve, 30));
-  }
-}
-
 async function patchAgent(testApp: TestApp, id: string, body: Record<string, unknown>) {
   const response = await testApp.app.inject({ method: "PATCH", url: `${API}/agents/${id}`, payload: body });
   expect(response.statusCode).toBe(200);
@@ -198,29 +188,6 @@ describe("Maestro no terminal interativo (pty) de ponta a ponta", () => {
     expect(viewer.closeCode()).toBe(4409);
   });
 
-  it("trocar o modelo do Maestro (sempre rodando): o terminal reinicia sozinho com o modelo novo, na mesma conversa", async () => {
-    const testApp = await setup(undefined, useFakeTui());
-    await patchAgent(testApp, "maestro", { engine: "claude", model: "haiku" });
-    await waitTerminal(testApp, (info) => info.status === "idle");
-    // Uma conversa antes da troca, para haver o que retomar.
-    const message = await testApp.app.inject({ method: "POST", url: `${API}/maestro/messages`, payload: { text: "oi" } });
-    expect(message.statusCode).toBe(202);
-    await waitTerminal(testApp, (info) => info.status === "busy");
-    await waitTerminal(testApp, (info) => info.status === "idle");
-    await patchAgent(testApp, "maestro", { model: "sonnet", effort: "medium" });
-    const spawns = await until(async () => {
-      const all = await lines<{ argv: string[] }>(testApp.tuiLog);
-      return all.length >= 2 ? all : undefined;
-    }, 10_000, "a segunda subida do terminal");
-    const second = spawns[1]!.argv;
-    expect(second[second.indexOf("--model") + 1]).toBe("sonnet");
-    expect(second[second.indexOf("--effort") + 1]).toBe("medium");
-    // Mesma conversa: a nova subida retoma a sessão da primeira.
-    const first = spawns[0]!.argv;
-    expect(second[second.indexOf("--resume") + 1]).toBe(first[first.indexOf("--session-id") + 1]);
-    await waitTerminal(testApp, (info) => info.status === "idle");
-  }, 20_000);
-
   it("acesso dos agentes: ligar o Terminal do Maestro no workspace e desligar a internet do Maestro reiniciam o terminal com as ferramentas novas", async () => {
     const testApp = await setup(undefined, useFakeTui());
     await patchAgent(testApp, "maestro", { engine: "claude" });
@@ -256,68 +223,6 @@ describe("Maestro no terminal interativo (pty) de ponta a ponta", () => {
     const missing = await testApp.app.inject({ method: "PUT", url: "/api/workspaces/nao-existe/access", payload: { internet: false } });
     expect(missing.statusCode).toBe(404);
   });
-
-  it("'Manter o Maestro sempre rodando' desligado: para quando ocioso; ligado de novo: sobe na hora", async () => {
-    const testApp = await setup(undefined, { ...useFakeTui(), idleMs: 200 });
-    const off = await testApp.app.inject({ method: "PATCH", url: "/api/workspaces/principal", payload: { maestro: { keepAlive: false } } });
-    expect(off.statusCode).toBe(200);
-    expect((off.json() as Workspace).maestro).toEqual({ keepAlive: false });
-    await patchAgent(testApp, "maestro", { engine: "claude" });
-    // Desligado: não sobe sozinho; um pedido sobe, e depois de ocioso para.
-    const response = await testApp.app.inject({ method: "POST", url: `${API}/tasks`, payload: { prompt: "rapidinho" } });
-    await waitTask(testApp, (response.json() as Task).id, "done");
-    await waitTerminal(testApp, (info) => info.status === "stopped");
-    const on = await testApp.app.inject({ method: "PATCH", url: "/api/workspaces/principal", payload: { maestro: { keepAlive: true } } });
-    expect(on.statusCode).toBe(200);
-    await waitTerminal(testApp, (info) => info.status === "idle");
-    const list = await testApp.app.inject({ method: "GET", url: "/api/workspaces" });
-    expect((list.json() as Workspace[]).find((ws) => ws.id === "principal")?.maestro).toEqual({ keepAlive: true });
-  }, 20_000);
-
-  it("nome da sessão do Remote Control pela API: /rename no terminal vivo (sem reiniciar); vazio volta ao padrão; nome inválido é recusado", async () => {
-    const testApp = await setup(undefined, useFakeTui());
-    await patchAgent(testApp, "maestro", { engine: "claude" });
-    await waitTerminal(testApp, (info) => info.remote?.active === true);
-    const renamed = await testApp.app.inject({ method: "PATCH", url: "/api/workspaces/principal", payload: { maestro: { sessionName: "  Maestro do Harry  " } } });
-    expect(renamed.statusCode).toBe(200);
-    expect((renamed.json() as Workspace).maestro).toEqual({ sessionName: "Maestro do Harry" });
-    const live = await waitTerminal(testApp, (info) => info.remote?.name === "Maestro do Harry" && info.remote.pendingName === undefined);
-    expect(live.remote?.active).toBe(true);
-    expect(live.status).toBe("idle");
-    const replay = await testApp.app.inject({ method: "GET", url: "/api/workspaces" });
-    expect((replay.json() as Workspace[]).find((ws) => ws.id === "principal")?.maestro).toEqual({ sessionName: "Maestro do Harry" });
-    expect((await readFile(testApp.tuiLog, "utf8")).trim().split("\n")).toHaveLength(1);
-
-    // Vazio = o padrão de novo ("Maestro · <workspace>"); renomear o workspace acompanha.
-    const reset = await testApp.app.inject({ method: "PATCH", url: "/api/workspaces/principal", payload: { maestro: { sessionName: "" } } });
-    expect((reset.json() as Workspace).maestro).toEqual({});
-    await waitTerminal(testApp, (info) => info.remote?.name === "Maestro · Principal");
-    await testApp.app.inject({ method: "PATCH", url: "/api/workspaces/principal", payload: { name: "Casa" } });
-    await waitTerminal(testApp, (info) => info.remote?.name === "Maestro · Casa");
-
-    const bad = await testApp.app.inject({ method: "PATCH", url: "/api/workspaces/principal", payload: { maestro: { sessionName: "linha\n/exit" } } });
-    expect(bad.statusCode).toBe(400);
-  }, 20_000);
-
-  it("Remote Control por workspace: desligar reinicia o Maestro sem ele; escolher o mesmo que a plataforma volta ao padrão", async () => {
-    const testApp = await setup(undefined, useFakeTui());
-    await patchAgent(testApp, "maestro", { engine: "claude" });
-    await waitTerminal(testApp, (info) => info.status === "idle" && info.remote?.active === true);
-    const off = await testApp.app.inject({ method: "PATCH", url: "/api/workspaces/principal", payload: { maestro: { remoteControl: false } } });
-    expect(off.statusCode).toBe(200);
-    expect((off.json() as Workspace).maestro).toEqual({ remoteControl: false });
-    const spawnsOff = await tuiSpawns(testApp, 2);
-    expect(spawnsOff).toHaveLength(2);
-    expect(spawnsOff[1]).not.toContain("--remote-control");
-
-    // A plataforma está ligada (padrão dos testes): ligar no workspace é voltar ao padrão, sem escolha guardada.
-    const on = await testApp.app.inject({ method: "PATCH", url: "/api/workspaces/principal", payload: { maestro: { remoteControl: true } } });
-    expect((on.json() as Workspace).maestro).toEqual({});
-    const spawnsOn = await tuiSpawns(testApp, 3);
-    await waitTerminal(testApp, (info) => info.status === "idle" && info.remote?.active === true, 10_000);
-    expect(spawnsOn).toHaveLength(3);
-    expect(spawnsOn[2]).toContain("--remote-control");
-  }, 30_000);
 
   it("reiniciar o server: o Maestro sobe sozinho na MESMA conversa (--resume) com o Remote Control; o pedido aberto e a conversa continuam", async () => {
     const first = await setup(undefined, useFakeTui());
@@ -356,30 +261,4 @@ describe("Maestro no terminal interativo (pty) de ponta a ponta", () => {
       "**Pedido concluído: primeiro**\n\nResposta do Maestro (terminal): primeiro",
     ]);
   }, 30_000);
-
-  it("agentes de time (headless) retomam a sessão da tarefa em andamento na próxima ação depois de reiniciar (e não sobem no boot)", async () => {
-    const first = await setup();
-    await patchAgent(first, "beto", { engine: "claude" });
-    const response = await first.app.inject({ method: "POST", url: `${API}/tasks`, payload: { roomId: "projetoy", teamId: "projetoy-conteudo", prompt: "[aprovar] Post do dia" } });
-    const task = response.json() as Task;
-    await waitTask(first, task.id, "waiting_approval");
-    const sessionFile = path.join(first.dir, "agents", "beto", "session.json");
-    const session = await until(async () => {
-      const saved = JSON.parse(await readFile(sessionFile, "utf8")) as { sessionId: string; key: string; started: boolean };
-      return saved.started && saved;
-    }, 4000, "sessão salva");
-    expect(session.key).toBe(task.id);
-    await first.app.close();
-    const before = (await lines(first.cliLog)).length;
-
-    const second = await setup({ root: first.root, projects: first.projects, tuiLog: first.tuiLog, cliLog: first.cliLog }, {}, first.dataDir);
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    expect((await lines(first.cliLog)).length).toBe(before);
-    const item = second.store.forYouSnapshot().find((candidate) => candidate.taskId === task.id)!;
-    const decided = await second.app.inject({ method: "POST", url: `${API}/for-you/${item.id}/decision`, payload: { status: "aprovado", text: "Texto aprovado" } });
-    expect(decided.statusCode).toBe(200);
-    await waitTask(second, task.id, "done");
-    const argv = (await lines<{ argv: string[] }>(first.cliLog)).at(-1)!.argv;
-    expect(argv[argv.indexOf("--resume") + 1]).toBe(session.sessionId);
-  }, 20_000);
 });

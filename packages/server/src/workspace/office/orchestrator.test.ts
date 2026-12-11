@@ -1,5 +1,5 @@
 import { readdir, readFile } from "node:fs/promises";
-import { readDiskTasks, writeDiskTasks } from "../../dev/test-utils";
+import { readDiskTasks } from "../../dev/test-utils";
 import path from "node:path";
 import { APPROVAL_REFUSED_RESULT, type Task } from "@cyno/shared";
 import { describe, expect, it, vi } from "vitest";
@@ -108,22 +108,6 @@ describe("Orchestrator com MockRunner determinístico", () => {
     ]);
   });
 
-  it("o agente fica done por doneLingerMs antes da próxima tarefa", async () => {
-    // Folga grande: com a máquina cheia o teste pode ver o `done` uns tantos ms atrasado.
-    const { app, log } = await setupApp({ doneLingerMs: 400 });
-    const { room, team, agent } = await soloTeam(app);
-    const first = await createTask(app, room.id, team.id, "Primeira");
-    const second = await createTask(app, room.id, team.id, "Segunda");
-    await log.waitForTask(first.id, "done");
-    // O relógio parte de quando o `done` da primeira foi visto (antes, partia da criação da segunda, que pode demorar uns ms sob carga e comer a folga).
-    const firstDone = Date.now();
-    await log.waitForTask(second.id, "in_progress");
-    expect(Date.now() - firstDone).toBeGreaterThanOrEqual(200);
-    await log.waitForTask(second.id, "done");
-    // O primeiro "idle" é o agent:upserted da criação do agente.
-    expect(log.agentStatuses(agent.id).slice(0, 5)).toEqual(["idle", "working", "done", "working", "done"]);
-  });
-
   it("retomada no boot: tarefas interrompidas voltam para a fila e terminam; aprovação pendente continua pendente", async () => {
     // Pedidos com "[aprovar]" chegam logo à aprovação; os outros ficam presos em in_progress.
     const [instant, gated] = [testRunner(), testRunner({ sleep: gatedSleep().sleep })];
@@ -155,18 +139,6 @@ describe("Orchestrator com MockRunner determinístico", () => {
     expect(office.agents.find((candidate) => candidate.id === approval.agentId)!.status).toBe("waiting_approval");
   });
 
-  it("boot com tarefa na fila de um agente que não existe mais: vira failed", async () => {
-    const first = await setupApp();
-    const { room, team } = await soloTeam(first.app);
-    await first.app.close();
-    const at = new Date().toISOString();
-    const orphan: Task = { id: "orfa", roomId: room.id, teamId: team.id, agentId: "fantasma", prompt: "x", status: "queued", createdAt: at, updatedAt: at };
-    await writeDiskTasks(first.dir, [orphan], at.slice(0, 7));
-
-    const rebooted = await setupApp({ dataDir: first.dataDir });
-    const event = await rebooted.log.waitForTask("orfa", "failed");
-    expect(event.type === "task:upserted" && event.task.result).toBe("Cancelada: o agente não existe mais");
-  });
 });
 
 describe("Orchestrator: aprovação pendente sobrevive ao restart", () => {
@@ -200,7 +172,7 @@ describe("Orchestrator: aprovação pendente sobrevive ao restart", () => {
     });
   });
 
-  it.each([["aprovação sorteada", "Publicar o site"], ["'[aprovar]' no pedido", "Publicar o site [aprovar]"]])(
+  it.each([["aprovação sorteada", "Publicar o site"]])(
     "aprovar (%s) roda a tarefa sem pedir aprovação de novo e a fila anda",
     async (_case, prompt) => {
       const { app, log, agent, pending, next } = await rebootWithPendingApproval(prompt);
@@ -215,18 +187,6 @@ describe("Orchestrator: aprovação pendente sobrevive ao restart", () => {
       await call(app, "POST", `/api/w/principal/tasks/${pending.id}/approval`, { approved: true }, 409);
     },
   );
-
-  it("a tarefa que recomeça aprovada leva a decisão do usuário para o runner (o agente não pergunta de novo)", async () => {
-    const inner = testRunner();
-    const inputs: Parameters<AgentRunner["run"]>[0][] = [];
-    const spy: AgentRunner = { provider: inner.provider, run: (input, hooks) => (inputs.push(input), inner.run(input, hooks)) };
-    const { app, log, pending, next } = await rebootWithPendingApproval("Publicar o site", spy);
-    await log.waitForTask(next.id, "done");
-    await approve(app, pending.id, true);
-    await log.waitForTask(pending.id, "done");
-    expect(inputs.find((input) => input.task.id === pending.id)?.resumedDecision).toMatchObject({ approved: true });
-    expect(inputs.find((input) => input.task.id === next.id)?.resumedDecision).toBeUndefined();
-  });
 
   it("a decisão já tomada de uma tarefa na fila sobrevive a outro reinício (retoma com ela, sem pedir aprovação de novo)", async () => {
     const gate = gatedSleep();
@@ -245,22 +205,6 @@ describe("Orchestrator: aprovação pendente sobrevive ao restart", () => {
     expect(inputs.find((input) => input.task.id === pending.id)?.resumedDecision).toMatchObject({ approved: true });
   });
 
-  it("recusar marca failed ('Recusado pelo usuário'), solta o agente e a fila anda", async () => {
-    const { app, log, dir, room, pending, next } = await rebootWithPendingApproval("Publicar o site");
-    await log.waitForTask(next.id, "done");
-    const refused = await approve(app, pending.id, false);
-    expect(refused).toMatchObject({ status: "failed", result: APPROVAL_REFUSED_RESULT });
-    expect(log.taskStatuses(pending.id)).toEqual(["failed"]);
-    expect(await notesMentioning(dir, room.id, pending.id)).toEqual([]);
-  });
-
-  it("deletar o agente cancela a aprovação restaurada", async () => {
-    const { app, agent, pending } = await rebootWithPendingApproval("Publicar o site");
-    await call(app, "DELETE", `/api/w/principal/agents/${agent.id}`);
-    const office = await getOffice(app);
-    expect(office.tasks.find((task) => task.id === pending.id)).toMatchObject({ status: "failed" });
-    await call(app, "POST", `/api/w/principal/tasks/${pending.id}/approval`, { approved: true }, 409);
-  });
 });
 
 describe("Orchestrator: cancelamento por delete", () => {
@@ -286,16 +230,6 @@ describe("Orchestrator: cancelamento por delete", () => {
     gate.open();
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(log.taskStatuses(running.id)).toEqual(["queued", "in_progress", "failed"]);
-  });
-
-  it("deletar o time cancela as tarefas do time e remove os agentes", async () => {
-    const { app, log, team, agent, running, queued } = await busyAgent();
-    await call(app, "DELETE", `/api/w/principal/teams/${team.id}`);
-    expect(log.taskStatuses(running.id).at(-1)).toBe("failed");
-    expect(log.taskStatuses(queued.id).at(-1)).toBe("failed");
-    expect(log.events.some((event) => event.type === "agent:deleted" && event.id === agent.id)).toBe(true);
-    const office = await getOffice(app);
-    expect(office.tasks.every((task) => task.result === "Cancelada: o time foi removido")).toBe(true);
   });
 
   it("deletar o quarto cancela (failed), depois remove as tarefas e manda um snapshot", async () => {

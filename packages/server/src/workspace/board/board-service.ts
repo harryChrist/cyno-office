@@ -33,6 +33,8 @@ export type BoardServiceDeps = {
   publish: (event: ServerEvent) => void;
   log: Pick<FastifyBaseLogger, "warn" | "error">;
   now: () => Date;
+  /** Tetos de tamanho e quantidade (padrão: BOARD_LIMITS; os testes passam tetos pequenos). */
+  limits?: Partial<Pick<typeof BOARD_LIMITS, "max" | "pageBytes" | "dataBytes">>;
 };
 
 /** O que `create` e `savePage` aceitam (tudo texto já validado em tipo pelo chamador). */
@@ -49,7 +51,11 @@ const mb = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 export class BoardService {
   private items: Board[] = [];
 
-  constructor(private readonly deps: BoardServiceDeps) {}
+  private readonly limits: Pick<typeof BOARD_LIMITS, "max" | "pageBytes" | "dataBytes">;
+
+  constructor(private readonly deps: BoardServiceDeps) {
+    this.limits = { max: BOARD_LIMITS.max, pageBytes: BOARD_LIMITS.pageBytes, dataBytes: BOARD_LIMITS.dataBytes, ...deps.limits };
+  }
 
   /** Lê o índice do disco (ausente = nenhum quadro). Chamar uma vez ao abrir o workspace. */
   async load(): Promise<void> {
@@ -107,7 +113,7 @@ export class BoardService {
     return this.run(async () => {
       this.checkText(input);
       this.checkPage(input.html);
-      if (this.items.length >= BOARD_LIMITS.max) throw new BoardToolError(`This workspace already has ${BOARD_LIMITS.max} boards (the maximum). Update an existing one (board_list) instead of creating another.`);
+      if (this.items.length >= this.limits.max) throw new BoardToolError(`This workspace already has ${this.limits.max} boards (the maximum). Update an existing one (board_list) instead of creating another.`);
       const now = this.deps.now().toISOString();
       const id = nextBoardId(this.items);
       const dir = this.deps.boardDir(id);
@@ -238,13 +244,13 @@ export class BoardService {
   private checkPage(html: string): void {
     const bytes = Buffer.byteLength(html);
     if (bytes === 0 || !html.trim()) throw new BoardToolError("The page HTML is empty.");
-    if (bytes > BOARD_LIMITS.pageBytes) throw new BoardToolError(`The page is too large (${mb(bytes)}; max ${mb(BOARD_LIMITS.pageBytes)}). Keep data out of the HTML: put it in the board data and read it with Quadro.data.`);
+    if (bytes > this.limits.pageBytes) throw new BoardToolError(`The page is too large (${mb(bytes)}; max ${mb(this.limits.pageBytes)}). Keep data out of the HTML: put it in the board data and read it with Quadro.data.`);
   }
 
   /** Texto JSON -> JSON compacto (erro claro se inválido ou grande demais). */
   private parseData(text: string): string {
     const bytes = Buffer.byteLength(text);
-    if (bytes > BOARD_LIMITS.dataBytes * 2) throw new BoardToolError(`The data is too large (${mb(bytes)}; max ${mb(BOARD_LIMITS.dataBytes)} once compact). Trim it or split it across boards.`);
+    if (bytes > this.limits.dataBytes * 2) throw new BoardToolError(`The data is too large (${mb(bytes)}; max ${mb(this.limits.dataBytes)} once compact). Trim it or split it across boards.`);
     let value: unknown;
     try {
       value = JSON.parse(text);
@@ -257,7 +263,7 @@ export class BoardService {
   private compact(value: unknown): string {
     const text = JSON.stringify(value === undefined ? null : value);
     const bytes = Buffer.byteLength(text);
-    if (bytes > BOARD_LIMITS.dataBytes) throw new BoardToolError(`The data is too large (${mb(bytes)}; max ${mb(BOARD_LIMITS.dataBytes)}). Trim it or split it across boards.`);
+    if (bytes > this.limits.dataBytes) throw new BoardToolError(`The data is too large (${mb(bytes)}; max ${mb(this.limits.dataBytes)}). Trim it or split it across boards.`);
     return text;
   }
 

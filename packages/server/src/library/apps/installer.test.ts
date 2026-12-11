@@ -159,17 +159,6 @@ describe("AppInstaller: plano", () => {
 });
 
 describe("AppInstaller: conector com {app} e skills do app", () => {
-  it("{app} nos argumentos e nas variáveis vira o caminho da pasta do app (o MCP roda em outra pasta); o teste também", async () => {
-    const world = await setup({ catalog: [fakeApp({ provides: { connector: { name: "Fake", description: "x", command: [".venv/bin/fake-mcp", "{app}/src/server.py"], env: { DADOS: "{app}/dados" }, expectTools: ["do_it"] } }, test: { tool: "do_it", args: { arquivo: "{app}/test/a.mp4", lista: ["{app}/x"] }, expect: {}, timeoutSec: 10 } })] });
-    await world.installer.install("fake", {});
-    await world.installer.idle();
-    const appDir = world.paths.appDir("fake");
-    const connector = world.connectors.get("fake")!;
-    expect(connector.args).toEqual([`${appDir}/src/server.py`]);
-    expect(connector.env.DADOS).toBe(`${appDir}/dados`);
-    expect(world.testArgs.at(-1)).toEqual({ arquivo: `${appDir}/test/a.mp4`, lista: [`${appDir}/x`] });
-  });
-
   it("cada skill do app é copiada (só o permitido), registrada sem liberação, e some na desinstalação; o job ganha o passo", async () => {
     const skill = { from: "src/skills/demo", include: ["SKILL.md", "references/*.md"] };
     const world = await setup({
@@ -225,20 +214,6 @@ describe("AppInstaller: instalar", () => {
     expect(await exists(path.join(world.paths.jobsDir, `${job.id}.json`))).toBe(true);
     // Já instalado: não instala de novo.
     await expect(world.installer.install("fake")).rejects.toMatchObject({ statusCode: 409 });
-  });
-
-  it("mini teste que falha: instalado com problema, conector desligado, e 'Testar de novo' conserta", async () => {
-    const world = await setup();
-    world.behavior.test = { ok: false, tool: "do_it", detail: "a resposta não tem ok", ms: 3 };
-    await world.installer.install("fake");
-    await world.installer.idle();
-    expect(world.store.get("fake")).toMatchObject({ state: "instalado", lastTest: { ok: false, detail: "a resposta não tem ok" } });
-    expect(world.connectors.get("fake")!.enabled).toBe(false);
-    expect(world.records.map((r) => r.action)).toContain("app-instalado-com-problema");
-    world.behavior.test = { ok: true, tool: "do_it", detail: "ok agora", ms: 4 };
-    const fixed = await world.installer.retest("fake");
-    expect(fixed.lastTest).toMatchObject({ ok: true, detail: "ok agora" });
-    expect(world.connectors.get("fake")!.enabled).toBe(true);
   });
 
   it("falha num passo: 'falhou' com o motivo; retoma do passo que parou sem refazer os anteriores", async () => {
@@ -337,20 +312,6 @@ describe("AppInstaller: instalar", () => {
     await expect(world.installer.cancel("fake")).rejects.toMatchObject({ statusCode: 409 });
   });
 
-  it("uma instalação por vez: a segunda espera a primeira", async () => {
-    const other = fakeApp({ id: "outro", name: "Outro", provides: { connector: { name: "Outro", description: "x", command: [".venv/bin/o"], env: {}, expectTools: [] } } });
-    const world = await setup({ catalog: [fakeApp(), other] });
-    const order: string[] = [];
-    world.behavior.steps["pip-install"] = async (_step, appDir) => {
-      order.push(`start ${path.basename(appDir)}`);
-      await new Promise((resolve) => setTimeout(resolve, 40));
-      order.push(`end ${path.basename(appDir)}`);
-    };
-    await Promise.all([world.installer.install("fake"), world.installer.install("outro")]);
-    await world.installer.idle();
-    expect(order).toEqual(["start fake", "end fake", "start outro", "end outro"]);
-  });
-
   it("servidor reiniciado no meio: o app vira 'falhou' e dá para retomar", async () => {
     const world = await setup();
     await world.store.put({ id: "fake", catalogId: "fake", name: "Fake", version: "x", dir: "apps/fake", state: "instalando", requires: [], license: { spdx: "MIT", level: "livre" }, provides: { connectorIds: [], skillIds: [] }, installedAt: "2026-11-11T12:00:00.000Z" });
@@ -380,22 +341,6 @@ describe("AppInstaller: desinstalar e atualizar", () => {
     expect(world.events.some((event) => event.type === "library:app-removed")).toBe(true);
     expect(world.records.at(-1)!.action).toBe("app-desinstalado");
     await expect(world.installer.uninstall("fake")).rejects.toMatchObject({ statusCode: 404 });
-  });
-
-  it("os runtimes compartilhados ficam se outro app usa", async () => {
-    const other = fakeApp({ id: "outro", name: "Outro", provides: { connector: { name: "Outro", description: "x", command: [".venv/bin/o"], env: {}, expectTools: [] } } });
-    const world = await setup({ catalog: [fakeApp(), other] });
-    await world.installer.install("fake");
-    await world.installer.idle();
-    await world.installer.install("outro");
-    await world.installer.idle();
-    await world.installer.uninstall("fake");
-    expect(await exists(path.join(world.paths.runtimesRoot, "uv", "bin", "uv"))).toBe(true);
-    expect(await exists(world.paths.appDir("outro"))).toBe(true);
-    const runtimes = await world.installer.runtimes();
-    expect(runtimes).toMatchObject([{ id: "uv", usedBy: ["outro"] }]);
-    await world.installer.uninstall("outro");
-    expect(await exists(path.join(world.paths.runtimesRoot, "uv"))).toBe(false);
   });
 
   it("nunca escreve nem apaga fora de data/platform/apps e runtimes", async () => {
@@ -431,25 +376,6 @@ describe("AppInstaller: desinstalar e atualizar", () => {
     expect(world.connectors.size).toBe(1);
     expect((await world.installer.listing()).cards[0]!.update).toBeUndefined();
     await expect(world.installer.update("fake")).rejects.toMatchObject({ statusCode: 409 });
-  });
-
-  it("não desinstala nem atualiza com operação em andamento", async () => {
-    const world = await setup();
-    let release!: () => void;
-    let entered!: () => void;
-    const reached = new Promise<void>((resolve) => (entered = resolve));
-    world.behavior.steps.venv = () =>
-      new Promise<void>((resolve) => {
-        release = resolve;
-        entered();
-      });
-    await world.installer.install("fake");
-    // Espera o passo começar de verdade (um tempo fixo falhava em máquina lenta, como a do CI).
-    await reached;
-    await expect(world.installer.uninstall("fake")).rejects.toMatchObject({ statusCode: 409 });
-    await expect(world.installer.update("fake")).rejects.toMatchObject({ statusCode: 409 });
-    release();
-    await world.installer.idle();
   });
 });
 

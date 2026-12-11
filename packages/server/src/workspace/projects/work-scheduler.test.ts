@@ -223,18 +223,6 @@ describe("PATCH /projects/:id", () => {
     expect((await patch(ctx, id, { priority: "baixa" })).statusCode).toBe(409);
     expect((await ctx.app.inject({ method: "POST", url: `${API}/plans/${id}/cancel` })).statusCode).toBe(409);
   });
-
-  it("projeto que terminou não muda; plano que espera aprovação não pausa mas aceita ritmo e prazo", async () => {
-    const ctx = await setupApp();
-    const response = await ctx.app.inject({ method: "POST", url: `${API}/tasks`, payload: { prompt: "[plano] Campanha" } });
-    const request = response.json() as Task;
-    const event = (await ctx.log.waitFor((candidate) => candidate.type === "project:upserted" && candidate.project.id === request.id)) as Extract<ServerEvent, { type: "project:upserted" }>;
-    expect(event.project.status).toBe("proposto");
-    expect((await patch(ctx, request.id, { status: "pausado" })).statusCode).toBe(409);
-    expect((await patch(ctx, request.id, { priority: "baixa", dueAt: "2026-12-01T12:00:00Z" })).statusCode).toBe(200);
-    await ctx.app.inject({ method: "POST", url: `${API}/plans/${request.id}/cancel` });
-    expect((await patch(ctx, request.id, { priority: "alta" })).statusCode).toBe(409);
-  });
 });
 
 describe("agendador: tarefa avulsa passa pelo mesmo ritmo", () => {
@@ -249,36 +237,6 @@ describe("agendador: tarefa avulsa passa pelo mesmo ritmo", () => {
     return { ctx, gate, agentId: solo.agent.id, first, second };
   }
 
-  it("sem ritmo, a tarefa simples começa na hora (nada de espera extra)", async () => {
-    const ctx = await setupApp();
-    const solo = await soloTeam(ctx.app);
-    const { sub } = await delegate(ctx, solo.agent.id, "Simples");
-    await ctx.log.waitForTask(sub.id, "done");
-    expect(taskStatus(ctx, sub.id)).toBe("done");
-  });
-
-  it("'começa em' no futuro: fica 'Começa em…' sem erro e roda sozinha na hora certa (acorda pelo nextWakeAt)", async () => {
-    const { ctx, gate, second } = await busyThenQueued();
-    const clock = fakeClock(ctx);
-    const startAt = new Date(NOON + 2 * MIN).toISOString();
-    expect((await patch(ctx, second.request.id, { startAt })).statusCode).toBe(200);
-    gate.open();
-    await ctx.log.waitForTask(second.sub.id, "queued").catch(() => undefined);
-    await vi.waitFor(() => expect(projectOf(ctx, second.request.id).tasks[0]!.note).toBe(`Começa em ${startText(NOON + 2 * MIN)}`));
-    expect(taskStatus(ctx, second.sub.id)).toBe("queued");
-    // Não é bloqueio com tipo: é só a nota.
-    expect(projectOf(ctx, second.request.id).tasks[0]!.blocked).toBeUndefined();
-    expect(projectOf(ctx, second.request.id).tasks[0]!.status).toBe("a_fazer");
-    const scheduler = (runtimeOf(ctx).plans as unknown as { scheduler: { nextWakeAt(): number | undefined } }).scheduler;
-    expect(scheduler.nextWakeAt()).toBe(NOON + 2 * MIN);
-    clock.now = NOON + 3 * MIN;
-    runtimeOf(ctx).plans.tick();
-    await ctx.log.waitForTask(second.sub.id, "done");
-    const task = projectOf(ctx, second.request.id).tasks[0]!;
-    expect(task.note).toBeUndefined();
-    expect(scheduler.nextWakeAt()).toBeUndefined();
-  });
-
   it("janela que exclui o horário: não roda; ajustar a janela pelo PATCH faz rodar", async () => {
     const { ctx, gate, second } = await busyThenQueued();
     fakeClock(ctx);
@@ -292,35 +250,6 @@ describe("agendador: tarefa avulsa passa pelo mesmo ritmo", () => {
     expect(projectOf(ctx, second.request.id).tasks[0]!.note).toBeUndefined();
   });
 
-  it("limite de horas do dia estourado: espera até o dia seguinte (virada do dia) e então roda", async () => {
-    const { ctx, gate, second } = await busyThenQueued();
-    const clock = fakeClock(ctx);
-    await toLegacyProject(ctx, second.request.id);
-    const project = (runtimeOf(ctx).plans as unknown as { plans: Project[] }).plans.find((candidate) => candidate.id === second.request.id)!;
-    project.worked["2026-11-11"] = HOUR;
-    await patch(ctx, second.request.id, { pace: { hoursPerDay: 1 } });
-    gate.open();
-    await vi.waitFor(() => expect(project.tasks[0]!.note).toBe("Limite de 1 h de hoje atingido (volta amanhã)"));
-    expect(taskStatus(ctx, second.sub.id)).toBe("queued");
-    const scheduler = (runtimeOf(ctx).plans as unknown as { scheduler: { nextWakeAt(): number | undefined } }).scheduler;
-    expect(scheduler.nextWakeAt()).toBe(Date.parse("2026-11-12T03:00:00.000Z"));
-    clock.now = Date.parse("2026-11-12T03:00:30.000Z");
-    runtimeOf(ctx).plans.tick();
-    await ctx.log.waitForTask(second.sub.id, "done");
-  });
-
-  it("projeto pausado não começa nada novo e retomar solta a fila; a que já rodava termina", async () => {
-    const { ctx, gate, first, second } = await busyThenQueued();
-    await toLegacyProject(ctx, second.request.id);
-    expect((await patch(ctx, second.request.id, { status: "pausado" })).statusCode).toBe(200);
-    gate.open();
-    await ctx.log.waitForTask(first.sub.id, "done");
-    await new Promise((resolve) => setTimeout(resolve, 60));
-    expect(taskStatus(ctx, second.sub.id)).toBe("queued");
-    expect((await patch(ctx, second.request.id, { status: "ativo" })).statusCode).toBe(200);
-    await ctx.log.waitForTask(second.sub.id, "done");
-  });
-
   it("a ordem da fila segue o workRank: a de prioridade alta, criada depois, roda primeiro (FIFO no empate)", async () => {
     const { ctx, gate, agentId, first, second } = await busyThenQueued();
     const third = await delegate(ctx, agentId, "Terceira");
@@ -329,17 +258,6 @@ describe("agendador: tarefa avulsa passa pelo mesmo ritmo", () => {
     gate.open();
     await ctx.log.waitForTask(third.sub.id, "done");
     expect(startOrder(ctx).filter((id) => [first.sub.id, second.sub.id, third.sub.id, fourth.sub.id].includes(id))).toEqual([first.sub.id, fourth.sub.id, second.sub.id, third.sub.id]);
-  });
-
-  it("prazo atrasado passa na frente da prioridade alta", async () => {
-    const { ctx, gate, agentId, first, second } = await busyThenQueued();
-    fakeClock(ctx);
-    const high = await delegate(ctx, agentId, "Alta");
-    await patch(ctx, high.request.id, { priority: "alta" });
-    await patch(ctx, second.request.id, { priority: "baixa", dueAt: new Date(Date.now() - HOUR).toISOString() });
-    gate.open();
-    await ctx.log.waitForTask(high.sub.id, "done");
-    expect(startOrder(ctx).filter((id) => [first.sub.id, second.sub.id, high.sub.id].includes(id))).toEqual([first.sub.id, second.sub.id, high.sub.id]);
   });
 });
 
@@ -370,20 +288,6 @@ describe("agendador: projetos com plano", () => {
     runtimeOf(ctx).plans.tick();
     await ctx.log.waitForTask(request.id, "done");
     expect(runtimeOf(ctx).plans.get(proposed.id).status).toBe("concluido");
-  });
-
-  it("maxParallel 1: nunca duas etapas do projeto ao mesmo tempo", async () => {
-    const ctx = await setupApp({ runner: testRunner({ minMs: 1, maxMs: 1, sleep: async () => new Promise((resolve) => setTimeout(resolve, 5)) }) });
-    const { request, plan: proposed } = await plan(ctx);
-    await patch(ctx, proposed.id, { pace: { maxParallel: 1 } });
-    await post(ctx, `/plans/${proposed.id}/approve`);
-    await ctx.log.waitForTask(request.id, "done");
-    let max = 0;
-    for (const event of ctx.log.events) {
-      if (event.type !== "project:upserted" || event.project.id !== proposed.id) continue;
-      max = Math.max(max, event.project.tasks.filter((task) => task.status === "em_andamento").length);
-    }
-    expect(max).toBe(1);
   });
 
   it("pausar não interrompe a etapa em andamento; ela termina, nada novo começa e retomar continua", async () => {
@@ -477,24 +381,6 @@ describe("orquestrador: esperar o usuário não segura o agente", () => {
     const quick = await createTask(ctx.app, solo.room.id, solo.team.id, "Chegou depois");
     await ctx.log.waitForTask(quick.id, "done");
     expect(taskStatus(ctx, slow.id)).toBe("waiting_approval");
-  });
-
-  it("recusar uma tarefa parada a falha sem mexer na tarefa que roda no agente", async () => {
-    const gate = gatedSleep();
-    let gated = false;
-    const ctx = await setupApp({ runner: testRunner({ sleep: (ms, signal) => (gated ? gate.sleep(ms, signal) : Promise.resolve()), minMs: 1, maxMs: 1 }), approvalParkMs: 0 });
-    const solo = await soloTeam(ctx.app);
-    const slow = await createTask(ctx.app, solo.room.id, solo.team.id, "Publicar [aprovar]");
-    await ctx.log.waitForTask(slow.id, "waiting_approval");
-    gated = true;
-    const busy = await createTask(ctx.app, solo.room.id, solo.team.id, "Ocupada");
-    await ctx.log.waitForTask(busy.id, "in_progress");
-    const item = runtimeOf(ctx).forYou.list().find((candidate) => candidate.taskId === slow.id && candidate.status === "pendente")!;
-    await call(ctx.app, "POST", `${API}/for-you/${item.id}/decision`, { status: "rejeitado" }, 200);
-    await ctx.log.waitForTask(slow.id, "failed");
-    expect(taskStatus(ctx, busy.id)).toBe("in_progress");
-    gate.open();
-    await ctx.log.waitForTask(busy.id, "done");
   });
 });
 

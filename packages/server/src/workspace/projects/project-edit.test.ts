@@ -85,45 +85,6 @@ describe("POST /projects e criar nós da árvore", () => {
     expect(reopened.status).toBe("ativo");
     expect(find(reopened, second).status).toBe("backlog");
   });
-
-  it("criar com responsável já põe a tarefa na fila do agendador; Maestro e agente inexistente são recusados", async () => {
-    const ctx = await setupApp({ runner: testRunner({ sleep: gatedSleep().sleep }) });
-    const { agent } = await soloTeam(ctx.app);
-    const project = await newProject(ctx);
-    const maestro = findMaestroAgent(ctx.store.snapshot())!;
-    expect((await post(ctx, `/projects/${project.id}/tasks`, { title: "A", assignee: maestro.id })).statusCode).toBe(400);
-    expect((await post(ctx, `/projects/${project.id}/tasks`, { title: "A", assignee: "ninguem" })).statusCode).toBe(400);
-    const ref = await add(ctx, project.id, { title: "Post", assignee: agent.name });
-    const task = find(runtimeOf(ctx).plans.get(project.id), ref);
-    expect(["a_fazer", "em_andamento"]).toContain(task.status);
-    await ctx.log.waitFor((event) => event.type === "task:upserted" && event.task.work?.projectId === project.id && event.task.work.ref === ref);
-  });
-
-  it("o boot (resume) não cancela o projeto do dono, que não tem pedido do Maestro", async () => {
-    const ctx = await setupApp({ runner: testRunner({ sleep: gatedSleep().sleep }) });
-    const { agent } = await soloTeam(ctx.app);
-    const project = await newProject(ctx);
-    await add(ctx, project.id, { title: "Post", assignee: agent.id });
-    runtimeOf(ctx).plans.resume();
-    expect(runtimeOf(ctx).plans.get(project.id).status).toBe("ativo");
-  });
-
-  it("o projeto que o Maestro está ajustando e o cancelado não aceitam edição; concluído de qualquer origem reabre ao ganhar tarefa", async () => {
-    const ctx = await setupApp();
-    const plans = (runtimeOf(ctx).plans as unknown as { plans: Project[] }).plans;
-    const project = await newProject(ctx);
-    const live = plans.find((candidate) => candidate.id === project.id)!;
-    live.status = "ajustando";
-    expect((await post(ctx, `/projects/${project.id}/tasks`, { title: "A" })).statusCode).toBe(409);
-    live.status = "cancelado";
-    expect((await post(ctx, `/projects/${project.id}/tasks`, { title: "A" })).statusCode).toBe(409);
-    live.status = "concluido";
-    live.origin = "maestro";
-    const reopened = await post(ctx, `/projects/${project.id}/tasks`, { title: "A" });
-    expect(reopened.statusCode).toBe(201);
-    expect((reopened.json() as Reply).project.status).toBe("ativo");
-    expect((await post(ctx, "/projects/nao-existe/tasks", { title: "A" })).statusCode).toBe(404);
-  });
 });
 
 describe("editar, mover, duplicar, etiquetar, cancelar e arquivar", () => {

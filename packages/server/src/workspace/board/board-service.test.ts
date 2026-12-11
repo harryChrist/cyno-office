@@ -1,10 +1,13 @@
 import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { BOARD_LIMITS, type ServerEvent } from "@cyno/shared";
+import type { ServerEvent } from "@cyno/shared";
 import { afterEach, describe, expect, it } from "vitest";
 import { canSymlink, useTempDirs } from "../../dev/test-utils";
 import { WriteQueue } from "../../store/write-queue";
 import { BoardService, BoardToolError, readBoardInputFile } from "./board-service";
+
+/** Tetos pequenos: testar o "grande demais" sem montar textos do tamanho dos tetos de verdade. */
+const SMALL = { pageBytes: 4 * 1024, dataBytes: 8 * 1024 };
 
 const tempDir = useTempDirs();
 const queues: WriteQueue[] = [];
@@ -26,6 +29,7 @@ async function setup() {
       publish: (event) => events.push(event),
       log: { warn: () => undefined, error: () => undefined },
       now: () => new Date("2026-11-16T12:00:00.000Z"),
+      limits: SMALL,
     });
   return { dir, events, boards: make(), make };
 }
@@ -80,8 +84,8 @@ describe("BoardService", () => {
     await boards.create(base);
     await expect(boards.setData("Q-0001", { text: "{oops" })).rejects.toThrow(/Invalid JSON/);
     await expect(boards.setData("Q-0009", { text: "{}" })).rejects.toThrow(/does not exist/);
-    await expect(boards.setData("Q-0001", { text: `{"a":"${"x".repeat(BOARD_LIMITS.dataBytes + 10)}"}` })).rejects.toThrow(/too large/);
-    await expect(boards.save("Q-0001", { html: "x".repeat(BOARD_LIMITS.pageBytes + 1) })).rejects.toThrow(/page is too large/);
+    await expect(boards.setData("Q-0001", { text: `{"a":"${"x".repeat(SMALL.dataBytes + 10)}"}` })).rejects.toThrow(/too large/);
+    await expect(boards.save("Q-0001", { html: "x".repeat(SMALL.pageBytes + 1) })).rejects.toThrow(/page is too large/);
     await expect(boards.save("Q-0001", { html: "  " })).rejects.toBeInstanceOf(BoardToolError);
     await expect(boards.create({ ...base, title: " " })).rejects.toThrow(/title/);
     expect(await boards.readData("Q-0001")).toBe("{}");

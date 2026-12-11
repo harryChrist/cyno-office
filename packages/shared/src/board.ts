@@ -13,14 +13,15 @@ import { z } from "zod";
 /** Limites (bytes e caracteres). A página e os dados têm teto para não travar a tela. */
 export const BOARD_LIMITS = {
   /** Quadros por workspace. */
-  max: 100,
+  max: 1000,
   title: 120,
   description: 300,
   source: 600,
   /** Página HTML (bytes). */
-  pageBytes: 1024 * 1024,
+  pageBytes: 10 * 1024 * 1024,
   /** Dados JSON (bytes). */
-  dataBytes: 20 * 1024 * 1024,
+  /** Mais que isso não cabe: o servidor lê e valida o JSON inteiro na memória (o Node não monta um texto muito maior de uma vez). */
+  dataBytes: 100 * 1024 * 1024,
 } as const;
 
 export const BOARD_ID_PATTERN = /^Q-\d{4,}$/;

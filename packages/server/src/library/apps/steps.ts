@@ -39,7 +39,7 @@ export const realExec: ExecFn = (file, args, { cwd, env, signal, timeoutMs, onLi
       return;
     }
     // execFile: sem shell, argumentos separados; `timeout` e `signal` matam o processo.
-    const child = nodeExecFile(file, [...args], { cwd, env, signal, timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: 1024 * 1024, encoding: "utf8" }, (error, _stdout, stderr) => {
+    const child = nodeExecFile(file, [...args], { cwd, env, signal, timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: 1024 * 1024, encoding: "utf8", windowsHide: true }, (error, _stdout, stderr) => {
       if (!error) {
         resolve();
         return;

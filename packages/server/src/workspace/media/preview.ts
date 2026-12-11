@@ -41,7 +41,7 @@ export function fitSide(width: number, height: number, side = PREVIEW_SIDE): { w
 
 function run(bin: string, args: string[]): Promise<{ stderr: string; code: number }> {
   return new Promise((resolve) => {
-    execFile(bin, args, { timeout: 30_000, maxBuffer: 4 * 1024 * 1024 }, (error, _stdout, stderr) => {
+    execFile(bin, args, { timeout: 30_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (error, _stdout, stderr) => {
       resolve({ stderr: String(stderr), code: error ? (typeof (error as { code?: unknown }).code === "number" ? (error as { code: number }).code : 1) : 0 });
     });
   });

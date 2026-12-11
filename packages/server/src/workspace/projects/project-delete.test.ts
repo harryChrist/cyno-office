@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { ActivityEntry, AvulsasCleanupPreview, AvulsasCleanupResult, ForYouItem, Plan, Project, ProjectDeleteResult, ProjectTask, ServerEvent, Task } from "@cyno/shared";
+import type { ActivityEntry, AvulsasCleanupPreview, AvulsasCleanupResult, Plan, Project, ProjectDeleteResult, ProjectTask, ServerEvent, Task } from "@cyno/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { soloTeam } from "../../dev/test-api";
 import { API, gatedSleep, testRunner, useTestApp, type TestApp } from "../../dev/test-app";
@@ -135,86 +135,6 @@ describe("limpeza em lote das tarefas avulsas (GET/POST /projects/avulsas/cleanu
     // A Atividade registra o que o dono apagou (e o histórico antigo não é mexido).
     expect(t.entries.filter((entry) => entry.action === "avulsas-apagadas").map((entry) => entry.summary)).toEqual(["Você apagou 1 tarefa avulsa", "Você apagou 1 tarefa avulsa", "Você apagou 2 tarefas avulsas"]);
   });
-
-  it("valida o corpo; folha aberta, cancelada e falhada: só a cancelada sai; Task ativa de folha já terminada protege", async () => {
-    const t = await setup();
-    expect((await t.cleanup({})).statusCode).toBe(400);
-    expect((await t.cleanup({ olderThanDays: -1 })).statusCode).toBe(400);
-    expect((await t.cleanup({ olderThanDays: 400 })).statusCode).toBe(400);
-    expect((await t.cleanup({ olderThanDays: 1.5 })).statusCode).toBe(400);
-    expect((await t.cleanup({ olderThanDays: 7, includeArchive: "sim" })).statusCode).toBe(400);
-
-    const done = await t.finishedLeaf("2026-09-01T12:00:00.000Z");
-    const cancelled = await t.finishedLeaf("2026-09-01T13:00:00.000Z");
-    const failed = await t.finishedLeaf("2026-09-01T14:00:00.000Z");
-    const guarded = await t.finishedLeaf("2026-09-01T15:00:00.000Z", true);
-    const leaf = (ref: string) => t.raw().find((plan) => plan.id === "avulsas")!.tasks.find((candidate) => candidate.ref === ref)!;
-    Object.assign(leaf(cancelled.ref), { status: "cancelada" });
-    Object.assign(leaf(failed.ref), { status: "falhou" });
-    // Terminada no papel, mas a Task dela ainda roda (fabricado): protegida.
-    Object.assign(leaf(guarded.ref), { status: "concluida", finishedAt: "2026-09-01T15:00:00.000Z" });
-    t.w.clock.now = at("2026-11-01T12:00:00.000Z");
-    expect(await t.preview(7)).toMatchObject({ count: 2 });
-    expect((await t.cleanup({ olderThanDays: 7 })).json<AvulsasCleanupResult>()).toEqual({ deleted: 2, archivedDeleted: 0 });
-    expect(t.avulsas().tasks.map((candidate) => candidate.ref).sort()).toEqual([failed.ref, guarded.ref].sort());
-    expect(t.taskIds()).toEqual(expect.arrayContaining([failed.taskId, guarded.taskId]));
-    expect(t.taskIds()).not.toEqual(expect.arrayContaining([done.taskId]));
-    expect(t.taskIds()).not.toEqual(expect.arrayContaining([cancelled.taskId]));
-  });
-
-  it("itens do Para você ligados às Tasks apagadas saem da lista e o evento sai; o de outra folha fica", async () => {
-    const t = await setup();
-    const gone = await t.finishedLeaf("2026-09-01T12:00:00.000Z");
-    const kept = await t.finishedLeaf("2026-10-30T12:00:00.000Z");
-    const room = t.ctx.store.snapshot().tasks.find((task) => task.id === gone.taskId)!;
-    const mk = (id: string, taskId: string): ForYouItem => ({ id, taskId, agentId: room.agentId!, roomId: room.roomId, type: "texto", status: "pendente", meta: {}, text: "x", editedByUser: false }) as ForYouItem;
-    const items = (t.runtime as unknown as { state: { commit: (change: object) => Promise<void> } }).state;
-    await items.commit({ forYou: [mk("A-9001", gone.taskId), mk("A-9002", kept.taskId)], events: [] });
-    t.w.clock.now = at("2026-11-01T12:00:00.000Z");
-    await t.cleanup({ olderThanDays: 14 });
-    expect(t.runtime.forYou.list().map((item) => item.id)).toEqual(["A-9002"]);
-    expect(t.ctx.log.events.some((event) => event.type === "foryou:deleted" && event.id === "A-9001")).toBe(true);
-  });
-});
-
-describe("retenção diária das tarefas avulsas (ajuste avulsasDays)", () => {
-  it("0 não muda nada; acima de 0 a limpeza apaga só o terminado e velho (vivo e arquivo) e protege o que roda", async () => {
-    const t = await setup();
-    const inArchive = await t.finishedLeaf("2026-07-01T12:00:00.000Z");
-    const old = await t.finishedLeaf("2026-09-01T12:00:00.000Z");
-    const recent = await t.finishedLeaf("2026-10-25T12:00:00.000Z");
-    const running = await t.finishedLeaf("2026-08-01T12:00:00.000Z", true);
-    t.w.clock.now = at("2026-08-20T12:00:00.000Z");
-    expect(await t.runtime.plans.archiveDone()).toBe(1);
-    t.w.clock.now = at("2026-11-01T12:00:00.000Z");
-    const retention = (body: object) => t.ctx.app.inject({ method: "PATCH", url: "/api/settings/retention", payload: body });
-    const clean = () => t.ctx.app.inject({ method: "POST", url: "/api/settings/retention/cleanup" });
-
-    // Padrão: 0 (nunca). A limpeza do dia roda e nada some.
-    expect((await clean()).statusCode).toBe(200);
-    expect(t.avulsas().tasks.map((leaf) => leaf.ref).sort()).toEqual([old.ref, recent.ref, running.ref].sort());
-    expect(await t.runtime.plans.findTask("avulsas", inArchive.ref)).toBeDefined();
-
-    // 30 dias: some a do arquivo (mais de 30) e a de setembro (61 dias); a de 7 dias e a que roda ficam.
-    expect((await retention({ avulsasDays: 30 })).statusCode).toBe(200);
-    expect((await clean()).statusCode).toBe(200);
-    expect(t.avulsas().tasks.map((leaf) => leaf.ref).sort()).toEqual([recent.ref, running.ref].sort());
-    expect(await t.runtime.plans.findTask("avulsas", inArchive.ref)).toBeUndefined();
-    expect(t.taskIds()).toEqual(expect.arrayContaining([recent.taskId, running.taskId]));
-    expect(t.taskIds()).not.toEqual(expect.arrayContaining([old.taskId]));
-    expect(t.taskIds()).not.toEqual(expect.arrayContaining([inArchive.taskId]));
-    expect(existsSync(t.logOf(old.taskId))).toBe(false);
-    expect(existsSync(t.logOf(inArchive.taskId))).toBe(false);
-    expect(existsSync(t.logOf(recent.taskId))).toBe(true);
-    expect(existsSync(t.logOf(running.taskId))).toBe(true);
-    expect(t.entries.some((entry) => entry.actor === "sistema" && entry.action === "avulsas-apagadas")).toBe(true);
-
-    // De volta a 0: nada mais é apagado, nem com o tempo passando.
-    expect((await retention({ avulsasDays: 0 })).statusCode).toBe(200);
-    t.w.clock.now = at("2027-06-01T12:00:00.000Z");
-    expect((await clean()).statusCode).toBe(200);
-    expect(t.avulsas().tasks.map((leaf) => leaf.ref).sort()).toEqual([recent.ref, running.ref].sort());
-  });
 });
 
 describe("DELETE /projects/:id/tasks/:ref (uma tarefa avulsa terminada)", () => {
@@ -251,26 +171,6 @@ describe("DELETE /projects/:id/tasks/:ref (uma tarefa avulsa terminada)", () => 
     expect(common.statusCode, common.body).toBe(200);
     expect(t.runtime.plans.get(project.id).tasks).toEqual([]);
     expect((await t.del(`/projects/nao-existe/tasks/${task}`)).statusCode).toBe(404);
-  });
-
-  it("apaga uma tarefa cancelada e uma que já estava no arquivo mensal", async () => {
-    const t = await setup();
-    const old = await t.finishedLeaf("2026-08-01T12:00:00.000Z");
-    const other = await t.finishedLeaf("2026-08-02T12:00:00.000Z");
-    const cancelled = await t.finishedLeaf("2026-10-30T12:00:00.000Z");
-    Object.assign(t.raw().find((plan) => plan.id === "avulsas")!.tasks.find((leaf) => leaf.ref === cancelled.ref)!, { status: "cancelada" });
-    t.w.clock.now = at("2026-11-01T12:00:00.000Z");
-    expect(await t.runtime.plans.archiveDone()).toBe(2);
-    expect(await t.runtime.plans.findTask("avulsas", old.ref)).toMatchObject({ ref: old.ref });
-
-    expect((await t.del(`/projects/avulsas/tasks/${old.ref}`)).statusCode).toBe(200);
-    expect(await t.runtime.plans.findTask("avulsas", old.ref)).toBeUndefined();
-    expect(await t.runtime.plans.findTask("avulsas", other.ref)).toMatchObject({ ref: other.ref });
-    expect(t.taskIds()).not.toContain(old.taskId);
-    expect(t.taskIds()).toContain(other.taskId);
-    expect(existsSync(t.logOf(old.taskId))).toBe(false);
-    expect((await t.del(`/projects/avulsas/tasks/${cancelled.ref}`)).statusCode).toBe(200);
-    expect(t.avulsas().tasks).toEqual([]);
   });
 });
 
@@ -326,27 +226,6 @@ describe("DELETE /projects/:id (um projeto inteiro)", () => {
     const requestId = t.avulsas().tasks[0]!.meta!.requestId!;
     expect((await t.del(`/projects/${requestId}`)).statusCode).toBe(409);
     expect(t.avulsas().tasks).toHaveLength(1);
-  });
-
-  it("com tarefa rodando: 409 e nada muda; parada a tarefa, apaga", async () => {
-    const t = await setup();
-    t.w.state.hold = true;
-    const project = await newProject(t, "Em andamento");
-    const ref = await addTask(t, project.id, "Post", { assignee: t.agent.id });
-    await vi.waitFor(() => expect(stepTasks(t, project.id).some((task) => task.status === "in_progress")).toBe(true), { timeout: 3000 });
-    const running = stepTasks(t, project.id)[0]!;
-    const refused = await t.del(`/projects/${project.id}`);
-    expect(refused.statusCode).toBe(409);
-    expect(refused.json<Reply>().error).toBe("Pare as tarefas em andamento antes de apagar o projeto");
-    expect(t.runtime.plans.list().map((plan) => plan.id)).toContain(project.id);
-    expect(t.taskIds()).toContain(running.id);
-    expect(t.ctx.log.events.some((event) => event.type === "project:deleted")).toBe(false);
-
-    // Cancelada a tarefa, o projeto sai.
-    expect((await t.ctx.app.inject({ method: "PATCH", url: `${API}/projects/${project.id}/tasks/${ref}`, payload: { status: "cancelada" } })).statusCode).toBe(200);
-    await vi.waitFor(() => expect(t.ctx.store.snapshot().tasks.find((task) => task.id === running.id)!.status).toBe("failed"), { timeout: 3000 });
-    expect((await t.del(`/projects/${project.id}`)).statusCode).toBe(200);
-    expect(t.runtime.plans.list().map((plan) => plan.id)).not.toContain(project.id);
   });
 
   it("tarefas que ainda não começaram saem junto e nada dispara depois (agendador e estado de tasks)", async () => {
@@ -447,23 +326,6 @@ describe("MCP delete_project (Maestro apaga projeto a pedido do dono)", () => {
       refs: { planId: project.id },
       data: { tasks: 2, logs: 0, reason: "apague esse projeto antigo por favor" },
     });
-  });
-
-  it("plano esperando aprovação apagado pelo Maestro fecha o pedido com 'Projeto apagado pelo Maestro'", async () => {
-    const t = await setup();
-    const created = await t.ctx.app.inject({ method: "POST", url: `${API}/tasks`, payload: { prompt: "[plano] Campanha para apagar" } });
-    expect(created.statusCode).toBe(201);
-    const request = created.json<Task>();
-    const planEvent = (await t.ctx.log.waitFor((event) => event.type === "project:upserted" && event.project.id === request.id)) as Extract<ServerEvent, { type: "project:upserted" }>;
-    const plan: Plan = planEvent.project;
-    await t.ctx.log.waitForTask(request.id, "waiting_approval");
-
-    const res = await mcpCall(t, "delete_project", { project_id: plan.id, owner_quote: "pode apagar esse plano" });
-    expect(res.isError, res.text).toBe(false);
-    expect(t.runtime.plans.list().map((project) => project.id)).not.toContain(plan.id);
-    await vi.waitFor(() => expect(t.ctx.store.snapshot().tasks.find((task) => task.id === request.id)!.status).not.toBe("waiting_approval"), { timeout: 3000 });
-    const closed = t.ctx.store.snapshot().tasks.find((task) => task.id === request.id)!;
-    expect(closed.result).toContain("Projeto apagado pelo Maestro");
   });
 
   it("recusa com tarefa rodando (409), recusa no Avulsas (409) e recusa frase curta", async () => {

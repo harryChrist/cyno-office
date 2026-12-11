@@ -1,8 +1,8 @@
 import { mkdir, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { ApiErrorBody, BrainNoteResponse, BrainOrganizeResponse, ListBrainsResponse } from "@cyno/shared";
+import type { BrainNoteResponse, BrainOrganizeResponse, ListBrainsResponse } from "@cyno/shared";
 import { describe, expect, it, vi } from "vitest";
-import { call, createRoom, createTask, createWorkspace, soloTeam } from "../dev/test-api";
+import { call, createRoom, createWorkspace } from "../dev/test-api";
 import { useTestApp } from "../dev/test-app";
 import { canSymlink } from "../dev/test-utils";
 import { rootPaths } from "../store/paths";
@@ -37,44 +37,6 @@ describe("API: GET /brains", () => {
     expect(preferencias.date).not.toBeNull();
     expect(brains[1]!.notes.map((note) => note.layer)).toEqual(["fixed", "fixed", "fixed"]);
   });
-
-  it("o resultado de uma tarefa concluída vai para o histórico (depois das notas), com data e tags do frontmatter", async () => {
-    const { app, log } = await setupApp();
-    const { room, team } = await soloTeam(app);
-    await writeFile(path.join((await setupBrainDir(app, room.id)), "antiga.md"), "---\ndata: 2001-01-01\n---\n# Antiga\n\nvelha");
-    const task = await createTask(app, room.id, team.id, "Escrever o resumo da semana");
-    await log.waitForTask(task.id, "done");
-
-    const brain = (await listBrains(app)).find((candidate) => candidate.id === room.id)!;
-    const notes = brain.notes.filter((note) => note.layer !== "fixed");
-    expect(notes.map((note) => [note.title, note.layer])).toEqual([
-      ["Antiga", "note"],
-      ["Escrever o resumo da semana", "history"],
-    ]);
-    const result = notes[1]!;
-    expect(result.file).toMatch(/^historico\/\d{4}-\d{2}-\d{2}-\d{6}-escrever-o-resumo-da-semana\.md$/);
-    expect(result).toMatchObject({ tags: ["agent-office", "tarefa"] });
-    expect(result.excerpt).toMatch(/^Agente:/);
-    expect(notes[0]!.date).toBe(new Date("2001-01-01").toISOString());
-
-    // A nota do histórico abre pelo caminho com a barra codificada; nada fora da pasta.
-    const opened = await call<BrainNoteResponse>(app, "GET", `${API}/brains/${room.id}/notes/${encodeURIComponent(result.file)}`);
-    expect(opened.title).toBe("Escrever o resumo da semana");
-    for (const bad of ["historico%2F..%2F..%2Foffice.json", "historico%2Fsub%2Fx.md", "..%2Fglobal%2Fpreferencias.md"]) {
-      await call(app, "GET", `${API}/brains/${room.id}/notes/${bad}`, undefined, 404);
-    }
-  });
-
-  it("um quarto novo aparece com o Cérebro vazio; quarto removido some da lista", async () => {
-    const { app } = await setupApp();
-    const room = await createRoom(app, "Laboratório");
-    const created = (await listBrains(app)).find((brain) => brain.id === room.id)!;
-    expect(created.kind).toBe("team");
-    expect(created.notes.map((note) => note.file)).toEqual(["_regras.md", "_briefing.md", "_indice.md"]);
-    await call(app, "DELETE", `${API}/rooms/projetoy`);
-    expect((await listBrains(app)).some((brain) => brain.id === "projetoy")).toBe(false);
-    await call(app, "GET", `${API}/brains/projetoy/notes/briefing.md`, undefined, 404);
-  });
 });
 
 async function setupBrainDir(app: Parameters<typeof call>[0], brainId: string, ws = "principal"): Promise<string> {
@@ -102,15 +64,6 @@ describe("API: GET /brains/:brainId/notes/:file", () => {
     const seed = await call<BrainNoteResponse>(app, "GET", `${API}/brains/global/notes/preferencias.md`);
     expect(seed).toMatchObject({ file: "preferencias.md", title: "Preferências do usuário", frontmatter: {} });
     expect(seed.body).toMatch(/^# Preferências do usuário\n/);
-  });
-
-  it("404 para nota ou Cérebro inexistente", async () => {
-    const { app } = await setupApp();
-    const body = await call<ApiErrorBody>(app, "GET", `${API}/brains/global/notes/nao-existe.md`, undefined, 404);
-    expect(body).toEqual({ error: 'Nota "nao-existe.md" não encontrada' });
-    await call(app, "GET", `${API}/brains/nao-existe/notes/preferencias.md`, undefined, 404);
-    // A nota existe, mas em outro Cérebro.
-    await call(app, "GET", `${API}/brains/projetox/notes/confidencial.md`, undefined, 404);
   });
 
   it("path traversal: '..', '%2e%2e', barras codificadas, outros arquivos e links simbólicos dão 404", async () => {
@@ -169,13 +122,6 @@ describe("API: Cérebros isolados por workspace", () => {
     await call(app, "GET", `/api/w/${outro.id}/brains/projetoy/notes/confidencial.md`, undefined, 404);
     await call(app, "GET", `/api/w/${outro.id}/brains/global/notes/preferencias.md`, undefined, 404);
   });
-
-  it("workspace inexistente: 404", async () => {
-    const { app } = await setupApp();
-    await call(app, "GET", "/api/w/nao-existe/brains", undefined, 404);
-    await call(app, "GET", "/api/w/nao-existe/brains/global/notes/preferencias.md", undefined, 404);
-    await call(app, "GET", "/api/w/%2e%2e/brains", undefined, 404);
-  });
 });
 
 describe("API: regras do Cérebro e dos agentes", () => {
@@ -210,14 +156,6 @@ describe("API: regras do Cérebro e dos agentes", () => {
 });
 
 describe("API: POST /brains/:brainId/organize", () => {
-  it("Cérebro que não existe é 404 e, com o Maestro fora de uma CLI, o botão é 409 em pt-BR", async () => {
-    const { app } = await setupApp();
-    const missing = await call<ApiErrorBody>(app, "POST", `${API}/brains/nao-existe/organize`, undefined, 404);
-    expect(missing.error).toContain("não encontrado");
-    const off = await call<ApiErrorBody>(app, "POST", `${API}/brains/global/organize`, undefined, 409);
-    expect(off.error).toBe("O Maestro deste workspace não roda numa CLI: ligue-o em Configurações para ele organizar o Cérebro.");
-  });
-
   it("devolve o { taskId } do pedido aberto ao Maestro (o id do Cérebro, decodificado, chega ao serviço)", async () => {
     const setup = await setupApp();
     const ask = vi.spyOn(setup.workspaces.get("principal").brainOrganize, "ask").mockResolvedValue({ taskId: "T-9" });

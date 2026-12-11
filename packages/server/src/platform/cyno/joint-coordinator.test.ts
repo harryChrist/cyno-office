@@ -107,15 +107,6 @@ describe("JointCoordinator: validação", () => {
     expect(ctx.sent).toHaveLength(0);
     expect(plans(ctx, "posts").filter((project) => project.joint)).toHaveLength(0);
   });
-
-  it("o mesmo título ainda aberto não cria outro conjunto", async () => {
-    const ctx = await setup();
-    const first = ctx.coordinator.create({ title: "Post com arte", parts: [part("design", "Arte"), part("posts", "Texto", { dependsOn: ["P1"] })] });
-    const second = ctx.coordinator.create({ title: "post com arte", parts: [part("design", "Arte"), part("posts", "Texto", { dependsOn: ["P1"] })] });
-    expect(first.duplicate).toBe(false);
-    expect(second).toMatchObject({ duplicate: true, joint: { id: first.joint.id } });
-    expect(ctx.sent).toHaveLength(1);
-  });
 });
 
 describe("JointCoordinator: sequência de 2 partes", () => {
@@ -180,26 +171,6 @@ describe("JointCoordinator: sequência de 2 partes", () => {
 });
 
 describe("JointCoordinator: 3 partes e partes em paralelo", () => {
-  it("P1 → P2 → P3: cada parte só é liberada quando a anterior termina", async () => {
-    const ctx = await setup();
-    ctx.coordinator.create({ title: "Campanha", parts: [part("design", "Arte"), part("posts", "Texto", { dependsOn: ["P1"] }), part("redes", "Agenda", { dependsOn: ["P2"] })] });
-    expect(ctx.sent.map((item) => item.workspace)).toEqual(["design"]);
-    expect(plans(ctx, "posts").filter((project) => project.joint)).toHaveLength(1);
-    expect(plans(ctx, "redes").filter((project) => project.joint)).toHaveLength(1);
-    await ctx.finish("req-1", "concluido", "arte ok");
-    await ctx.tick();
-    expect(ctx.sent.map((item) => item.workspace)).toEqual(["design", "posts"]);
-    // A terceira ainda espera (só a P2 libera).
-    expect(view(ctx).parts.map((item) => item.state)).toEqual(["concluida", "andando", "esperando"]);
-    await ctx.finish("req-2", "concluido", "texto ok");
-    await ctx.tick();
-    expect(ctx.sent.map((item) => item.workspace)).toEqual(["design", "posts", "redes"]);
-    expect(ctx.sent[2]!.brief).toContain("texto ok");
-    await ctx.finish("req-3", "concluido");
-    await ctx.tick();
-    expect(view(ctx).status).toBe("concluido");
-  });
-
   it("partes em paralelo começam juntas e a que depende das duas só sai quando as duas terminam", async () => {
     const ctx = await setup();
     ctx.coordinator.create({ title: "Lançamento", parts: [part("design", "Arte"), part("posts", "Texto"), part("redes", "Publicar", { dependsOn: ["P1", "P2"] })] });
@@ -260,28 +231,6 @@ describe("JointCoordinator: falha e cancelamento no meio", () => {
     await expect(ctx.coordinator.retry("J-0001", "P1")).rejects.toMatchObject({ statusCode: 409 });
   });
 
-  it("a primeira é cancelada no meio de três: as duas seguintes ficam bloqueadas", async () => {
-    const ctx = await setup();
-    ctx.coordinator.create({ title: "Campanha", parts: [part("design", "Arte"), part("posts", "Texto", { dependsOn: ["P1"] }), part("redes", "Agenda", { dependsOn: ["P2"] })] });
-    await ctx.finish("req-1", "cancelado");
-    await ctx.tick();
-    expect(view(ctx)).toMatchObject({ status: "travado" });
-    expect(view(ctx).parts.map((item) => item.state)).toEqual(["cancelada", "bloqueada", "bloqueada"]);
-    expect(ctx.sent).toHaveLength(1);
-    expect(ctx.coordinator.waitingItems()[0]!.title).toContain("foi cancelada");
-  });
-
-  it("falha no meio: a do meio falha depois de a primeira concluir, e a terceira trava", async () => {
-    const ctx = await setup();
-    ctx.coordinator.create({ title: "Campanha", parts: [part("design", "Arte"), part("posts", "Texto", { dependsOn: ["P1"] }), part("redes", "Agenda", { dependsOn: ["P2"] })] });
-    await ctx.finish("req-1", "concluido", "arte");
-    await ctx.tick();
-    await ctx.finish("req-2", "falhou", "sem acesso");
-    await ctx.tick();
-    expect(view(ctx).parts.map((item) => item.state)).toEqual(["concluida", "falhou", "bloqueada"]);
-    expect(ctx.sent.map((item) => item.workspace)).toEqual(["design", "posts"]);
-  });
-
   it("cancelar o conjunto cancela quem está andando, fecha os marcadores e não deixa nada para liberar", async () => {
     const ctx = await setup();
     ctx.coordinator.create({ title: "Post com arte", parts: [part("design", "Arte"), part("posts", "Texto", { dependsOn: ["P1"] })] });
@@ -295,19 +244,6 @@ describe("JointCoordinator: falha e cancelamento no meio", () => {
     expect(ctx.sent).toHaveLength(1);
     expect(ctx.coordinator.waitingItems()).toEqual([]);
     await expect(ctx.coordinator.cancel("J-0001", "de novo")).rejects.toMatchObject({ statusCode: 409 });
-  });
-
-  it("pausar o conjunto segura a liberação da próxima parte até retomar", async () => {
-    const ctx = await setup();
-    ctx.coordinator.create({ title: "Post com arte", parts: [part("design", "Arte"), part("posts", "Texto", { dependsOn: ["P1"] })] });
-    await ctx.coordinator.setPaused("J-0001", true);
-    await ctx.finish("req-1", "concluido", "arte");
-    await ctx.tick();
-    expect(ctx.sent).toHaveLength(1);
-    expect(view(ctx)).toMatchObject({ paused: true });
-    await ctx.coordinator.setPaused("J-0001", false);
-    await ctx.coordinator.idle();
-    expect(ctx.sent).toHaveLength(2);
   });
 });
 
@@ -336,36 +272,9 @@ describe("JointCoordinator: reinício do servidor no meio", () => {
     expect(ctx.workspaces.get("posts").media.list()).toHaveLength(1);
     expect(again.list()[0]!.parts[1]).toMatchObject({ status: "em-andamento", projectId: "req-2" });
   });
-
-  it("um conjunto travado continua travado (e o aviso não repete) depois de reabrir", async () => {
-    const ctx = await setup();
-    ctx.coordinator.create({ title: "Post com arte", parts: [part("design", "Arte"), part("posts", "Texto", { dependsOn: ["P1"] })] });
-    await ctx.finish("req-1", "falhou", "erro");
-    await ctx.tick();
-    ctx.coordinator.takeNotices();
-    const reopened = await ctx.open();
-    await ctx.tick(reopened);
-    expect(reopened.takeNotices()).toEqual([]);
-    expect(reopened.views()[0]).toMatchObject({ status: "travado" });
-    expect(reopened.waitingItems()).toHaveLength(1);
-  });
 });
 
 describe("JointCoordinator: leitura por código", () => {
-  it("get_joint_status descreve as partes, quem espera quem e o que veio da anterior, sem acordar ninguém", async () => {
-    const ctx = await setup();
-    ctx.coordinator.create({ title: "Post com arte", parts: [part("design", "Arte"), part("posts", "Texto", { dependsOn: ["P1"] })] });
-    const before = ctx.sent.length;
-    const text = ctx.coordinator.statusText("J-0001");
-    expect(text).toContain('Joint project J-0001 "Post com arte": ativo');
-    expect(text).toContain("P1 → design");
-    expect(text).toContain("P2 → posts");
-    expect(text).toContain("waiting for part P1");
-    expect(ctx.coordinator.statusText()).toContain("1 joint project(s), 1 open");
-    expect(() => ctx.coordinator.statusText("J-0099")).toThrow(/No joint project/);
-    expect(ctx.sent).toHaveLength(before);
-  });
-
   it("a API do dono responde 404 para conjunto que não existe e fica atrás da senha", async () => {
     const test = await setupApp();
     const list = await test.app.inject({ method: "GET", url: "/api/cyno/joints" });

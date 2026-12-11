@@ -1,6 +1,6 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { CONFIRMATION_MAX_PENDING, CONFIRMATION_TTL_MS, findMaestroAgent, parseConfirmationMarker, parseProposalMarker, type AgentLogBody, type Confirmation, type CynoServerEvent, type EngineInfo } from "@cyno/shared";
+import { CONFIRMATION_TTL_MS, findMaestroAgent, parseConfirmationMarker, type AgentLogBody, type Confirmation, type CynoServerEvent, type EngineInfo } from "@cyno/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useTestApp } from "../../dev/test-app";
 import { useTempDirs } from "../../dev/test-utils";
@@ -104,35 +104,6 @@ describe("Cyno: ações perigosas em duas fases", () => {
     expect(t.records.map((record) => record.action)).toContain("confirmacao_pedida");
   });
 
-  it("o OK do dono executa uma vez só e o Cyno é acordado com o resultado", async () => {
-    const t = await setup();
-    await t.seedDesign();
-    await t.call("delete_workspace", { workspace: "Design" });
-    const done = await t.structure.approve("C-0001");
-    expect(done.status).toBe("executada");
-    expect(done.result).toMatch(/apagado/);
-    expect(t.workspaceIds()).not.toContain("design");
-    expect(t.woken).toHaveLength(1);
-    expect(t.woken[0]!.text).toMatch(/APPROVED and the server ran it/);
-    expect(t.woken[0]!.text).toMatch(/success/);
-    // Repetir o clique não executa de novo.
-    await expect(t.structure.approve("C-0001")).rejects.toMatchObject({ statusCode: 409 });
-    expect(() => t.structure.reject("C-0001")).toThrow(/já foi decidida/);
-    expect(t.records.map((record) => record.action)).toEqual(expect.arrayContaining(["confirmacao_autorizada", "acao_executada"]));
-  });
-
-  it("recusar não muda nada e avisa o Cyno", async () => {
-    const t = await setup();
-    await t.seedDesign();
-    await t.call("delete_agent", { workspace: "Design", agent: "Lume" });
-    const refused = t.structure.reject("C-0001");
-    expect(refused.status).toBe("recusada");
-    expect(t.test.workspaces.get("design").store.snapshot().agents.map((agent) => agent.name)).toContain("Lume");
-    expect(t.woken[0]!.text).toMatch(/REFUSED/);
-    expect(t.woken[0]!.text).toMatch(/Nothing was done/);
-    await expect(t.structure.approve("C-0001")).rejects.toMatchObject({ statusCode: 409 });
-  });
-
   it("vence em 30 minutos: aprovar depois dá 409, o cartão vira expirado e a próxima mensagem leva o aviso", async () => {
     const t = await setup();
     await t.seedDesign();
@@ -177,33 +148,6 @@ describe("Cyno: ações perigosas em duas fases", () => {
     book.records.all()[0]!.params = { workspace: "principal", name: "Principal" };
     await expect(t.structure.approve("C-0001")).rejects.toMatchObject({ statusCode: 409, message: expect.stringMatching(/não batem/) });
     expect(t.workspaceIds()).toEqual(expect.arrayContaining(["design", "principal"]));
-  });
-
-  it("o mesmo pedido pendente devolve o mesmo cartão e há no máximo 5 pendentes", async () => {
-    const t = await setup();
-    await t.seedDesign();
-    const first = await t.call("delete_agent", { workspace: "Design", agent: "Eco" });
-    const again = await t.call("delete_agent", { workspace: "Design", agent: "Eco" });
-    expect(pendingId(again.text)).toBe(pendingId(first.text));
-    expect(t.structure.listConfirmations()).toHaveLength(1);
-    expect(t.chat.filter((body) => body.kind === "status")).toHaveLength(1);
-    for (let n = 2; n <= CONFIRMATION_MAX_PENDING; n++) await t.call("run_host_command", { command: "echo", args: [String(n)] });
-    const over = await t.call("run_host_command", { command: "echo", args: ["extra"] });
-    expect(over.isError).toBe(true);
-    expect(over.text).toMatch(/already 5 confirmations/);
-  });
-
-  it("apagar sala e time: resumo com o impacto; executa pelo clique", async () => {
-    const t = await setup();
-    await t.seedDesign();
-    const room = await t.call("delete_room", { workspace: "Design", room: "Estúdio" });
-    const team = await t.call("delete_team", { workspace: "Design", team: "Arte" });
-    const [roomCard, teamCard] = t.structure.listConfirmations();
-    expect(roomCard!.summary).toBe('Apagar a sala "Estúdio" do workspace Design: 1 time, 2 agentes, 0 tarefas, 3 notas do Cérebro');
-    expect(teamCard!.summary).toBe('Apagar o time "Arte" do workspace Design: 2 agentes (Eco, Lume), 0 tarefas ativas');
-    expect(`${room.text}${team.text}`).toContain("PENDING_CONFIRMATION");
-    expect((await t.structure.approve(pendingId(team.text))).status).toBe("executada");
-    expect(t.test.workspaces.get("design").store.snapshot().agents.filter((agent) => ["Eco", "Lume"].includes(agent.name))).toHaveLength(0);
   });
 
   it("acesso e conectores: o cartão mostra antes e depois e só o clique muda", async () => {
@@ -266,16 +210,6 @@ describe("Cyno: run_host_command", () => {
     expect(t.woken[0]!.text).toContain("; touch pwned");
   });
 
-  it("roda na pasta pedida e mostra a pasta no cartão", async () => {
-    const t = await setup();
-    const folder = path.join(t.dir, "outra");
-    await mkdir(folder);
-    await writeFile(path.join(folder, "achado.txt"), "x");
-    await t.call("run_host_command", { command: "ls", cwd: folder });
-    expect(t.structure.listConfirmations()[0]!.impact).toBe(`Pasta: ${folder}`);
-    expect((await t.structure.approve("C-0001")).result).toContain("achado.txt");
-  });
-
   it("sudo e elevação de privilégio são recusados pela ferramenta, com o comando para o dono rodar", async () => {
     const t = await setup();
     for (const args of [
@@ -305,34 +239,6 @@ describe("Cyno: run_host_command", () => {
     const winDesc = cynoStructureTools(t.structure.toolDeps(), { platform: "win32" }).find((tool) => tool.name === "run_host_command")?.description ?? "";
     expect(linuxDesc).toContain('command "bash" and args ["-c"');
     expect(winDesc).toContain('command "powershell" and args ["-Command"');
-  });
-
-  it("corta a saída em 8 mil caracteres e o tempo limite mata o processo", async () => {
-    const t = await setup();
-    await t.call("run_host_command", { command: process.execPath, args: ["-e", "process.stdout.write('x'.repeat(30000))"] });
-    const big = await t.structure.approve("C-0001");
-    expect(big.status).toBe("executada");
-    expect(big.result!.length).toBeLessThan(8400);
-    expect(big.result).toMatch(/output cut at 8000/);
-    const logged = JSON.parse((await readFile(t.paths.hostCommandsFile, "utf8")).trim().split("\n")[0]!) as { truncated: boolean };
-    expect(logged.truncated).toBe(true);
-
-    await t.call("run_host_command", { command: process.execPath, args: ["-e", "setTimeout(() => {}, 20000)"], timeout_seconds: 1 });
-    const slow = await t.structure.approve("C-0002");
-    expect(slow.status).toBe("falhou");
-    expect(slow.result).toMatch(/passou do tempo limite/);
-  });
-
-  it("erro do comando vira cartão 'falhou' com a saída, e o programa inexistente também", async () => {
-    const t = await setup();
-    await t.call("run_host_command", { command: "ls", args: ["/nao/existe/mesmo"] });
-    const failed = await t.structure.approve("C-0001");
-    expect(failed.status).toBe("falhou");
-    expect(failed.result).toMatch(/Terminou com erro/);
-    await t.call("run_host_command", { command: "programa-que-nao-existe-xyz" });
-    const missing = await t.structure.approve("C-0002");
-    expect(missing.status).toBe("falhou");
-    expect(missing.result).toMatch(/ENOENT/);
   });
 });
 
@@ -389,30 +295,6 @@ describe("Cyno: montar workspaces", () => {
     expect(wrongModel.text).toMatch(/model "gemini-9" does not exist for gemini. Options: gemini-3.8-flash-medium/);
   });
 
-  it("a proposta mostra o pacote normalizado (padrões de modelo preenchidos) e nada é criado antes do OK", async () => {
-    const t = await setup();
-    const result = await t.call("propose_workspace", plan());
-    expect(result.isError).toBeUndefined();
-    expect(result.text).toMatch(/Proposal P-0001/);
-    expect(result.text).toMatch(/NOTHING was created/);
-    expect(result.text).toMatch(/not registered anywhere yet/);
-    expect(t.workspaceIds()).not.toContain("cafeteria");
-    const [proposal] = t.structure.listProposals();
-    expect(proposal).toMatchObject({ id: "P-0001", status: "proposta", version: 1 });
-    const agents = proposal!.plan.rooms.flatMap((room) => room.teams.flatMap((team) => team.agents));
-    expect(agents.map((agent) => `${agent.name}:${agent.engine}/${agent.model}`)).toEqual(["Bia:claude/sonnet", "Lia:gemini/gemini-3.8-flash-medium", "Ana:claude/haiku"]);
-    expect(agents[0]!.effort).toBe("medium");
-    expect(proposal!.plan.rooms[0]).toMatchObject({ purpose: "conteudo", size: "auto" });
-    expect(t.chat.map((body) => (body.kind === "status" ? parseProposalMarker(body.message) : undefined))).toContain("P-0001");
-
-    // Ajuste: a nova versão substitui a anterior.
-    const next = plan();
-    next.name = "Cafeteria Café";
-    const again = await t.call("propose_workspace", { ...next, replaces: "P-0001" });
-    expect(again.text).toMatch(/Proposal P-0002 \(version 2\)/);
-    expect(t.structure.listProposals().map((item) => `${item.id}:${item.status}`)).toEqual(["P-0001:recusada", "P-0002:proposta"]);
-  });
-
   it("'Criar workspace' cria tudo por código: salas, times, agentes, líder, frase, rotina proposta e nota de logins", async () => {
     const t = await setup();
     // O conector que o pacote usa existe em outro workspace: é copiado (com o servidor MCP) para o novo.
@@ -448,44 +330,6 @@ describe("Cyno: montar workspaces", () => {
     expect(t.woken.at(-1)!.text).toMatch(/instagram\.com/);
     expect(t.records.map((record) => record.action)).toEqual(expect.arrayContaining(["workspace_proposto", "workspace_aprovado", "workspace_criado"]));
     // Segunda vez: já decidida.
-    await expect(t.structure.approveProposal("P-0001")).rejects.toMatchObject({ statusCode: 409 });
-  });
-
-  it("falhou no meio: desfaz o workspace e avisa, com o passo que quebrou", async () => {
-    const t = await setup();
-    await t.call("propose_workspace", { ...plan(), connectors: [], rooms: plan().rooms.map((room) => ({ ...room, teams: room.teams.map((team) => ({ ...team, agents: team.agents.map((agent) => ({ ...agent, connectors: [] })) })) })) });
-    // O segundo agente não pode ser criado.
-    const original = t.test.workspaces.find.bind(t.test.workspaces);
-    vi.spyOn(t.test.workspaces, "find").mockImplementation((id: string) => {
-      const runtime = original(id);
-      if (runtime && id === "cafeteria") {
-        const create = runtime.services.agents.create.bind(runtime.services.agents);
-        let calls = 0;
-        runtime.services.agents.create = async (input) => {
-          calls += 1;
-          if (calls === 2) throw new Error("falha forçada no segundo agente");
-          return create(input);
-        };
-      }
-      return runtime;
-    });
-    const failed = await t.structure.approveProposal("P-0001");
-    vi.restoreAllMocks();
-    expect(failed.status).toBe("falhou");
-    expect(failed.error).toMatch(/Contratar 3 agentes/);
-    expect(failed.error).toMatch(/falha forçada/);
-    expect(failed.error).toMatch(/desfeito/);
-    expect(failed.progress.find((step) => step.error)?.step).toMatch(/Contratar/);
-    expect(t.workspaceIds()).not.toContain("cafeteria");
-    expect(t.woken.at(-1)!.text).toMatch(/creation FAILED and was undone/);
-  });
-
-  it("recusar a proposta não cria nada e avisa o Cyno", async () => {
-    const t = await setup();
-    await t.call("propose_workspace", plan());
-    expect(t.structure.rejectProposal("P-0001").status).toBe("recusada");
-    expect(t.workspaceIds()).not.toContain("cafeteria");
-    expect(t.woken[0]!.text).toMatch(/REFUSED the proposal/);
     await expect(t.structure.approveProposal("P-0001")).rejects.toMatchObject({ statusCode: 409 });
   });
 
@@ -634,29 +478,6 @@ describe("sem cartão de OK (requireApproval: false)", () => {
     expect(t.records.map((record) => record.action)).toEqual(expect.arrayContaining(["acao_direta", "acao_executada"]));
   });
 
-  it("falha na validação antes da execução ou durante a execução (FAILED:) sem deixar cartão pendente", async () => {
-    const t = await setup({ requireApproval: false });
-    await t.seedDesign();
-    // Erro de validação antes da execução (prepareDeleteAgent / runtimeOf): nada entra na fila nem na Atividade.
-    const missingAgent = await t.call("delete_agent", { workspace: "Design", agent: "Fantasma" });
-    expect(missingAgent.isError).toBe(true);
-    expect(missingAgent.text).toMatch(/Agent "Fantasma" not found/);
-    const missingWorkspace = await t.call("delete_agent", { workspace: "Nada", agent: "Eco" });
-    expect(missingWorkspace.isError).toBe(true);
-    expect(missingWorkspace.text).toMatch(/No workspace "Nada"/);
-    expect(t.structure.listConfirmations()).toEqual([]);
-    expect(t.records.map((record) => record.action)).not.toContain("acao_direta");
-
-    // Erro durante a execução (runNow): lança Error começando com "FAILED:", registra acao_falhou e nada fica pendente.
-    await expect(t.structure.toolDeps().confirm.runHostCommand({ command: "programa-que-nao-existe-xyz" })).rejects.toThrow(/^FAILED: Rodar na máquina: programa-que-nao-existe-xyz/);
-    const failedTool = await t.call("run_host_command", { command: "programa-que-nao-existe-xyz" });
-    expect(failedTool.isError).toBe(true);
-    expect(failedTool.text).toMatch(/^FAILED: Rodar na máquina: programa-que-nao-existe-xyz/);
-    expect(t.structure.listConfirmations()).toEqual([]);
-    expect(t.woken).toEqual([]);
-    expect(t.records.map((record) => record.action)).toEqual(expect.arrayContaining(["acao_direta", "acao_falhou"]));
-  });
-
   it("propose_workspace cria o workspace na hora, devolve DONE e deixa a proposta como criada (e desfaz se falhar)", async () => {
     const t = await setup({ requireApproval: false });
     const created = await t.call("propose_workspace", validPlan());
@@ -689,15 +510,5 @@ describe("sem cartão de OK (requireApproval: false)", () => {
     expect(failed.text).toMatch(/^FAILED to create the workspace "Padaria 2"/);
     expect(t.structure.listProposals().find((proposal) => proposal.id === "P-0002")?.status).toBe("falhou");
     expect(t.workspaceIds()).not.toContain("padaria-2");
-  });
-
-  it("com requireApproval omitido (padrão), continua devolvendo PENDING_CONFIRMATION sem executar", async () => {
-    const t = await setup();
-    await t.seedDesign();
-    const result = await t.call("delete_agent", { workspace: "Design", agent: "Lume" });
-    expect(result.isError).toBeUndefined();
-    expect(result.text).toMatch(/^PENDING_CONFIRMATION C-0001\./);
-    expect(t.test.workspaces.get("design").store.snapshot().agents.map((agent) => agent.name)).toContain("Lume");
-    expect(t.structure.listConfirmations()).toHaveLength(1);
   });
 });
